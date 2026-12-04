@@ -653,6 +653,35 @@ final class FootballLiveStoreTests: XCTestCase {
         XCTAssertNotNil(batch.failureMessages["esp.1"])
     }
 
+    @MainActor
+    func testPartialRefreshReplacesSuccessfulLeagueAndRetainsFailedLeague() async throws {
+        var oldEnglish = makeMatch("eng-old")
+        oldEnglish.leagueSlug = "eng.1"
+        var oldSpanish = makeMatch("esp-old")
+        oldSpanish.leagueSlug = "esp.1"
+        var newSpanish = makeMatch("esp-new")
+        newSpanish.leagueSlug = "esp.1"
+
+        let provider = SequencedLeagueScoreboardProvider(results: [
+            "eng.1": [.success([oldEnglish]), .incomplete([], reason: "temporary failure"), .incomplete([], reason: "temporary failure")],
+            "esp.1": [.success([oldSpanish]), .success([newSpanish])]
+        ])
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FootballLiveStore(
+            service: ESPNFootballService(provider: provider),
+            cache: FootballLiveCache(directory: directory)
+        )
+
+        await store.load(leagueSlugs: ["eng.1", "esp.1"], forceRefresh: true)
+        await store.load(leagueSlugs: ["eng.1", "esp.1"], forceRefresh: true)
+
+        let snapshot = await MainActor.run { (Set(store.matches.map(\\.id)), store.isStale, store.lastError) }
+        XCTAssertEqual(snapshot.0, ["eng-old", "esp-new"])
+        XCTAssertTrue(snapshot.1)
+        XCTAssertNotNil(snapshot.2)
+    }
+
     func testServiceDoesNotImmediatelyRetryRateLimitedLeague() async {
         let provider = RateLimitedLeagueScoreboardProvider()
         do {
@@ -685,6 +714,28 @@ final class FootballLiveStoreTests: XCTestCase {
         XCTAssertEqual(callCount, 2, "Concurrent forced refreshes should produce the active request plus one follow-up")
     }
 
+}
+
+
+private actor SequencedLeagueScoreboardProvider: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding {
+    private var results: [String: [FootballLeagueScoreboardResult]]
+    private var indices: [String: Int] = [:]
+
+    init(results: [String: [FootballLeagueScoreboardResult]]) {
+        self.results = results
+    }
+
+    func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] {
+        try await fetchScoreboardResult(leagueSlug: leagueSlug, date: date).matches
+    }
+
+    func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult {
+        let values = results[leagueSlug] ?? []
+        guard !values.isEmpty else { return .incomplete([], reason: "missing test result") }
+        let index = indices[leagueSlug, default: 0]
+        indices[leagueSlug] = index + 1
+        return values[min(index, values.count - 1)]
+    }
 }
 
 
