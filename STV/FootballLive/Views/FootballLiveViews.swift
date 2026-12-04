@@ -1986,10 +1986,8 @@ struct FootballMatchDetailView: View {
     @State private var headerStateBeforePlayer: (progress: CGFloat, isCollapsed: Bool)?
     /// 最近一次详情滚动偏移；短内容没有可滚动距离时，用于确认下拉手势发生在顶部。
     @State private var detailScrollOffsetY: CGFloat = 0
-    /// 收缩态下拉优先用于恢复大卡：标记后拦截同一次手势触发的详情刷新。
+    /// 收缩比分卡时的下拉优先用于恢复；拦截同一次手势触发的详情刷新请求。
     @State private var suppressNextDetailRefresh = false
-    /// 本次顶部下拉是否已锁定刷新意图；用滚动偏移驱动，避免被 ScrollView 的 pan 抢先。
-    @State private var detailOverscrollLatched = false
     /// 点击线路后在吸顶头下方内嵌播放的线路；非空即展开 16:9 播放器。
     @State private var inlineLine: HGPlayLine?
     /// 当前内嵌线路所属的 Provider；与线路一起决定播放内核与选中态。
@@ -2048,17 +2046,6 @@ struct FootballMatchDetailView: View {
                 .compatOnScrollYContinuous { y in
                     guard y.isFinite else { return }
                     detailScrollOffsetY = y
-                    // 顶部下拉进入 overscroll 时按当下状态锁定本次刷新意图：
-                    // 收缩态且播放器关闭 → 这次下拉只恢复大卡；其余情况正常刷新。
-                    // 用偏移驱动而不是手势回调，避免 ScrollView 的 pan 抢先导致标记未置位。
-                    if y < -12 {
-                        if !detailOverscrollLatched {
-                            suppressNextDetailRefresh = !isDetailPullToRefreshEnabled
-                        }
-                        detailOverscrollLatched = true
-                    } else if y > -4 {
-                        detailOverscrollLatched = false
-                    }
                     let p = min(max(y / 110, 0), 1)
                     if abs(p - headerProgress) > 0.001 { headerProgress = p }
                     if !headerLayoutCollapsed, p > 0.6 {
@@ -2072,12 +2059,17 @@ struct FootballMatchDetailView: View {
                         .onChanged { value in
                             let horizontal = value.translation.width
                             let vertical = value.translation.height
-                            // 明确向下拉且发生在顶部时，按当前状态预先决定是否拦截系统刷新：
-                            // 播放器关闭且比分卡收缩，这次下拉只恢复大卡，其余情况正常刷新。
-                            if detailScrollOffsetY <= 2,
+                            // 收缩态顶部下拉先标记为恢复手势，避免系统 refreshable 抢先刷新。
+                            if headerLayoutCollapsed,
+                               detailScrollOffsetY <= 2,
                                vertical > 18,
                                vertical > abs(horizontal) * 1.2 {
-                                suppressNextDetailRefresh = !isDetailPullToRefreshEnabled
+                                suppressNextDetailRefresh = true
+                            } else if !headerLayoutCollapsed,
+                                      vertical > 18,
+                                      vertical > abs(horizontal) * 1.2 {
+                                // 展开态的新手势恢复正常下拉刷新。
+                                suppressNextDetailRefresh = false
                             }
                         }
                         .onEnded { value in
@@ -2589,12 +2581,6 @@ struct FootballMatchDetailView: View {
             headerLayoutCollapsed = previousHeaderState?.isCollapsed ?? false
         }
         headerStateBeforePlayer = nil
-    }
-
-    /// 播放器打开期间始终允许详情卡片下拉刷新；关闭后恢复原规则：
-    /// 展开态允许刷新，收缩态下拉只负责恢复大比分卡。
-    private var isDetailPullToRefreshEnabled: Bool {
-        inlineLine != nil || !headerLayoutCollapsed
     }
 
     /// 比分卡实际缩放进度：布局收起（含播放器打开）时固定为完全收缩，否则跟随滚动。
