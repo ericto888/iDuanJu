@@ -156,7 +156,7 @@ final class FootballLiveStore: ObservableObject {
                 leagueRetryNotBefore = [:]
                 isStale = !snapshot.failedLeagueSlugs.isEmpty
             } else {
-                matches = []; lastReceivedAt = nil; failedLeagueSlugs = []; leagueFailureMessages = [:]; isStale = false
+                matches = []; lastReceivedAt = nil; failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; isStale = false
             }
         }
 
