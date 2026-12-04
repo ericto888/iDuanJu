@@ -527,7 +527,8 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
                 // must never be bypassed by switching hosts. Keep host failover for
                 // 404/408 and other host-specific responses, as ESPN's two site hosts
                 // do not always expose identical route behavior.
-                if case ESPNFootballProviderError.rateLimited = error {
+                if let providerError = error as? ESPNFootballProviderError,
+                   case .rateLimited = providerError {
                     throw error
                 }
                 if case ESPNFootballProviderError.httpStatus(let status) = error,
