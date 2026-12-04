@@ -540,6 +540,49 @@ final class FootballLiveStore: ObservableObject {
         matchRefreshTasks[key] = nil
     }
 
+    /// Refresh every fixture currently presented as live using the lightweight event snapshot endpoint.
+    /// Daily fixture lists are stable after the initial scoreboard load; live polling must not
+    /// repeatedly download and replace the whole day's schedule.
+    /// Requests are launched in groups of three, matching the shared ESPN transport limit.
+    func refreshLiveMatches(leagueSlugs: [String]? = nil, force: Bool = false) async {
+        let now = Date()
+        let selectedSlugs = leagueSlugs.map(Set.init)
+        let cooldown: TimeInterval = 18
+        let liveStates: Set<FootballLiveMatchState> = [.live, .halftime, .extraTime, .penalties]
+        let candidates = matches.filter { match in
+            if let selectedSlugs, !selectedSlugs.contains(match.leagueSlug ?? "") { return false }
+            guard liveStates.contains(match.displayState(now: now)) else { return false }
+            return force || now.timeIntervalSince(lastLiveSnapshotAttemptAt[match.id] ?? .distantPast) >= cooldown
+        }.sorted {
+            (lastLiveSnapshotAttemptAt[$0.id] ?? .distantPast) < (lastLiveSnapshotAttemptAt[$1.id] ?? .distantPast)
+        }
+
+        guard !candidates.isEmpty else { return }
+        for start in stride(from: 0, to: candidates.count, by: 3) {
+            let batch = Array(candidates[start..<min(start + 3, candidates.count)])
+            await withTaskGroup(of: Void.self) { group in
+                for match in batch {
+                    guard let slug = match.leagueSlug else { continue }
+                    lastLiveSnapshotAttemptAt[match.id] = Date()
+                    group.addTask { [weak self] in
+                        await self?.refreshMatch(
+                            leagueSlug: slug,
+                            eventID: match.providerEventID,
+                            date: match.kickoffAt,
+                            force: true
+                        )
+                    }
+                }
+                await group.waitForAll()
+            }
+            guard !Task.isCancelled else { return }
+        }
+
+        lastLiveSnapshotAttemptAt = lastLiveSnapshotAttemptAt.filter {
+            now.timeIntervalSince($0.value) < 4 * 3600
+        }
+    }
+
     /// 已过开球时间但仍标记为未开始的赛事，逐场硬查一次。
     /// 整批 scoreboard 可能整体被 CDN 缓存住：同一份响应里别的场次是新的，这一场却还是赛前状态，
     /// 只靠整批刷新永远纠正不过来（详情页能正常显示，正是因为它走的是这条单场通道）。
@@ -575,10 +618,10 @@ final class FootballLiveStore: ObservableObject {
             guard !Task.isCancelled else { return }
             // 只更新当前查询里正在展示的比赛，避免把其他日期/联赛的数据写进活动快照。
             // 旧响应保护在 applySnapshot 内统一处理，不在这里丢弃合法的详情页刷新。
-            let previousMatch = matches.first { $0.providerEventID == snapshot.providerEventID }
-            guard applySnapshot(snapshot) else { return }
+            let previousMatch = matches.first { $0.leagueSlug == leagueSlug && $0.providerEventID == snapshot.providerEventID }
+            guard applySnapshot(snapshot, leagueSlug: leagueSlug) else { return }
             if let previousMatch,
-               let updatedMatch = matches.first(where: { $0.providerEventID == snapshot.providerEventID }),
+               let updatedMatch = matches.first(where: { $0.leagueSlug == leagueSlug && $0.providerEventID == snapshot.providerEventID }),
                Self.hasMeaningfulProgress(from: previousMatch, to: updatedMatch) {
                 lastMeaningfulChangeAt[updatedMatch.id] = snapshot.receivedAt
             }
@@ -608,8 +651,8 @@ final class FootballLiveStore: ObservableObject {
     /// 单场快照写入入口：单场接口与详情页 header 都走这里，保证两条通道的合并规则一致。
     /// 返回是否真正写入（比赛不在当前查询或响应已被判定陈旧时为 false）。
     @discardableResult
-    private func applySnapshot(_ snapshot: FootballLiveMatchSnapshot) -> Bool {
-        guard let current = matches.first(where: { $0.providerEventID == snapshot.providerEventID }) else { return false }
+    private func applySnapshot(_ snapshot: FootballLiveMatchSnapshot, leagueSlug: String) -> Bool {
+        guard let current = matches.first(where: { $0.leagueSlug == leagueSlug && $0.providerEventID == snapshot.providerEventID }) else { return false }
         return apply([current.applying(snapshot)], source: .single)
     }
 
