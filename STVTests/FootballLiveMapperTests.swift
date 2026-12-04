@@ -67,7 +67,9 @@ final class FootballLiveMapperTests: XCTestCase {
               {"homeAway":"away","team":{"id":"a","displayName":"Away"}}
             ]}]},
             {"id":"valid-later-competition","competitions":[
-              {"status":{"type":{"state":"pre"}}},
+              {"status":{"type":{"state":"pre"}},"competitors":[
+                {"homeAway":"home"},{"homeAway":"away"}
+              ]},
               {"competitors":[
                 {"homeAway":"home","team":{"id":"h3","displayName":"Home 3"}},
                 {"homeAway":"away","team":{"id":"a3","displayName":"Away 3"}}
