@@ -232,7 +232,7 @@ final class FootballLiveStore: ObservableObject {
                 self.failedLeagueSlugs.formUnion(slugs)
                 self.isStale = true
                 self.isLoading = false; self.refreshTask = nil
-                self.storeMemorySnapshot(self.matches, key: key, savedAt: Date(), failedLeagueSlugs: self.failedLeagueSlugs)
+                self.storeMemorySnapshot(self.matches, key: key, savedAt: Date(), failedLeagueSlugs: self.failedLeagueSlugs, retryNotBeforeByLeague: self.leagueRetryNotBefore)
                 await self.cache.write(matches: self.matches, providerID: self.providerID, cacheKey: key, ttl: 0, now: Date())
             }
         }
@@ -492,7 +492,7 @@ final class FootballLiveStore: ObservableObject {
             lastReceivedAt = now
             isStale = !failedLeagueSlugs.isEmpty
             if let requestCacheKey = activeCacheKey {
-                storeMemorySnapshot(matches, key: requestCacheKey, savedAt: now, failedLeagueSlugs: failedLeagueSlugs)
+                storeMemorySnapshot(matches, key: requestCacheKey, savedAt: now, failedLeagueSlugs: failedLeagueSlugs, retryNotBeforeByLeague: leagueRetryNotBefore)
                 await cache.write(
                     matches: matches,
                     providerID: providerID,
