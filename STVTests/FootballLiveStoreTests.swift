@@ -696,6 +696,33 @@ final class FootballLiveStoreTests: XCTestCase {
         XCTAssertEqual(Set(completed), ["eng.1", "esp.1"])
     }
 
+    func testESPNResponseMetadataFlagsCachedResponses() {
+        let now = Date()
+        let cached = ESPNResponseMetadata(
+            host: "site.api.espn.com",
+            receivedAt: now,
+            serverDate: nil,
+            lastModified: nil,
+            ageSeconds: 18,
+            entityTag: "\"scoreboard-v1\"",
+            cacheControl: "public, max-age=60",
+            cacheStatus: "HIT"
+        )
+        XCTAssertTrue(cached.isLikelyCached)
+
+        let miss = ESPNResponseMetadata(
+            host: "site.web.api.espn.com",
+            receivedAt: now,
+            serverDate: nil,
+            lastModified: nil,
+            ageSeconds: 0,
+            entityTag: nil,
+            cacheControl: "no-cache",
+            cacheStatus: "MISS"
+        )
+        XCTAssertFalse(miss.isLikelyCached)
+    }
+
     func testRetryAfterParsesSecondsAndHTTPDate() {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         XCTAssertEqual(
