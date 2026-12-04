@@ -454,8 +454,17 @@ final class FootballLiveStore: ObservableObject {
             }
             // Retain only the failed league partitions from the previous snapshot.
             // Successful leagues are authoritative even when their valid response is empty.
-            let retainedFailed = Self.preservingFailedLeaguePartitions(matches, failedLeagueSlugs: failedLeagueSlugs)
-            var mergedByID = Dictionary((accepted + retainedFailed).map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+            // A single-event snapshot may have completed while the batch request was
+            // in flight. It must win over the retained old copy even when that league
+            // scoreboard subsequently failed.
+            let mergedByID = Dictionary(
+                Self.mergingFailedLeaguePartitions(
+                    accepted: accepted,
+                    current: matches,
+                    failedLeagueSlugs: failedLeagueSlugs
+                ).map { ($0.id, $0) },
+                uniquingKeysWith: { _, latest in latest }
+            )
             // When called by a legacy/internal path without partition metadata, preserve
             // the previous whole-snapshot behavior rather than unexpectedly dropping data.
             if successfulLeagueSlugs.isEmpty && failedLeagueSlugs.isEmpty {
@@ -592,6 +601,20 @@ final class FootballLiveStore: ObservableObject {
             guard let slug = match.leagueSlug else { return false }
             return failedLeagueSlugs.contains(slug)
         }
+    }
+
+    /// Merge accepted batch/single updates over the retained snapshots of failed leagues.
+    /// Accepted updates intentionally come last so a newer single-event correction is not
+    /// overwritten by the older league snapshot retained after a partial failure.
+    static func mergingFailedLeaguePartitions(
+        accepted: [FootballLiveMatch],
+        current: [FootballLiveMatch],
+        failedLeagueSlugs: Set<String>
+    ) -> [FootballLiveMatch] {
+        let retained = preservingFailedLeaguePartitions(current, failedLeagueSlugs: failedLeagueSlugs)
+        return Array(
+            Dictionary((retained + accepted).map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest }).values
+        )
     }
 
     static func preservingNewerFixtureUpdates(
