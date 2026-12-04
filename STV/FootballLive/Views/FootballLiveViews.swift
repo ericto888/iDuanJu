@@ -1988,6 +1988,8 @@ struct FootballMatchDetailView: View {
     @State private var detailScrollOffsetY: CGFloat = 0
     /// 收缩态下拉优先用于恢复大卡：标记后拦截同一次手势触发的详情刷新。
     @State private var suppressNextDetailRefresh = false
+    /// 本次顶部下拉是否已锁定刷新意图；用滚动偏移驱动，避免被 ScrollView 的 pan 抢先。
+    @State private var detailOverscrollLatched = false
     /// 点击线路后在吸顶头下方内嵌播放的线路；非空即展开 16:9 播放器。
     @State private var inlineLine: HGPlayLine?
     /// 当前内嵌线路所属的 Provider；与线路一起决定播放内核与选中态。
@@ -2046,6 +2048,17 @@ struct FootballMatchDetailView: View {
                 .compatOnScrollYContinuous { y in
                     guard y.isFinite else { return }
                     detailScrollOffsetY = y
+                    // 顶部下拉进入 overscroll 时按当下状态锁定本次刷新意图：
+                    // 收缩态且播放器关闭 → 这次下拉只恢复大卡；其余情况正常刷新。
+                    // 用偏移驱动而不是手势回调，避免 ScrollView 的 pan 抢先导致标记未置位。
+                    if y < -12 {
+                        if !detailOverscrollLatched {
+                            suppressNextDetailRefresh = !isDetailPullToRefreshEnabled
+                        }
+                        detailOverscrollLatched = true
+                    } else if y > -4 {
+                        detailOverscrollLatched = false
+                    }
                     let p = min(max(y / 110, 0), 1)
                     if abs(p - headerProgress) > 0.001 { headerProgress = p }
                     if !headerLayoutCollapsed, p > 0.6 {
