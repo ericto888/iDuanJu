@@ -312,6 +312,18 @@ final class FootballLiveStore: ObservableObject {
             isStale = !failedLeagueSlugs.isEmpty
             lastError = leagueFailureMessages.values.sorted().joined(separator: "; ")
             isLoading = false
+            // Keep the last confirmed data available across view changes and app
+            // restarts even when the partition request fails before callbacks arrive.
+            let now = Date()
+            storeMemorySnapshot(
+                matches, key: key, savedAt: now,
+                failedLeagueSlugs: failedLeagueSlugs,
+                retryNotBeforeByLeague: leagueRetryNotBefore
+            )
+            await cache.write(
+                matches: matches, providerID: providerID, cacheKey: key,
+                ttl: 0, now: now
+            )
         }
     }
 
