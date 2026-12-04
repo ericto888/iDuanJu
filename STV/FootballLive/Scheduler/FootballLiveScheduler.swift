@@ -67,6 +67,13 @@ final class FootballLiveScheduler {
                 if !Task.isCancelled { self?.loopTask = nil }
             }
             await store.load(leagueSlugs: slugs, date: selectedDate)
+            let initiallyLiveSlugs = slugs.filter { slug in
+                Self.hasDisplayedLiveMatch(store.matches.filter { $0.leagueSlug == slug }, now: Date())
+            }
+            if !initiallyLiveSlugs.isEmpty {
+                // Do not leave a persisted live score on screen until the first timer tick.
+                await store.refreshLiveMatches(leagueSlugs: initiallyLiveSlugs)
+            }
             var states: [String: LeagueScheduleState] = [:]
             let initialNow = Date()
             for slug in slugs {
