@@ -733,8 +733,29 @@ final class FootballLiveStore: ObservableObject {
         if current.state == .finished, incomingState != .finished { return true }
         // 进行中的比赛不允许被“未开始”回退（ESPN CDN 常见滞后批次）。
         if current.isLiveLike, incomingState == .scheduled { return true }
-        // 同一进行状态下累计比赛时钟明显回退，说明是旧响应；允许 60s 的抖动。
-        // 跨状态（如进入加时、点球）时钟可能重置，不做回退判定，避免误挡正常推进。
+
+        let incomingIsLiveLike = [.live, .halftime, .extraTime, .penalties].contains(incomingState)
+        // ESPN 的 period 编号在常规时间、加时和点球阶段递增。
+        // 两边都有明确 period 时，以 period 为准识别跨状态回退；不依赖状态枚举排序，
+        // 因为 halftime -> live 是正常的下半场开球。
+        if current.isLiveLike, incomingIsLiveLike,
+           let currentPeriod = current.periodNumber,
+           let incomingPeriod = current.periodNumber,
+           incomingPeriod < currentPeriod {
+            return true
+        }
+        // 某些响应缺少 period：仍保护明确的加时/点球阶段，避免回到常规时间。
+        if current.state == .penalties,
+           [.live, .halftime, .extraTime, .scheduled].contains(incomingState) {
+            return true
+        }
+        if current.state == .extraTime,
+           [.live, .halftime, .scheduled].contains(incomingState) {
+            return true
+        }
+
+        // 同一比赛 period 内累计比赛时钟明显回退，说明是旧响应；允许 60s 的抖动。
+        // period 已推进时钟可能重置，因此不跨 period 比较 elapsedSeconds。
         if incomingState == current.state,
            current.isLiveLike,
            let currentClock = current.elapsedSeconds,
