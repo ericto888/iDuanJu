@@ -744,10 +744,6 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         return formatter.date(from: value)
     }
 
-    private static func retryDelay(_ value: String) -> TimeInterval? {
-        retryDate(value)?.timeIntervalSinceNow
-    }
-
     static func isValidLeagueSlug(_ value: String) -> Bool {
         guard !value.isEmpty, value.count <= 32 else { return false }
         return value.unicodeScalars.allSatisfy {
