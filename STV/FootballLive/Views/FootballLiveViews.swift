@@ -553,7 +553,7 @@ struct FootballLiveHomeView: View {
                         // 点击立即强制重试；后台退避轮询照常进行，成功后提示自动消失。
                         if store.isStale {
                             Button {
-                                Task { await store.refreshLiveMatches(leagueSlugs: selectedSlugs, force: true) }
+                                Task { await store.refreshLiveMatches(leagueSlugs: selectedSlugs, force: true, userInitiated: true) }
                             } label: {
                                 HStack(spacing: 5) {
                                     Image(systemName: "wifi.exclamationmark")
