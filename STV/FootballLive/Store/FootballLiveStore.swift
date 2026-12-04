@@ -176,8 +176,18 @@ final class FootballLiveStore: ObservableObject {
 
         if !forceRefresh, matches.isEmpty, let cached = await cache.read(providerID: providerID, cacheKey: key) {
             guard requestGeneration == generation else { return }
-            matches = cached.matches; lastReceivedAt = cached.savedAt; isStale = cached.isStale
+            matches = cached.matches
+            lastReceivedAt = cached.savedAt
+            isStale = cached.isStale
             failedLeagueSlugs = cached.isStale ? Set(slugs) : []
+            if !cached.isStale, !cached.matches.isEmpty {
+                // A fresh daily schedule can be reused after an app restart as well.
+                // The scheduler will independently refresh every displayed-live event.
+                storeMemorySnapshot(cached.matches, key: key, savedAt: cached.savedAt)
+                isLoading = false
+                lastError = nil
+                return
+            }
         }
 
         isLoading = true
@@ -1000,8 +1010,9 @@ final class FootballLiveStore: ObservableObject {
     }
 
     static func cacheTTL(for matches: [FootballLiveMatch]) -> TimeInterval {
-        if matches.contains(where: { [.live, .halftime, .extraTime, .penalties].contains($0.state) }) { return 15 }
-        if matches.contains(where: { $0.state == .scheduled }) { return 180 }
-        return 900
+        // Match lists are day-scoped and effectively static. Live scores and clocks
+        // are refreshed through single-event snapshots, not by expiring the schedule.
+        guard !matches.isEmpty else { return 900 }
+        return 24 * 60 * 60
     }
 }
