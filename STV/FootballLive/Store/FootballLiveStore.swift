@@ -558,7 +558,7 @@ final class FootballLiveStore: ObservableObject {
         }
         let now = Date()
         let selectedSlugs = leagueSlugs.map(Set.init)
-        let cooldown: TimeInterval = 18
+        let cooldown: TimeInterval = 8
         let liveStates: Set<FootballLiveMatchState> = [.live, .halftime, .extraTime, .penalties]
         let candidates = matches.filter { match in
             if let selectedSlugs, !selectedSlugs.contains(match.leagueSlug ?? "") { return false }
