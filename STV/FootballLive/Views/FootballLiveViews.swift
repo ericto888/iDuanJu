@@ -1955,108 +1955,11 @@ private enum FootballDetailTab: String, CaseIterable {
     case commentary = "文字直播"
 }
 
-/// 播放器打开期间允许详情内容下拉刷新；播放器关闭后，
-/// 仅在比分卡展开态启用系统刷新，收缩态下拉只用于恢复大卡，避免显示刷新指示器。
-private struct FootballDetailRefreshModifier: ViewModifier {
-    let isEnabled: Bool
-    let action: () async -> Void
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if isEnabled {
-            content.refreshable(action: action)
-        } else {
-            content
-        }
-    }
-}
-
 /// 详情页比分卡实测高度：供吸顶头布局使用。
 private struct FootballDetailHeaderHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
-    }
-}
-
-/// 在 UIKit 滚动视图开始 pan 识别前先仲裁方向：横向手势获胜时，
-/// 让 UIScrollView 的 pan（包括 refreshable 使用的下拉识别）失败；纵向手势则立即让路。
-@MainActor
-private struct FootballHorizontalSwipeGate: UIViewRepresentable {
-    let onSwipe: (Int) -> Void
-
-    func makeUIView(context: Context) -> FootballHorizontalSwipeGateView {
-        let view = FootballHorizontalSwipeGateView()
-        view.onSwipe = onSwipe
-        return view
-    }
-
-    func updateUIView(_ uiView: FootballHorizontalSwipeGateView, context: Context) {
-        uiView.onSwipe = onSwipe
-        uiView.attachToEnclosingScrollView()
-    }
-}
-
-@MainActor
-private final class FootballHorizontalSwipeGateView: UIView, UIGestureRecognizerDelegate {
-    var onSwipe: ((Int) -> Void)?
-    private weak var observedScrollView: UIScrollView?
-    private lazy var horizontalPan: UIPanGestureRecognizer = {
-        let recognizer = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
-        recognizer.delegate = self
-        recognizer.maximumNumberOfTouches = 1
-        recognizer.cancelsTouchesInView = false
-        recognizer.delaysTouchesBegan = false
-        return recognizer
-    }()
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        attachToEnclosingScrollView()
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        attachToEnclosingScrollView()
-    }
-
-    func attachToEnclosingScrollView() {
-        var ancestor = superview
-        while let view = ancestor, !(view is UIScrollView) {
-            ancestor = view.superview
-        }
-        guard let scrollView = ancestor as? UIScrollView,
-              observedScrollView !== scrollView else { return }
-
-        observedScrollView?.removeGestureRecognizer(horizontalPan)
-        observedScrollView = scrollView
-        scrollView.addGestureRecognizer(horizontalPan)
-    }
-
-    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard let pan = gestureRecognizer as? UIPanGestureRecognizer,
-              let scrollView = observedScrollView else { return false }
-        let velocity = pan.velocity(in: scrollView)
-        // 方向未明确或以纵向为主时失败，让系统滚动和下拉刷新正常接管。
-        return abs(velocity.x) > 30 && abs(velocity.x) > abs(velocity.y) * 1.35
-    }
-
-    func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
-    ) -> Bool {
-        guard let scrollView = observedScrollView else { return false }
-        // ScrollView 的 pan 等待本识别器先判定；本识别器确认纵向时失败，系统滚动随后接管。
-        return otherGestureRecognizer === scrollView.panGestureRecognizer
-    }
-
-    @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
-        guard recognizer.state == .ended, let scrollView = observedScrollView else { return }
-        let translation = recognizer.translation(in: scrollView)
-        let horizontal = translation.x
-        let vertical = translation.y
-        guard abs(horizontal) > 70, abs(horizontal) > abs(vertical) * 2.0 else { return }
-        onSwipe?(horizontal < 0 ? 1 : -1)
     }
 }
 
@@ -2083,6 +1986,8 @@ struct FootballMatchDetailView: View {
     @State private var headerStateBeforePlayer: (progress: CGFloat, isCollapsed: Bool)?
     /// 最近一次详情滚动偏移；短内容没有可滚动距离时，用于确认下拉手势发生在顶部。
     @State private var detailScrollOffsetY: CGFloat = 0
+    /// 收缩态下拉优先用于恢复大卡：标记后拦截同一次手势触发的详情刷新。
+    @State private var suppressNextDetailRefresh = false
     /// 点击线路后在吸顶头下方内嵌播放的线路；非空即展开 16:9 播放器。
     @State private var inlineLine: HGPlayLine?
     /// 当前内嵌线路所属的 Provider；与线路一起决定播放内核与选中态。
@@ -2137,19 +2042,6 @@ struct FootballMatchDetailView: View {
                     }
                 }
                 .accessibilityIdentifier("football.detail.scrollView")
-                .background {
-                    FootballHorizontalSwipeGate { direction in
-                        guard !didSwipeDetailTab else { return }
-                        didSwipeDetailTab = true
-                        DS.tick()
-                        shiftDetailTab(direction)
-                        Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 220_000_000)
-                            didSwipeDetailTab = false
-                        }
-                    }
-                    .allowsHitTesting(false)
-                }
                 // 滚动进度直接跟手；阈值状态只负责锁定两档布局，不给每帧滚动叠加动画。
                 .compatOnScrollYContinuous { y in
                     guard y.isFinite else { return }
@@ -2164,9 +2056,33 @@ struct FootballMatchDetailView: View {
                 }
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 10)
+                        .onChanged { value in
+                            let horizontal = value.translation.width
+                            let vertical = value.translation.height
+                            // 明确向下拉且发生在顶部时，按当前状态预先决定是否拦截系统刷新：
+                            // 播放器关闭且比分卡收缩，这次下拉只恢复大卡，其余情况正常刷新。
+                            if detailScrollOffsetY <= 2,
+                               vertical > 18,
+                               vertical > abs(horizontal) * 1.2 {
+                                suppressNextDetailRefresh = !isDetailPullToRefreshEnabled
+                            }
+                        }
                         .onEnded { value in
                             let horizontal = value.translation.width
                             let vertical = value.translation.height
+                            // 明确的横向手势只切换 Tab。
+                            if !didSwipeDetailTab,
+                               abs(horizontal) > 70,
+                               abs(horizontal) > abs(vertical) * 2.0 {
+                                didSwipeDetailTab = true
+                                DS.tick()
+                                shiftDetailTab(horizontal < 0 ? 1 : -1)
+                                Task { @MainActor in
+                                    try? await Task.sleep(nanoseconds: 220_000_000)
+                                    didSwipeDetailTab = false
+                                }
+                                return
+                            }
                             // 短内容没有足够滚动距离时，ScrollView 不一定产生正向偏移；
                             // 仅在顶部的明确上滑手势补齐收缩，长内容仍由滚动偏移连续驱动。
                             // 播放器打开期间不响应手势补偿，避免改变播放时的收缩状态。
@@ -2197,9 +2113,15 @@ struct FootballMatchDetailView: View {
                         }
                 )
                 .scrollIndicators(.hidden)
-                .modifier(FootballDetailRefreshModifier(isEnabled: isDetailPullToRefreshEnabled) {
+                // 始终挂载系统刷新，保持 ScrollView 结构稳定，避免比分卡收放时重建打断横向手势。
+                // 收缩态下拉由手势标记拦截，只用于恢复大卡，不触发实际刷新。
+                .refreshable {
+                    if suppressNextDetailRefresh {
+                        suppressNextDetailRefresh = false
+                        return
+                    }
                     await refreshCurrentTab()
-                })
+                }
                 .onChange(of: selectedDetailTab) { _ in
                     // Tab 内容共用同一 ScrollView，切换后回到顶部，但不重置比分卡收缩状态。
                     withAnimation(.easeInOut(duration: 0.22)) {
