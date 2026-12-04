@@ -556,6 +556,7 @@ final class FootballLiveMapperTests: XCTestCase {
         )
     }
 
+    @MainActor
     func testSchedulerCapsLeagueRefreshAroundScheduledKickoff() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let upcoming = makePolicyMatch(state: .scheduled, kickoff: now.addingTimeInterval(30))
