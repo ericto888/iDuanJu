@@ -21,9 +21,35 @@ final class StatusBarGate: ObservableObject {
     func refreshAppearance() {
         for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
             for win in scene.windows {
+                // After a `preferredColorScheme` change SwiftUI can re-resolve the root hosting
+                // controller's appearance while the visible child still owns the actual status-bar
+                // preference. Refresh the active chain too, otherwise the bar can stay hidden
+                // (or keep the old style) until the app is relaunched.
+                let visible = Self.visibleViewController(from: win.rootViewController)
+                visible?.setNeedsStatusBarAppearanceUpdate()
+                visible?.navigationController?.setNeedsStatusBarAppearanceUpdate()
                 win.rootViewController?.setNeedsStatusBarAppearanceUpdate()
             }
         }
+    }
+
+    /// Deepest visible view controller, so appearance updates reach the controller that
+    /// actually answers `preferredStatusBarHidden` / `preferredStatusBarStyle`.
+    private static func visibleViewController(from controller: UIViewController?) -> UIViewController? {
+        guard let controller else { return nil }
+        if let nav = controller as? UINavigationController {
+            return visibleViewController(from: nav.visibleViewController) ?? nav
+        }
+        if let tab = controller as? UITabBarController {
+            return visibleViewController(from: tab.selectedViewController) ?? tab
+        }
+        if let presented = controller.presentedViewController {
+            return visibleViewController(from: presented)
+        }
+        for child in controller.children.reversed() {
+            if let visible = visibleViewController(from: child) { return visible }
+        }
+        return controller
     }
 }
 
