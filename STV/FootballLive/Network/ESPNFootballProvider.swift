@@ -397,12 +397,12 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
     func fetchMatchDetail(leagueSlug: String, eventID: String) async throws -> FootballLiveMatchDetailPayload {
         guard Self.isValidLeagueSlug(leagueSlug) else { throw ESPNFootballProviderError.invalidLeagueSlug }
         guard Self.isValidEventID(eventID), !hosts.isEmpty else { throw ESPNFootballProviderError.invalidEventID }
-        let data = try await fetchData { host in
+        let fetched = try await fetchData { host in
             try Self.makeDetailRequest(host: host, leagueSlug: leagueSlug, eventID: eventID)
         }
         // 观测时间取响应到达时刻：写入合并用它判断新旧，请求发起时刻会被先发后到的响应误导。
-        let receivedAt = Date()
-        let payload = try JSONDecoder().decode(ESPNFootballDetailDTO.self, from: data)
+        let receivedAt = fetched.metadata.receivedAt
+        let payload = try JSONDecoder().decode(ESPNFootballDetailDTO.self, from: fetched.data)
         return FootballLiveMatchDetailPayload(
             detail: ESPNFootballDetailMapper.map(payload, eventID: eventID, receivedAt: receivedAt),
             snapshot: ESPNFootballDetailMapper.snapshot(from: payload, receivedAt: receivedAt)
@@ -414,12 +414,12 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
     func fetchMatchSnapshot(leagueSlug: String, eventID: String) async throws -> FootballLiveMatchSnapshot {
         guard Self.isValidLeagueSlug(leagueSlug) else { throw ESPNFootballProviderError.invalidLeagueSlug }
         guard Self.isValidEventID(eventID), !hosts.isEmpty else { throw ESPNFootballProviderError.invalidEventID }
-        let data = try await fetchData { host in
+        let fetched = try await fetchData { host in
             try Self.makeSnapshotRequest(host: host, leagueSlug: leagueSlug, eventID: eventID)
         }
         // 观测时间取响应到达时刻，保证乱序返回时以“谁先观测到”判定新旧。
-        let receivedAt = Date()
-        let event = try JSONDecoder().decode(ESPNFootballScoreboardDTO.Event.self, from: data)
+        let receivedAt = fetched.metadata.receivedAt
+        let event = try JSONDecoder().decode(ESPNFootballScoreboardDTO.Event.self, from: fetched.data)
         guard let snapshot = ESPNFootballMapper.snapshot(from: event, receivedAt: receivedAt) else {
             throw ESPNFootballProviderError.invalidResponse
         }
