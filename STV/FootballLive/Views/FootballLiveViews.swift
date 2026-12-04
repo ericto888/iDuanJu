@@ -4145,20 +4145,26 @@ struct FootballMatchDetailView: View {
         await store.loadDetail(leagueSlug: slug, eventID: currentMatch.providerEventID, forceRefresh: force)
     }
 
-    /// 下拉刷新只刷新当前 Tab 需要的数据；顶部比分卡始终同步当前比赛。
+    /// 下拉刷新按当前 Tab 的数据职责分流，避免把直播 Provider 与 ESPN 请求绑成一个刷新任务。
     private func refreshCurrentTab() async {
-        // 完场超过 1 小时后，禁止下拉刷新触发详情/比分/线路请求。
         guard !shouldStopFinishedDetailRefresh else { return }
         switch detailActiveTab {
         case .live:
-            async let matchRefresh: Void = refreshCurrentMatch(force: true)
-            async let sourceRefresh: Void = loadLiveSources(force: true, manual: true)
-            _ = await (matchRefresh, sourceRefresh)
+            // 直播 Tab 只刷新 Provider 线路列表；线路状态/错误由 liveSourceLoading、
+            // liveSourceError 与 lastSourcesUpdatedAt 独立管理。比分仍由 ESPN 比赛刷新周期维护。
+            await refreshLiveSources()
         default:
+            // ESPN 比赛状态与 ESPN 详情属于同一数据域，但各自请求、各自更新数据。
             async let matchRefresh: Void = refreshCurrentMatch(force: true)
             async let detailRefresh: Void = loadDetail(force: true)
             _ = await (matchRefresh, detailRefresh)
         }
+    }
+
+    /// 只刷新直播 Provider 线路，不触发 ESPN 比分或详情请求。
+    private func refreshLiveSources() async {
+        guard !shouldStopFinishedDetailRefresh else { return }
+        await loadLiveSources(force: true, manual: true)
     }
 
     /// 下拉刷新时一并刷新当前这一场：比分、状态、比赛时间都会同步到顶部比分卡。
