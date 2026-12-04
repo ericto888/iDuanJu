@@ -721,7 +721,7 @@ final class FootballLiveStore: ObservableObject {
 
     /// 旧响应保护：早发出、晚返回的响应不得把比分/状态写回旧值。
     /// 整批 scoreboard 与单场接口共用同一判定，防止详情页刚写入的新比分被滞后响应覆盖。
-    private static func isStale(
+    static func isStale(
         state incomingState: FootballLiveMatchState,
         elapsedSeconds incomingClock: Int?,
         receivedAt: Date,
