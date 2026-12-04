@@ -176,9 +176,21 @@ enum ESPNFootballMapper {
         )
     }
 
+    /// Prefer the first competition that actually contains both sides of a fixture.
+    /// ESPN can include placeholder competitions before the populated fixture object.
+    private static func fixtureCompetition(
+        for event: ESPNFootballScoreboardDTO.Event
+    ) -> ESPNFootballScoreboardDTO.Competition? {
+        event.competitions?.first { competition in
+            let competitors = competition.competitors ?? []
+            return competitors.contains { $0.homeAway == "home" }
+                && competitors.contains { $0.homeAway == "away" }
+        }
+    }
+
     static func map(_ payload: ESPNFootballScoreboardDTO, receivedAt: Date = Date(), leagueSlug: String? = nil) -> [FootballLiveMatch] {
         return payload.events.compactMap { event in
-            guard let competition = event.competitions?.first,
+            guard let competition = fixtureCompetition(for: event),
                   let competitors = competition.competitors,
                   let home = competitors.first(where: { $0.homeAway == "home" }),
                   let away = competitors.first(where: { $0.homeAway == "away" }),
@@ -231,7 +243,7 @@ enum ESPNFootballMapper {
 
     /// 单场快照：`/scoreboard/{eventID}` 返回的就是一个 Event 对象，字段与整批 scoreboard 一致。
     static func snapshot(from event: ESPNFootballScoreboardDTO.Event, receivedAt: Date = Date()) -> FootballLiveMatchSnapshot? {
-        guard let competition = event.competitions?.first,
+        guard let competition = fixtureCompetition(for: event),
               let competitors = competition.competitors,
               let home = competitors.first(where: { $0.homeAway == "home" }),
               let away = competitors.first(where: { $0.homeAway == "away" }) else { return nil }
