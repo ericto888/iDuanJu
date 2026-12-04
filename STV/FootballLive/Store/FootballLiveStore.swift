@@ -457,7 +457,7 @@ final class FootballLiveStore: ObservableObject {
             // A single-event snapshot may have completed while the batch request was
             // in flight. It must win over the retained old copy even when that league
             // scoreboard subsequently failed.
-            let mergedByID = Dictionary(
+            var mergedByID = Dictionary(
                 Self.mergingFailedLeaguePartitions(
                     accepted: accepted,
                     current: matches,
