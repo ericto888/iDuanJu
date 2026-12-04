@@ -1,4 +1,7 @@
 import Foundation
+#if DEBUG
+import CryptoKit
+#endif
 
 enum ESPNFootballProviderError: Error {
     case invalidLeagueSlug
@@ -437,6 +440,75 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveM
         lines.append("说明：本测试逐个尝试 ESPN 域名，成功后停止切换。中文检测仅代表返回字段中出现汉字，无法单凭响应证明服务端接受或应用了 lang/region 参数；本次也只检测比分列表字段。")
         return lines.joined(separator: "\n")
     }
+
+#if DEBUG
+    /// Read-only diagnostic probe. It compares each ESPN host and endpoint directly,
+    /// without mutating Store state or using the normal fallback/retry path.
+    func runFeedProbe(leagueSlug: String, date: Date?, eventID: String?) async -> String {
+        guard Self.isValidLeagueSlug(leagueSlug) else { return "ESPN Feed Probe: invalid league slug" }
+        let probeID = UUID().uuidString
+        var lines = ["ESPN Feed Probe \(probeID)", "league=\(leagueSlug) date=\(date.map(String.init(describing:)) ?? "all") event=\(eventID ?? "none")"]
+        let endpoints: [(String, (URL) throws -> URLRequest)] = [
+            ("scoreboard", { try Self.makeRequest(host: $0, leagueSlug: leagueSlug, date: date) })
+        ]
+        var requests = endpoints
+        if let eventID, Self.isValidEventID(eventID) {
+            requests.append(("snapshot", { try Self.makeSnapshotRequest(host: $0, leagueSlug: leagueSlug, eventID: eventID) }))
+            requests.append(("summary", { try Self.makeDetailRequest(host: $0, leagueSlug: leagueSlug, eventID: eventID) }))
+        }
+
+        for host in hosts {
+            for (endpoint, makeRequest) in requests {
+                if Task.isCancelled { return lines.joined(separator: "\n") }
+                let requestID = UUID().uuidString
+                let startedAt = Date()
+                do {
+                    let request = try makeRequest(host)
+                    let (data, response) = try await session.data(for: request)
+                    let elapsed = Date().timeIntervalSince(startedAt) * 1_000
+                    guard let http = response as? HTTPURLResponse else {
+                        lines.append("request=\(requestID) host=\(host.host ?? "?") endpoint=\(endpoint) error=non-http-response")
+                        continue
+                    }
+                    let headerNames = ["Date", "Age", "Cache-Control", "ETag", "Last-Modified", "Via", "Server", "X-Cache", "CF-Cache-Status", "X-Served-By"]
+                    let headerText = headerNames.compactMap { name -> String? in
+                        guard let value = http.value(forHTTPHeaderField: name) else { return nil }
+                        return "\(name)=\(value)"
+                    }.joined(separator: " ")
+                    let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+                    let mime = http.value(forHTTPHeaderField: "Content-Type") ?? "unknown"
+                    lines.append("request=\(requestID) host=\(host.host ?? "?") endpoint=\(endpoint) status=\(http.statusCode) mime=\(mime) bytes=\(data.count) elapsedMs=\(Int(elapsed)) sha256=\(hash) \(headerText)")
+
+                    guard (200..<300).contains(http.statusCode) else { continue }
+                    if endpoint == "scoreboard" {
+                        do {
+                            let payload = try JSONDecoder().decode(ESPNFootballScoreboardDTO.self, from: data)
+                            let mapped = ESPNFootballMapper.map(payload, leagueSlug: leagueSlug)
+                            lines.append("request=\(requestID) events=\(payload.events.count) mapped=\(mapped.count) dropped=\(max(0, payload.events.count - mapped.count))")
+                            for match in mapped {
+                                lines.append("event=\(match.providerEventID) state=\(match.state) score=\(match.homeScore.map(String.init) ?? "?")-\(match.awayScore.map(String.init) ?? "?") period=\(match.periodNumber.map(String.init) ?? "?") clock=\(match.displayClock ?? "?") kickoff=\(match.kickoffAt.map(ISO8601DateFormatter().string(from:)) ?? "?")")
+                            }
+                        } catch {
+                            lines.append("request=\(requestID) decodeError=\(error)")
+                        }
+                    } else if endpoint == "snapshot" {
+                        do {
+                            let event = try JSONDecoder().decode(ESPNFootballScoreboardDTO.Event.self, from: data)
+                            let mapped = ESPNFootballMapper.snapshot(from: event, receivedAt: Date())
+                            lines.append("request=\(requestID) snapshotEvent=\(event.id) mapped=\(mapped == nil ? "no" : "yes")")
+                        } catch {
+                            lines.append("request=\(requestID) snapshotDecodeError=\(error)")
+                        }
+                    }
+                } catch {
+                    lines.append("request=\(requestID) host=\(host.host ?? "?") endpoint=\(endpoint) error=\(error)")
+                }
+            }
+        }
+        lines.append("说明：这是单次直连对照；响应头缺失时不推断 CDN 缓存状态。Summary 仅采样，不写入首页 Store。")
+        return lines.joined(separator: "\n")
+    }
+#endif
 
     private func fetchData(makeRequest: (URL) throws -> URLRequest) async throws -> Data {
         var lastError: Error?
