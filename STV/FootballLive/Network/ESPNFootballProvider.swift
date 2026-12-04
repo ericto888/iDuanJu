@@ -34,7 +34,7 @@ private actor ESPNRequestLimiter {
         }
     }
 
-    func acquire() async {
+    func acquire() async throws {
         if activeRequests < limit {
             activeRequests += 1
         } else {
@@ -43,20 +43,25 @@ private actor ESPNRequestLimiter {
             }
         }
 
-        // A waiter may have entered the permit queue before another request received
-        // HTTP 429. Re-check the shared deadline after permit hand-off, before HTTP.
-        while let deadline = blockedUntil, deadline > Date() {
-            let maximumSleepSeconds = Double(UInt64.max / 1_000_000_000)
-            let safeDelay = min(max(0, deadline.timeIntervalSinceNow), maximumSleepSeconds)
-            do {
+        do {
+            try Task.checkCancellation()
+            // A waiter may have entered the permit queue before another request received
+            // HTTP 429. Re-check the shared deadline after permit hand-off, before HTTP.
+            while let deadline = blockedUntil, deadline > Date() {
+                let maximumSleepSeconds = Double(UInt64.max / 1_000_000_000)
+                let safeDelay = min(max(0, deadline.timeIntervalSinceNow), maximumSleepSeconds)
                 try await Task.sleep(nanoseconds: UInt64(safeDelay * 1_000_000_000))
-            } catch {
-                return
+                try Task.checkCancellation()
             }
-        }
-        if blockedUntil != nil, (blockedUntil ?? .distantPast) <= Date() {
-            blockedUntil = nil
-            UserDefaults.standard.removeObject(forKey: retryDeadlineKey)
+            if blockedUntil != nil, (blockedUntil ?? .distantPast) <= Date() {
+                blockedUntil = nil
+                UserDefaults.standard.removeObject(forKey: retryDeadlineKey)
+            }
+        } catch {
+            // acquire() already owns a permit after the queue hand-off. Return it
+            // before propagating cancellation so a cancelled waiter cannot leak capacity.
+            release()
+            throw error
         }
     }
 
@@ -114,7 +119,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
     /// single-event snapshots, summaries and league-directory lookups.
     private func performRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
         try await Self.requestLimiter.waitForRateLimit()
-        await Self.requestLimiter.acquire()
+        try await Self.requestLimiter.acquire()
         if Task.isCancelled {
             await Self.requestLimiter.release()
             throw CancellationError()
