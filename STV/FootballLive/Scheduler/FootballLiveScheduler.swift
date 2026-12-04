@@ -72,7 +72,9 @@ final class FootballLiveScheduler {
                 // A kickoff optimization must never shorten a server-mandated 429 wait.
                 let delay = max(kickoffAdjustedDelay, serverDeadlineDelay)
                 do {
-                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                    let maximumSleepSeconds = Double(UInt64.max / 1_000_000_000)
+                    let safeDelay = min(max(0, delay), maximumSleepSeconds)
+                    try await Task.sleep(nanoseconds: UInt64(safeDelay * 1_000_000_000))
                 } catch { break }
                 guard !Task.isCancelled, self?.isVisible == true, self?.isForeground == true else { break }
                 await store.load(leagueSlugs: slugs, date: selectedDate, forceRefresh: true)
