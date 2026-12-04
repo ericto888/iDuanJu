@@ -632,6 +632,19 @@ final class FootballLiveStoreTests: XCTestCase {
         XCTAssertNotNil(batch.failureMessages["esp.1"])
     }
 
+    func testServiceDoesNotImmediatelyRetryRateLimitedLeague() async {
+        let provider = RateLimitedLeagueScoreboardProvider()
+        do {
+            _ = try await ESPNFootballService(provider: provider).fetchScoreboards(leagueSlugs: ["eng.1"])
+            XCTFail("A rate-limited request should not be reported as a successful batch")
+        } catch {
+            // Expected: 429 is handled by Retry-After at the transport boundary,
+            // then surfaced to the scheduler rather than immediately retried by Service.
+        }
+        let calls = await provider.callCount
+        XCTAssertEqual(calls, 1)
+    }
+
     @MainActor
     func testSameQueryForcedRefreshesCoalesceToOneFollowUp() async throws {
         let provider = CountingLeagueScoreboardProvider()
@@ -651,6 +664,16 @@ final class FootballLiveStoreTests: XCTestCase {
         XCTAssertEqual(callCount, 2, "Concurrent forced refreshes should produce the active request plus one follow-up")
     }
 
+}
+
+
+private actor RateLimitedLeagueScoreboardProvider: FootballLiveScoreboardProviding {
+    private(set) var callCount = 0
+
+    func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] {
+        callCount += 1
+        throw ESPNFootballProviderError.httpStatus(429)
+    }
 }
 
 
