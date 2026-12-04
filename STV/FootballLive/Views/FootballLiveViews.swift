@@ -634,7 +634,7 @@ struct FootballLiveHomeView: View {
             .refreshable {
                 // 赛程列表首次加载后基本稳定；下拉刷新只更新当前显示为直播的赛事动态，
                 // 不重复下载当天全部联赛赛程。
-                await store.refreshLiveMatches(leagueSlugs: selectedSlugs, force: true)
+                await store.refreshLiveMatches(leagueSlugs: selectedSlugs, force: true, userInitiated: true)
             }
 
             homeFixedHeader
