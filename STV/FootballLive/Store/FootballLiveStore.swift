@@ -89,6 +89,7 @@ final class FootballLiveStore: ObservableObject {
         var matches: [FootballLiveMatch]
         var savedAt: Date
         var failedLeagueSlugs: Set<String>
+        var retryNotBeforeByLeague: [String: Date]
     }
     private var memorySnapshots: [String: MemorySnapshot] = [:]
     private var failedLeagueSlugs: Set<String> = []
@@ -153,7 +154,7 @@ final class FootballLiveStore: ObservableObject {
                 lastReceivedAt = snapshot.savedAt
                 failedLeagueSlugs = snapshot.failedLeagueSlugs
                 leagueFailureMessages = [:]
-                leagueRetryNotBefore = [:]
+                leagueRetryNotBefore = snapshot.retryNotBeforeByLeague
                 isStale = !snapshot.failedLeagueSlugs.isEmpty
             } else {
                 matches = []; lastReceivedAt = nil; failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; isStale = false
@@ -220,7 +221,7 @@ final class FootballLiveStore: ObservableObject {
                     .joined(separator: "; ")
                 self.isLoading = false
                 self.refreshTask = nil
-                self.storeMemorySnapshot(self.matches, key: key, savedAt: now, failedLeagueSlugs: self.failedLeagueSlugs)
+                self.storeMemorySnapshot(self.matches, key: key, savedAt: now, failedLeagueSlugs: self.failedLeagueSlugs, retryNotBeforeByLeague: self.leagueRetryNotBefore)
                 await self.cache.write(matches: self.matches, providerID: self.providerID, cacheKey: key,
                                        ttl: self.isStale ? 0 : Self.cacheTTL(for: self.matches), now: now)
             } catch is CancellationError {
@@ -324,7 +325,7 @@ final class FootballLiveStore: ObservableObject {
         lastReceivedAt = snapshot.savedAt
         failedLeagueSlugs = snapshot.failedLeagueSlugs
         leagueFailureMessages = [:]
-        leagueRetryNotBefore = [:]
+        leagueRetryNotBefore = snapshot.retryNotBeforeByLeague
         isStale = !snapshot.failedLeagueSlugs.isEmpty
         isLoading = false
         lastError = failedLeagueSlugs.isEmpty ? nil : "部分联赛上次刷新失败"
@@ -335,9 +336,15 @@ final class FootballLiveStore: ObservableObject {
         _ matches: [FootballLiveMatch],
         key: String,
         savedAt: Date,
-        failedLeagueSlugs: Set<String> = []
+        failedLeagueSlugs: Set<String> = [],
+        retryNotBeforeByLeague: [String: Date] = [:]
     ) {
-        memorySnapshots[key] = MemorySnapshot(matches: matches, savedAt: savedAt, failedLeagueSlugs: failedLeagueSlugs)
+        memorySnapshots[key] = MemorySnapshot(
+            matches: matches,
+            savedAt: savedAt,
+            failedLeagueSlugs: failedLeagueSlugs,
+            retryNotBeforeByLeague: retryNotBeforeByLeague
+        )
         let limit = 16
         guard memorySnapshots.count > limit else { return }
         let overflow = memorySnapshots.count - limit
