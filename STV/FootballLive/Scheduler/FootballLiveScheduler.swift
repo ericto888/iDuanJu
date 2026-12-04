@@ -12,8 +12,12 @@ final class FootballLiveScheduler {
     init(store: FootballLiveStore) { self.store = store }
 
     func configure(leagueSlugs: [String], date: Date? = nil) {
-        // 参数未变化时不重启轮询：从详情页返回首页不应再次请求整份赛程。
-        guard self.leagueSlugs != leagueSlugs || self.date != date else { return }
+        // 参数未变化且轮询仍在运行时不重启；若上一轮自然结束，则允许重新启动。
+        if self.leagueSlugs == leagueSlugs, self.date == date {
+            guard isVisible, isForeground, loopTask == nil else { return }
+            restartIfNeeded()
+            return
+        }
         self.leagueSlugs = leagueSlugs
         self.date = date
         restartIfNeeded()
@@ -57,6 +61,11 @@ final class FootballLiveScheduler {
         let selectedDate = date
         loopTask = Task { [weak self, weak store] in
             guard let store else { return }
+            defer {
+                // A naturally completed loop must not leave a non-nil task handle
+                // that prevents configure() from restarting polling later.
+                if !Task.isCancelled { self?.loopTask = nil }
+            }
             await store.load(leagueSlugs: slugs, date: selectedDate)
             var states: [String: LeagueScheduleState] = [:]
             let initialNow = Date()
@@ -66,7 +75,9 @@ final class FootballLiveScheduler {
                 let failed = store.failedLeagueSlugsForScheduling.contains(slug)
                 let serverDeadline = store.retryNotBefore(for: slug)
                 let nextDue: Date
-                if failed {
+                if Self.hasDisplayedLiveMatch(leagueMatches, now: initialNow) {
+                    nextDue = initialNow.addingTimeInterval(Self.refreshInterval(for: leagueMatches, now: initialNow))
+                } else if failed {
                     nextDue = max(initialNow.addingTimeInterval(Self.backoffDelay(for: 1)), serverDeadline ?? .distantPast)
                 } else if Self.needsPolling(leagueMatches) {
                     let interval = Self.refreshInterval(for: leagueMatches, now: initialNow)
@@ -100,11 +111,23 @@ final class FootballLiveScheduler {
                 let now = Date()
                 let dueSlugs = slugs.filter { (states[$0]?.nextDueAt ?? .distantFuture) <= now }
                 guard !dueSlugs.isEmpty else { continue }
-                await store.refreshLeaguePartitions(
-                    dueSlugs,
-                    selectedLeagueSlugs: slugs,
-                    date: selectedDate
-                )
+                // Daily fixtures are effectively static after the first scoreboard load.
+                // For leagues with displayed-live matches, refresh each live event through its
+                // lightweight snapshot endpoint instead of re-downloading the whole league schedule.
+                let liveDueSlugs = dueSlugs.filter { slug in
+                    Self.hasDisplayedLiveMatch(store.matches.filter { $0.leagueSlug == slug }, now: now)
+                }
+                let scoreboardDueSlugs = dueSlugs.filter { !liveDueSlugs.contains($0) }
+                if !scoreboardDueSlugs.isEmpty {
+                    await store.refreshLeaguePartitions(
+                        scoreboardDueSlugs,
+                        selectedLeagueSlugs: slugs,
+                        date: selectedDate
+                    )
+                }
+                if !liveDueSlugs.isEmpty {
+                    await store.refreshLiveMatches(leagueSlugs: liveDueSlugs)
+                }
                 guard !Task.isCancelled else { break }
 
                 let refreshedAt = Date()
@@ -116,7 +139,20 @@ final class FootballLiveScheduler {
                         lastContentChangedAt: nil, failureStreak: 0,
                         contentFingerprint: fingerprint
                     )
-                    if store.failedLeagueSlugsForScheduling.contains(slug) {
+                    let hasDisplayedLive = Self.hasDisplayedLiveMatch(leagueMatches, now: refreshedAt)
+                    if hasDisplayedLive {
+                        // Single-event snapshot polling is independent of scoreboard failures.
+                        // Keep every displayed-live fixture on the short refresh cadence.
+                        state.lastSuccessAt = refreshedAt
+                        if fingerprint != state.contentFingerprint {
+                            state.lastContentChangedAt = refreshedAt
+                            state.contentFingerprint = fingerprint
+                        }
+                        state.failureStreak = 0
+                        state.nextDueAt = refreshedAt.addingTimeInterval(
+                            Self.refreshInterval(for: leagueMatches, now: refreshedAt)
+                        )
+                    } else if store.failedLeagueSlugsForScheduling.contains(slug) {
                         state.failureStreak += 1
                         let backoff = Self.backoffDelay(for: state.failureStreak)
                         let serverDeadline = store.retryNotBefore(for: slug) ?? .distantPast
@@ -144,10 +180,13 @@ final class FootballLiveScheduler {
                     states[slug] = state
                 }
 
-                // Fixture-level corrections stay separate and rate-limited.
-                await store.refreshKickedOffButScheduled()
-                await store.refreshStagnantLiveMatches()
             }
+        }
+    }
+
+    private static func hasDisplayedLiveMatch(_ matches: [FootballLiveMatch], now: Date) -> Bool {
+        matches.contains {
+            [.live, .halftime, .extraTime, .penalties].contains($0.displayState(now: now))
         }
     }
 
