@@ -553,12 +553,13 @@ struct FootballLiveHomeView: View {
                         // 点击立即强制重试；后台退避轮询照常进行，成功后提示自动消失。
                         if store.isStale {
                             Button {
-                                Task { await store.refreshLiveMatches(leagueSlugs: selectedSlugs, force: true, userInitiated: true) }
+                                // 这是赛程分区失败后的专门重试入口；普通下拉刷新只更新直播单场数据。
+                                Task { await store.load(leagueSlugs: selectedSlugs, date: queryDate, forceRefresh: true, userInitiated: true) }
                             } label: {
                                 HStack(spacing: 5) {
                                     Image(systemName: "wifi.exclamationmark")
                                         .font(.caption2.weight(.semibold))
-                                    Text("实时数据刷新失败，点击重试")
+                                    Text("赛程数据加载失败，点击重试")
                                         .font(.caption2)
                                 }
                                 .foregroundStyle(Color.red.opacity(0.7))
