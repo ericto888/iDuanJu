@@ -896,25 +896,26 @@ HTTP 200 和收到新响应不等于内容更新；比分没有变化也不一�
 - Provider 新增结构化 FootballLeagueScoreboardResult：区分完整成功与不完整结果，并保留可用比赛和失败原因。
 - 一个日期请求失败、JSON 解码失败、非空 events 映射为 0 场，或映射数少于原始 events 数时，联赛结果标记不完整；不会把部分结果伪装成完整空赛程。
 - 相邻 UTC 日期出现相同 eventID 时，优先保留状态推进更高的快照（Final > Penalties > Extra Time > Live/Halftime > Scheduled/其他 > Unknown），同状态再结合接收时间合并。
-- 429 不切换备用 Host 扩大请求；同 Host 最多重试一次，优先遵守 Retry-After，超过可等待上限则交给 Scheduler 退避。
+- 429 不切换备用 Host 扩大请求；同 Host 最多重试一次。秒数与 HTTP-date 两种 Retry-After 均解析成绝对截止时间，长等待以结构化 retryNotBefore 交给 Store / Scheduler。
 - 400 和 429 不切换备用 Host；404 等可能因 ESPN 两个站点 Host 路由差异产生的响应仍允许尝试备用 Host，408、5xx、网络错误也允许有限故障转移。
 - Provider 不再对日期失败额外嵌套重试；重试预算统一由 Service 执行一次联赛级重试，避免日期级和联赛级多层重试叠加。
 
 ### 12.3 Service
 
 - Service 返回 FootballLiveScoreboardBatch，保留成功联赛集合、失败联赛集合、失败原因和成功比赛。
+- Service 对每个联赛完成的初次请求立即回调 Store；必要的重试完成后再次回调最终结果。快速联赛不再等待最慢联赛和其他联赛重试结束才发布。
 - 各联赛独立执行，最多 3 个联赛任务并发；某个联赛失败不阻塞其他联赛的成功结果。
 - Store 对相同查询的并发刷新进行合并；重复强制刷新最多排一个 follow-up，避免连续下拉/定时刷新互相取消并制造请求风暴。
-- 不完整/暂时性失败联赛最多重试一次；永久性 4xx 和 429 不再由 Service 立即重复请求。
+- 不完整/暂时性失败联赛最多重试一次；永久性 4xx 和 429 不再由 Service 立即重复请求。Scheduler 的轮询等待不允许被开球时间优化缩短到 Retry-After 截止时间之前。
 - 重试结果优先采用完整结果；若重试仍不完整，保留信息更完整的一次失败原因用于诊断，但不把部分比赛写入 Store；该联赛继续显示上一份完整快照。
 - 合并重复 eventID 时优先状态更高的快照，防止 Scheduled 覆盖 Live/Final。
 
 ### 12.4 Store 与缓存
 
-- Store 只替换完整成功的联赛分区。
+- Store 只替换完整成功的联赛分区；收到每个联赛回调时立即独立替换该分区，失败分区保持旧数据，其他尚未完成的联赛继续显示原快照。
 - 失败联赛继续展示上一份已确认数据；成功联赛即使合法返回空 events，也会清除该联赛旧赛程。
 - 只要存在失败联赛，整体快照保持 stale 并保留分联赛错误信息。
-- 部分成功快照在内存中记录失败联赛集合；磁盘缓存 TTL 置为 0，防止下一次切换联赛/日期时把不完整数据当作新鲜缓存。
+- 部分成功快照在内存中记录失败联赛集合和每联赛 Retry-After 截止时间；磁盘缓存 TTL 置为 0，防止下一次切换联赛/日期时把不完整数据当作新鲜缓存。
 - 全部联赛失败时保留当前已知比赛，标记失败联赛并写入过期缓存，等待后续重试。
 - 单场 Snapshot 更新不会错误清除其他失败联赛造成的 stale 状态。
 
@@ -935,8 +936,9 @@ HTTP 200 和收到新响应不等于内容更新；比分没有变化也不一�
 - 混合联赛回归：一个联赛刷新成功、另一个联赛刷新失败时，成功联赛替换旧赛程、失败联赛保留旧快照并标记 stale。
 - 单场新比分在联赛整批请求失败时仍优先于被保留的旧比分；429 不由 Service 立即重试。
 - 直播比赛时钟和比分变化检测可识别时钟推进、比分变化，并忽略完全相同的快照。
+- Service 回调顺序测试验证快速联赛先于慢速联赛发布；Retry-After 秒数和 HTTP-date 解析有固定时间测试。
 
-**实现边界：** Service 当前会等本轮所有联赛任务及必要重试完成后再将聚合结果交给 Store；虽然失败联赛不会使成功联赛失效，但慢联赛仍可能延迟这一轮统一发布。按联赛完成即刻发布的流式更新留待后续单独实施，避免本轮再扩大并发/状态写入改造范围。每联赛独立 nextDueAt、lastSuccessAt、lastContentChangedAt 持久观察也尚未接入；目前 Scheduler 仍按当前查询集合统一轮询。正常请求尚未持久采集 ESPN 响应的 Age/ETag/Last-Modified 等缓存元数据，sourceUpdatedAt 仍为 nil；主 Host 返回 HTTP 200 但内容陈旧时，不会自动对比备用 Host。
+**实现边界：** 各联赛的比分结果已改为完成即回调、Store 立即分区更新；但 Scheduler 仍按当前查询集合统一轮询，没有实现每联赛独立 nextDueAt / lastSuccessAt / lastContentChangedAt。Provider 会对 scoreboard 请求发送 Cache-Control / Pragma revalidation 提示，并记录 HTTP Date、Age、ETag、Last-Modified、Cache-Control、X-Cache / CF-Cache-Status 及响应 Host，Store 按联赛保留这些观测元数据。CDN 可能忽略请求缓存指令；Age=0 或缺少 Age 也不能证明赛事内容实时，当前不自动对备用 Host 做第二次探测，以免增加流量。
 
 **验证限制：** 已新增 `.github/workflows/football-live-validation.yml`，只在 iOS Simulator 上运行 `STVTests/FootballLiveStoreTests`，不执行 IPA 打包或发布。当前 GitHub Actions 运行正在排队，尚未取得 XCTest / iOS 编译结果；在运行完成前不得描述为已通过编译。未合并 main。
 
@@ -955,6 +957,17 @@ HTTP 200 和收到新响应不等于内容更新；比分没有变化也不一�
 ### 12.8 仍需明确的限制
 
 - 当前没有在本环境运行 XCTest / Xcode 编译；以上新增测试尚未执行。
-- Retry-After 的秒数或 HTTP 日期格式在 120 秒以内会在同一 Host 等待并重试一次；超过 120 秒时将 429 交给 Scheduler 的指数退避。Scheduler 当前没有精确保存服务端 Retry-After 截止时间，因此长于退避上限的 Retry-After 尚未做到严格遵守，后续需要结构化传递 retryNotBefore。
+- Retry-After 秒数或 HTTP-date 已转换为 retryNotBefore；短等待在同一 Host 重试一次，长等待由 Scheduler 按截止时间等待，并且开球时间优化不能缩短该等待。截止时间保存在当前进程内存快照中，尚未持久化到磁盘 / UserDefaults，应用重启后可能丢失。
 - Mapper 当前用 mapped event 数与原始 event 数比较识别不完整 Feed。这是保守策略：单个事件字段不全可能让整联赛标记 stale，保护旧数据但也可能延长陈旧状态；需结合真实 ESPN 响应样本进一步校准。
-- 目前 freshness 以成功/失败联赛集合和整体 stale 状态表达，尚未加入每联赛 lastSuccessAt / lastContentChangedAt，也未证明 ESPN CDN 200 响应内容新鲜。
+- 已采集 ESPN 响应缓存头用于诊断，但尚未实现每联赛 lastSuccessAt / lastContentChangedAt 的独立调度，也未证明 ESPN CDN 返回的 HTTP 200 内容一定是最新比赛数据。
+
+
+### 12.9 第四轮：按联赛流式发布、限流截止时间与 CDN 元数据
+
+- Service 在每个联赛初次请求完成时立即回调 Store；如果该联赛需要一次短暂性重试，重试结果完成后再次回调。Store 在主线程按联赛分区更新，不再等待其他慢联赛后才显示已完成联赛的新比分。
+- Store 的分区更新保留其他尚未完成的联赛、失败联赛的旧快照；有效空赛程只清空当前成功联赛。单场 Snapshot 在整批刷新期间更新的比分继续受 revision 保护。
+- ESPN 429 变为结构化 rateLimited(retryNotBefore:)；支持 Retry-After 秒数和 HTTP-date。120 秒以内同 Host 最多重试一次，超过则不再发请求，交给 Scheduler 等到服务器截止时间后再轮询。
+- Scheduler 在计算下一轮休眠时取指数退避与服务端截止时间的较大值，并在开球时间截断后再次取较大值，避免开球优化提前打破限流窗口。
+- Scoreboard 请求增加 Cache-Control / Pragma revalidation 请求头；响应记录 Host、Date、Age、ETag、Last-Modified、Cache-Control、X-Cache / CF-Cache-Status。Store 暴露每联赛最近观测到的响应元数据，便于判断是否命中 CDN 缓存。
+- 新增回归测试覆盖快速联赛先发布、慢速联赛后完成，以及 Retry-After 秒数 / HTTP-date 解析。
+- 尚未实现自动跨 Host 对比；为避免在 ESPN 限流期间额外制造请求，不因 Age 或状态异常自动请求备用 Host。HTTP 缓存头只是诊断证据，不代表内容一定新鲜。
