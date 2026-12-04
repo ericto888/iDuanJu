@@ -940,7 +940,7 @@ HTTP 200 和收到新响应不等于内容更新；比分没有变化也不一�
 
 **实现边界：** 各联赛的比分结果已改为完成即回调、Store 立即分区更新；但 Scheduler 仍按当前查询集合统一轮询，没有实现每联赛独立 nextDueAt / lastSuccessAt / lastContentChangedAt。Provider 会对 scoreboard 请求发送 Cache-Control / Pragma revalidation 提示，并记录 HTTP Date、Age、ETag、Last-Modified、Cache-Control、X-Cache / CF-Cache-Status 及响应 Host，Store 按联赛保留这些观测元数据。CDN 可能忽略请求缓存指令；Age=0 或缺少 Age 也不能证明赛事内容实时，当前不自动对备用 Host 做第二次探测，以免增加流量。
 
-**验证限制：** 已新增 `.github/workflows/football-live-validation.yml`，只在 iOS Simulator 上运行 `STVTests/FootballLiveStoreTests`，不执行 IPA 打包或发布。当前 GitHub Actions 运行正在排队，尚未取得 XCTest / iOS 编译结果；在运行完成前不得描述为已通过编译。未合并 main。
+**验证限制：** 曾临时添加仅运行 iOS Simulator XCTest 的 workflow，但 GitHub macOS runner 长时间排队、无法提供有效验证；已从本分支删除该 workflow，避免后续每次提交继续制造排队任务。当前没有 XCTest / Xcode 编译结果，不得描述为已通过编译。未合并 main。
 
 
 ### 12.7 第二轮静态审查修正
@@ -956,7 +956,7 @@ HTTP 200 和收到新响应不等于内容更新；比分没有变化也不一�
 
 ### 12.8 仍需明确的限制
 
-- 当前没有在本环境运行 XCTest / Xcode 编译；以上新增测试尚未执行。
+- 当前没有在本环境运行 XCTest / Xcode 编译；以上新增测试尚未执行。模拟器 workflow 已删除，等待 runner 可用后再由用户决定是否恢复手动验证。
 - Retry-After 秒数或 HTTP-date 已转换为 retryNotBefore；短等待在同一 Host 重试一次，长等待由 Scheduler 按截止时间等待，并且开球时间优化不能缩短该等待。每联赛截止时间保存在内存快照；同时 Provider 将 ESPN 全局 429 截止时间持久化到 UserDefaults，应用重启后所有 ESPN HTTP 请求仍会先等待全局限流窗口。
 - Mapper 当前用 mapped event 数与原始 event 数比较识别不完整 Feed。这是保守策略：单个事件字段不全可能让整联赛标记 stale，保护旧数据但也可能延长陈旧状态；需结合真实 ESPN 响应样本进一步校准。
 - 已采集 ESPN 响应缓存头用于诊断，但尚未实现每联赛 lastSuccessAt / lastContentChangedAt 的独立调度，也未证明 ESPN CDN 返回的 HTTP 200 内容一定是最新比赛数据。
