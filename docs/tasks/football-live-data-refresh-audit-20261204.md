@@ -971,3 +971,17 @@ HTTP 200 和收到新响应不等于内容更新；比分没有变化也不一�
 - Scoreboard 请求增加 Cache-Control / Pragma revalidation 请求头；响应记录 Host、Date、Age、ETag、Last-Modified、Cache-Control、X-Cache / CF-Cache-Status。Store 暴露每联赛最近观测到的响应元数据，便于判断是否命中 CDN 缓存。
 - 新增回归测试覆盖快速联赛先发布、慢速联赛后完成，以及 Retry-After 秒数 / HTTP-date 解析。
 - 尚未实现自动跨 Host 对比；为避免在 ESPN 限流期间额外制造请求，不因 Age 或状态异常自动请求备用 Host。HTTP 缓存头只是诊断证据，不代表内容一定新鲜。
+
+
+### 12.10 第五轮：独立联赛调度、Mapper 合法忽略分类与编译错误修复
+
+- Mapper 新增 `ESPNFootballMapper.diagnose`：输出已映射赛事、结构上疑似真实比赛但映射失败的赛事 ID，以及可忽略的非比赛/未发布 event shell ID。
+- 当前判定口径：没有 competition/competitors，或 competitors 为空的 event shell 不再仅因总数差异让联赛 stale；只要存在非空 competitors、却无法映射出完整主客队的赛事，仍将当前日期分区标记 incomplete，避免真正的比赛数据丢失被误判为合法空数据。
+- 这是一轮结构性校准，不等于已完成真实 ESPN 样本覆盖验证。不同联赛、赛季阶段及赛前/赛中/延期样本仍需在后续受控日志中抽样核验；不凭推测进一步放宽。
+- Scheduler 已改为每个联赛独立维护内存状态：`nextDueAt`、`lastSuccessAt`、`lastContentChangedAt`、失败连续次数和内容指纹。轮询间隔按该联赛自己的比赛状态计算；失败退避与该联赛 Retry-After 截止时间合并，不再由一个慢联赛拖住所有联赛。
+- Store 新增按到期联赛分区刷新的入口，保持完整已选联赛查询和其他联赛卡片不变，只替换本轮到期联赛；失败分区继续保留旧数据，成功合法空分区只清空自身。
+- 内容变化时间根据 event ID、状态、比分、period、elapsed clock 和 display clock 的指纹变化更新；成功但内容未变时只更新 lastSuccessAt，不伪造 lastContentChangedAt。
+- 未增加备用 Host 主动对照请求，ESPN CDN 元数据继续只采集真实业务请求响应头。
+- 编译错误审查：Run `47362921619` 的失败不是 XCTest 断言失败，而是在编译 `ESPNFootballService.swift:54` 时，Swift 无法从 `compactMap` 推断返回泛型 `ElementOfResult`。已将闭包返回类型显式标注为 `Int?`，并将结果数组标注为 `[Int]`。
+- 本轮静态复核同时修正了 Swift key path / 字符串插值转义，并保留按联赛回调写入的 Retry-After 截止时间。
+- 验证边界：遵循“停止所有测试”的要求，本轮没有重新启动 Simulator/XCTest 或 IPA 构建；因此编译错误已按日志定位并修复，但当前提交仍没有新的编译通过或测试通过证据。
