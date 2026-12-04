@@ -93,6 +93,8 @@ final class FootballLiveStore: ObservableObject {
     private var memorySnapshots: [String: MemorySnapshot] = [:]
     private var failedLeagueSlugs: Set<String> = []
     private var leagueFailureMessages: [String: String] = [:]
+    private var leagueRetryNotBefore: [String: Date] = [:]
+    var retryNotBefore: Date? { leagueRetryNotBefore.values.max() }
     /// 含未开始比赛的日期可直接复用内存快照的时长；超过后仅在切换时补一次请求。
     private static let memorySnapshotFreshness: TimeInterval = 60
 
@@ -110,7 +112,7 @@ final class FootballLiveStore: ObservableObject {
             refreshTask = nil
             refreshFollowUpRequested = false
             matches = []; matchUpdateRevisions.removeAll(); activeCacheKey = nil; lastReceivedAt = nil
-            failedLeagueSlugs = []; leagueFailureMessages = [:]; lastError = nil; isStale = false; isLoading = false
+            failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; lastError = nil; isStale = false; isLoading = false
             return
         }
         let key = Self.makeCacheKey(slugs: slugs, date: date)
@@ -151,6 +153,7 @@ final class FootballLiveStore: ObservableObject {
                 lastReceivedAt = snapshot.savedAt
                 failedLeagueSlugs = snapshot.failedLeagueSlugs
                 leagueFailureMessages = [:]
+                leagueRetryNotBefore = [:]
                 isStale = !snapshot.failedLeagueSlugs.isEmpty
             } else {
                 matches = []; lastReceivedAt = nil; failedLeagueSlugs = []; leagueFailureMessages = [:]; isStale = false
@@ -208,6 +211,8 @@ final class FootballLiveStore: ObservableObject {
                 let now = Date()
                 self.lastReceivedAt = now
                 self.failedLeagueSlugs = fetched.failedLeagueSlugs
+                self.leagueFailureMessages = fetched.failureMessages
+                self.leagueRetryNotBefore = self.leagueRetryNotBefore.filter { fetched.failedLeagueSlugs.contains($0.key) }
                 self.isStale = !fetched.failedLeagueSlugs.isEmpty
                 self.lastError = fetched.failureMessages.isEmpty ? nil : fetched.failureMessages
                     .sorted { $0.key < $1.key }
@@ -249,6 +254,11 @@ final class FootballLiveStore: ObservableObject {
         guard let result, result.isComplete else {
             failedLeagueSlugs.insert(leagueSlug)
             leagueFailureMessages[leagueSlug] = result?.failureMessage ?? failure ?? "Scoreboard response incomplete"
+            if let retryAt = result?.retryNotBefore {
+                leagueRetryNotBefore[leagueSlug] = retryAt
+            } else {
+                leagueRetryNotBefore[leagueSlug] = nil
+            }
             isStale = true
             lastError = leagueFailureMessages
                 .sorted { $0.key < $1.key }
@@ -293,6 +303,7 @@ final class FootballLiveStore: ObservableObject {
 
         failedLeagueSlugs.remove(leagueSlug)
         leagueFailureMessages[leagueSlug] = nil
+        leagueRetryNotBefore[leagueSlug] = nil
         isStale = !failedLeagueSlugs.isEmpty
         lastError = leagueFailureMessages.isEmpty ? nil : leagueFailureMessages
             .sorted { $0.key < $1.key }
@@ -312,6 +323,8 @@ final class FootballLiveStore: ObservableObject {
         matches = snapshot.matches
         lastReceivedAt = snapshot.savedAt
         failedLeagueSlugs = snapshot.failedLeagueSlugs
+        leagueFailureMessages = [:]
+        leagueRetryNotBefore = [:]
         isStale = !snapshot.failedLeagueSlugs.isEmpty
         isLoading = false
         lastError = failedLeagueSlugs.isEmpty ? nil : "部分联赛上次刷新失败"
