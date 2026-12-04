@@ -704,7 +704,7 @@ final class FootballLiveStoreTests: XCTestCase {
         )
         let httpDate = ESPNFootballProvider.retryDate("Wed, 21 Oct 2015 07:28:00 GMT")
         XCTAssertNotNil(httpDate)
-        XCTAssertEqual(httpDate?.timeIntervalSince1970, 1_445_412_480, accuracy: 1)
+        XCTAssertEqual(httpDate?.timeIntervalSince1970 ?? 0, 1_445_412_480, accuracy: 1)
     }
 
     func testServiceDoesNotImmediatelyRetryRateLimitedLeague() async {
