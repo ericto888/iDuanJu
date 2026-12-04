@@ -616,6 +616,27 @@ final class FootballLiveStoreTests: XCTestCase {
         XCTAssertEqual(retained.map(\.id), ["failed-league-match"])
     }
 
+    @MainActor
+    func testNewerSingleMatchCorrectionWinsOverRetainedFailedLeagueSnapshot() {
+        var retained = makeMatch("espn:123", state: .live)
+        retained.providerEventID = "123"
+        retained.leagueSlug = "eng.1"
+        retained.homeScore = 1
+
+        var corrected = retained
+        corrected.homeScore = 2
+        corrected.receivedAt = Date().addingTimeInterval(5)
+
+        let merged = FootballLiveStore.mergingFailedLeaguePartitions(
+            accepted: [corrected],
+            current: [retained],
+            failedLeagueSlugs: ["eng.1"]
+        )
+
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged.first?.homeScore, 2)
+    }
+
     func testServiceReportsPartialLeagueFailureWithoutLosingSuccessfulLeague() async throws {
         let provider = StaticLeagueScoreboardProvider(results: [
             "eng.1": .success([]),
