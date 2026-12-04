@@ -553,7 +553,7 @@ struct FootballLiveHomeView: View {
                         // 点击立即强制重试；后台退避轮询照常进行，成功后提示自动消失。
                         if store.isStale {
                             Button {
-                                Task { await store.load(leagueSlugs: selectedSlugs, date: queryDate, forceRefresh: true, userInitiated: true) }
+                                Task { await store.refreshLiveMatches(leagueSlugs: selectedSlugs, force: true) }
                             } label: {
                                 HStack(spacing: 5) {
                                     Image(systemName: "wifi.exclamationmark")
@@ -631,10 +631,9 @@ struct FootballLiveHomeView: View {
                     }
             )
             .refreshable {
-                await store.load(leagueSlugs: selectedSlugs, date: queryDate, forceRefresh: true, userInitiated: true)
-                // 整批结果可能对个别已开球场次滞后，手动刷新时用真单场接口立即纠正，
-                // 避免“下拉刷新不起作用、只有重启 App 才恢复”的感知。
-                await store.refreshKickedOffButScheduled()
+                // 赛程列表首次加载后基本稳定；下拉刷新只更新当前显示为直播的赛事动态，
+                // 不重复下载当天全部联赛赛程。
+                await store.refreshLiveMatches(leagueSlugs: selectedSlugs, force: true)
             }
 
             homeFixedHeader
