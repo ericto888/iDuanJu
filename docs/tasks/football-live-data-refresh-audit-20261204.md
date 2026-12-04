@@ -1004,3 +1004,29 @@ HTTP 200 和收到新响应不等于内容更新；比分没有变化也不一�
 - Mapper 进一步避开“只有 home/away 占位项、team 对象尚未填充”的 competition，优先选择具有主客队 ID 与 displayName 的完整 competition；新增相应多 competition 样本用例。
 - 静态检查确认：Scheduler 仍按每个联赛独立计算到期时间；Store 的分区回调均校验 generation/cache key；失败联赛保留旧比赛；429 全局截止时间仍由 Provider 持久化。
 - 本轮未启动 XCTest、模拟器、Xcode 编译或 IPA 构建。以上修改没有编译通过证据；不合并 main。
+
+
+### 12.13 第八轮：单场 Snapshot / 联赛 Scoreboard 写入竞态复核
+
+本轮只做源码静态审查，没有启动测试或构建。
+
+**已确认的保护链：**
+- `load()` 与 `refreshLeaguePartitions()` 在发起 Scoreboard 请求前，都会捕获 `matchUpdateRevisions`。
+- 单场 Snapshot 通过 `applySnapshot()` 进入统一 `apply(..., source: .single)`；只有确实写入当前列表中的比赛才递增该 event 的 revision。
+- Scoreboard 的逐联赛回调 `applyLeagueRefresh()` 和整批请求结束后的 `apply(..., source: .batch)`，都会调用 `preservingNewerFixtureUpdates`。只要单场更新发生在该 Scoreboard 请求开始之后，当前单场版本就会覆盖 Scoreboard 载荷；即使单场更新后的 event 未出现在整批返回列表中，也会被保留。
+- 单场 Snapshot 更新后，写入的是 Store 当时合并后的完整 matches 数组；分区刷新结束时同样先合并当前 Store 状态，再写内存快照和磁盘缓存。磁盘写入由 `FootballLiveCache` actor 串行执行。按当前 MainActor 调用顺序，没有发现“先捕获旧数组、后无条件覆盖新数组”的缓存写入路径。
+- `isStale` 会挡住未知状态覆盖已知状态、Final 回退、Live 回退到 Scheduled、同状态比赛时钟明显回退，以及同状态较早接收时间的响应。
+
+**调度路径核对：**
+- `FootballLiveScheduler` 的主循环对 `refreshLeaguePartitions()` 使用 `await`，必须等本轮分区刷新结束后才会进入下一轮。
+- 单场纠正也在分区刷新完成后依次执行；同一 event 的单场请求通过 `matchRefreshTasks` 合并。因此，当前正式 Scheduler 路径不会并行启动两轮同一联赛的分区刷新。
+- 查询切换会推进 Store generation；旧查询的回调会因 generation/cache key 不匹配而被拒绝。
+
+**剩余边界 / 不应夸大为已解决：**
+- `refreshLeaguePartitions()` 本身没有独立的 per-league in-flight 去重。如果未来新增其他调用方，绕过当前 Scheduler 顺序调用同一联赛分区刷新，两个相同 generation 的 Scoreboard 请求仍可能并行；revision 机制只识别单场 Snapshot 写入，不为两个 Scoreboard 请求本身排序。当前已检查到的 Scheduler 调用链不会触发该情况。
+- `isStale` 是保守回退规则，不是 ESPN 源端版本号。对于跨 Live / Halftime / Extra Time / Penalties 等状态之间的异常回退，不能仅凭本机 receivedAt 完整判断哪个 payload 在 ESPN 源端更新；revision 保护只覆盖 Scoreboard 请求开始之后发生的单场更新。
+- 缓存 actor 的串行写入保证文件操作不并发，但它本身不比较业务 revision；正确性仍依赖 Store 在调用 write 前完成合并。当前 Store 路径满足这一点。
+
+**本轮结论：** 用户关心的“单场 Snapshot 在整批请求期间完成，随后被旧整批结果覆盖”已有 revision 级保护，并且逐联赛回调与最终汇总两处都应用了该保护；失败联赛保留旧数据时也会把已接受的新单场结果放在旧副本之后合并。当前没有确认需要修改 Store 的该条主路径。保留一个明确的扩展风险：若未来出现并发的同联赛分区刷新调用，应先加 per-league in-flight 去重或请求序列保护，再开放该调用路径。
+
+**验证状态：** 仅静态审查；未运行 XCTest、模拟器、Xcode 编译或 IPA 构建；没有编译或测试通过结论。
