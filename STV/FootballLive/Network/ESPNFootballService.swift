@@ -4,6 +4,37 @@ protocol FootballLiveScoreboardProviding: Sendable {
     func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch]
 }
 
+/// Rich provider result: a decoded but incomplete response must not be treated as a
+/// successful empty scoreboard.
+struct FootballLeagueScoreboardResult: Sendable {
+    let matches: [FootballLiveMatch]
+    let isComplete: Bool
+    let failureMessage: String?
+
+    static func success(_ matches: [FootballLiveMatch]) -> Self {
+        Self(matches: matches, isComplete: true, failureMessage: nil)
+    }
+
+    static func incomplete(_ matches: [FootballLiveMatch], reason: String) -> Self {
+        Self(matches: matches, isComplete: false, failureMessage: reason)
+    }
+}
+
+protocol FootballLiveDetailedScoreboardProviding: Sendable {
+    func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult
+}
+
+/// The batch preserves per-league outcomes so the Store can update successful
+/// partitions while retaining the last confirmed snapshot for failed leagues.
+struct FootballLiveScoreboardBatch: Sendable {
+    let matches: [FootballLiveMatch]
+    let successfulLeagueSlugs: Set<String>
+    let failedLeagueSlugs: Set<String>
+    let failureMessages: [String: String]
+
+    var isComplete: Bool { failedLeagueSlugs.isEmpty }
+}
+
 final class ESPNFootballService: Sendable {
     private let provider: FootballLiveScoreboardProviding
     private let maximumConcurrentLeagues = 3
@@ -12,80 +43,152 @@ final class ESPNFootballService: Sendable {
         self.provider = provider
     }
 
-    func fetchScoreboards(leagueSlugs: [String], date: Date? = nil) async throws -> [FootballLiveMatch] {
+    func fetchScoreboards(leagueSlugs: [String], date: Date? = nil) async throws -> FootballLiveScoreboardBatch {
         var seenSlugs = Set<String>()
         let slugs = leagueSlugs.filter { ESPNFootballProvider.isValidLeagueSlug($0) && seenSlugs.insert($0).inserted }
-        guard !slugs.isEmpty else { return [] }
+        guard !slugs.isEmpty else {
+            return FootballLiveScoreboardBatch(matches: [], successfulLeagueSlugs: [], failedLeagueSlugs: [], failureMessages: [:])
+        }
 
         var results = await fetchLeagues(indices: Array(slugs.indices), slugs: slugs, date: date)
-        // 个别联赛超时不应让首页整批刷新失败：失败联赛短暂等待后重试一次。
-        let failedIndices = results.filter { $0.2 != nil }.map(\.0)
-        if !failedIndices.isEmpty, !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 600_000_000)
-            if !Task.isCancelled {
-                let retried = await fetchLeagues(indices: failedIndices, slugs: slugs, date: date)
-                var byIndex = Dictionary(uniqueKeysWithValues: results.map { ($0.0, $0) })
-                for item in retried { byIndex[item.0] = item }
-                results = slugs.indices.compactMap { byIndex[$0] }
+        let retryIndices = results.compactMap { item in
+            let resultFailure = item.1?.failureMessage ?? item.2
+            guard item.1?.isComplete != true,
+                  resultFailure.map(Self.isRetryableFailure) ?? true else { return nil }
+            return item.0
+        }
+        if !retryIndices.isEmpty, !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            try Task.checkCancellation()
+            let retried = await fetchLeagues(indices: retryIndices, slugs: slugs, date: date)
+            var byIndex = Dictionary(uniqueKeysWithValues: results.map { ($0.0, $0) })
+            for item in retried {
+                // Keep the best incomplete attempt for its failure details; never publish
+                // its partial matches as a successful league partition.
+                // Prefer complete results; otherwise retain the attempt with more mapped matches.
+                if let previous = byIndex[item.0] {
+                    if previous.1 != nil && item.1 == nil { continue }
+                    if let oldResult = previous.1, let newResult = item.1,
+                       !newResult.isComplete, oldResult.matches.count > newResult.matches.count {
+                        continue
+                    }
+                }
+                byIndex[item.0] = item
             }
+            results = slugs.indices.compactMap { byIndex[$0] }
         }
 
         try Task.checkCancellation()
-        var matches: [FootballLiveMatch] = []
-        var seenMatches = Set<String>()
-        var failures: [String] = []
-        var successfulResponses = 0
-        for (_, leagueMatches, failure) in results {
-            if let failure { failures.append(failure) } else { successfulResponses += 1 }
-            for match in leagueMatches where seenMatches.insert(match.id).inserted { matches.append(match) }
+        var matchesByID: [String: FootballLiveMatch] = [:]
+        var successful = Set<String>()
+        var failed: Set<String> = []
+        var failureMessages: [String: String] = [:]
+
+        for (index, result, failure) in results {
+            let slug = slugs[index]
+            guard let result, result.isComplete else {
+                failed.insert(slug)
+                failureMessages[slug] = result?.failureMessage ?? failure ?? "Scoreboard response incomplete"
+                continue
+            }
+            successful.insert(slug)
+            for match in result.matches {
+                if let current = matchesByID[match.id] {
+                    matchesByID[match.id] = Self.preferredSnapshot(current, match)
+                } else {
+                    matchesByID[match.id] = match
+                }
+            }
         }
-        // 只要有一个联赛成功返回，空结果就是“该联赛当天没有比赛”；
-        // 仅当所有联赛都失败时才整体报错，避免一个联赛超时让首页卡在旧比分。
-        if successfulResponses == 0, let failure = failures.last {
+
+        if successful.isEmpty {
+            let detail = failureMessages.sorted { $0.key < $1.key }
+                .map { "\($0.key): \($0.value)" }.joined(separator: "; ")
             throw NSError(domain: "FootballLive.ESPN", code: -1,
-                          userInfo: [NSLocalizedDescriptionKey: failure])
+                          userInfo: [NSLocalizedDescriptionKey: detail.isEmpty ? "All league scoreboards failed" : detail])
         }
-        return matches
+
+        return FootballLiveScoreboardBatch(
+            matches: Array(matchesByID.values),
+            successfulLeagueSlugs: successful,
+            failedLeagueSlugs: failed,
+            failureMessages: failureMessages
+        )
     }
 
     private func fetchLeagues(
         indices: [Int],
         slugs: [String],
         date: Date?
-    ) async -> [(Int, [FootballLiveMatch], String?)] {
+    ) async -> [(Int, FootballLeagueScoreboardResult?, String?)] {
         let provider = self.provider
         let concurrency = maximumConcurrentLeagues
         return await withTaskGroup(
-            of: (Int, [FootballLiveMatch], String?).self,
-            returning: [(Int, [FootballLiveMatch], String?)].self
+            of: (Int, FootballLeagueScoreboardResult?, String?).self,
+            returning: [(Int, FootballLeagueScoreboardResult?, String?)].self
         ) { group in
             var nextIndex = 0
-            let initialCount = min(concurrency, indices.count)
-            for _ in 0..<initialCount {
+            for _ in 0..<min(concurrency, indices.count) {
                 let slugIndex = indices[nextIndex]
                 nextIndex += 1
                 group.addTask {
-                    do { return (slugIndex, try await provider.fetchScoreboard(leagueSlug: slugs[slugIndex], date: date), nil) }
-                    catch is CancellationError { return (slugIndex, [], "cancelled") }
-                    catch { return (slugIndex, [], String(describing: error)) }
+                    await Self.fetchLeague(provider: provider, index: slugIndex, slug: slugs[slugIndex], date: date)
                 }
             }
 
-            var collected: [(Int, [FootballLiveMatch], String?)] = []
+            var collected: [(Int, FootballLeagueScoreboardResult?, String?)] = []
             while let item = await group.next() {
                 collected.append(item)
                 if nextIndex < indices.count {
                     let slugIndex = indices[nextIndex]
                     nextIndex += 1
                     group.addTask {
-                        do { return (slugIndex, try await provider.fetchScoreboard(leagueSlug: slugs[slugIndex], date: date), nil) }
-                        catch is CancellationError { return (slugIndex, [], "cancelled") }
-                        catch { return (slugIndex, [], String(describing: error)) }
+                        await Self.fetchLeague(provider: provider, index: slugIndex, slug: slugs[slugIndex], date: date)
                     }
                 }
             }
             return collected.sorted { $0.0 < $1.0 }
         }
+    }
+
+    private static func fetchLeague(
+        provider: FootballLiveScoreboardProviding,
+        index: Int,
+        slug: String,
+        date: Date?
+    ) async -> (Int, FootballLeagueScoreboardResult?, String?) {
+        do {
+            if let detailed = provider as? FootballLiveDetailedScoreboardProviding {
+                return (index, try await detailed.fetchScoreboardResult(leagueSlug: slug, date: date), nil)
+            }
+            return (index, .success(try await provider.fetchScoreboard(leagueSlug: slug, date: date)), nil)
+        } catch is CancellationError {
+            return (index, nil, "cancelled")
+        } catch {
+            return (index, nil, String(describing: error))
+        }
+    }
+
+    private static func isRetryableFailure(_ message: String) -> Bool {
+        guard let marker = message.range(of: "httpStatus("),
+              let end = message[marker.upperBound...].firstIndex(of: ")"),
+              let status = Int(message[marker.upperBound..<end]) else { return true }
+        return status == 408 || status >= 500
+    }
+
+    private static func preferredSnapshot(_ lhs: FootballLiveMatch, _ rhs: FootballLiveMatch) -> FootballLiveMatch {
+        func rank(_ state: FootballLiveMatchState) -> Int {
+            switch state {
+            case .finished: return 5
+            case .penalties: return 4
+            case .extraTime: return 3
+            case .live, .halftime: return 2
+            case .scheduled, .postponed, .suspended, .cancelled: return 1
+            case .unknown: return 0
+            }
+        }
+        if rank(rhs.state) != rank(lhs.state) { return rank(rhs.state) > rank(lhs.state) ? rhs : lhs }
+        return rhs.receivedAt >= lhs.receivedAt ? lhs.mergingScoreboardUpdate(rhs) : rhs.mergingScoreboardUpdate(lhs)
     }
 
     func fetchMatchDetail(leagueSlug: String, eventID: String) async throws -> FootballLiveMatchDetailPayload {
@@ -99,7 +202,7 @@ final class ESPNFootballService: Sendable {
         return try await detailProvider.fetchMatchDetail(leagueSlug: leagueSlug, eventID: eventID)
     }
 
-    /// 单场刷新：只请求这一场的轻量接口，不经过整联赛 scoreboard。
+    /// Single-fixture refresh stays separate from the league scoreboard path.
     func fetchMatchSnapshot(leagueSlug: String, eventID: String) async throws -> FootballLiveMatchSnapshot {
         guard ESPNFootballProvider.isValidLeagueSlug(leagueSlug),
               ESPNFootballProvider.isValidEventID(eventID) else {

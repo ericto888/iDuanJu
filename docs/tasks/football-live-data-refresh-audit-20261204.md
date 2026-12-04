@@ -877,3 +877,63 @@ HTTP 200 和收到新响应不等于内容更新；比分没有变化也不一�
 - 某些比赛时钟停滞是否来自 ESPN 本身未推进、响应缓存、Mapper 字段缺失、Store stale guard，或 UI 未重绘。
 
 **本节最终结论：** 不能把“请求返回 200”当作“比赛数据已刷新”。先让 ESPN Transport 暴露完整响应元数据，再让 Provider 保留日期/联赛分区结果，Service 保留失败名单，Store 只更新可信成功分区。主备 Host、Scoreboard、单场 Snapshot 和 Summary 必须通过字段级和响应头对照验证后，才能确定各自的职责与故障切换策略。
+
+
+## 12. 已实施的赛事刷新可靠性改造（分支）
+
+### 12.1 分支与边界
+
+- 独立分支：<https://github.com/ericto888/iDuanJu/tree/fix/espn-live-refresh-partial-results>
+- 基于当时 main 创建；没有合并到 main。
+- 不包含前一诊断分支的 DEBUG Probe；本分支直接处理运行时刷新可靠性。
+- 只修改 ESPN 赛事数据网络层、Service、Store、赛事单场补查和对应单元测试。
+- 未修改播放器、TVBox、PiP、普通站源插件、直播线路 UI。
+
+### 12.2 Transport / Provider
+
+- 增加进程级 ESPN HTTP 并发闸门，Scoreboard、单场 Snapshot、Summary、联赛目录请求共用最多 3 个并发许可。
+- 同一联赛覆盖的多个 UTC 日期改为顺序请求，避免“3 个联赛任务 × 2 个 UTC 日期”形成 6 个并发 Scoreboard 请求。
+- Provider 新增结构化 FootballLeagueScoreboardResult：区分完整成功与不完整结果，并保留可用比赛和失败原因。
+- 一个日期请求失败、JSON 解码失败、非空 events 映射为 0 场，或映射数少于原始 events 数时，联赛结果标记不完整；不会把部分结果伪装成完整空赛程。
+- 相邻 UTC 日期出现相同 eventID 时，优先保留状态推进更高的快照（Final > Penalties > Extra Time > Live/Halftime > Scheduled/其他 > Unknown），同状态再结合接收时间合并。
+- 429 不切换备用 Host 扩大请求；同 Host 最多重试一次，优先遵守 Retry-After，超过可等待上限则交给 Scheduler 退避。
+- 400/其他 4xx 不再盲目切换备用 Host；408、5xx、网络错误仍允许有限备用 Host 故障转移。
+- Provider 不再对日期失败额外嵌套重试；重试预算统一由 Service 执行一次联赛级重试，避免日期级和联赛级多层重试叠加。
+
+### 12.3 Service
+
+- Service 返回 FootballLiveScoreboardBatch，保留成功联赛集合、失败联赛集合、失败原因和成功比赛。
+- 各联赛独立执行，最多 3 个联赛任务并发；某个联赛失败不阻塞其他联赛的成功结果。
+- Store 对相同查询的并发刷新进行合并；重复强制刷新最多排一个 follow-up，避免连续下拉/定时刷新互相取消并制造请求风暴。
+- 不完整/暂时性失败联赛最多重试一次；永久性 4xx 和 429 不再由 Service 立即重复请求。
+- 重试结果优先采用完整结果；若重试仍不完整，保留信息更完整的一次失败原因用于诊断，但不把部分比赛写入 Store；该联赛继续显示上一份完整快照。
+- 合并重复 eventID 时优先状态更高的快照，防止 Scheduled 覆盖 Live/Final。
+
+### 12.4 Store 与缓存
+
+- Store 只替换完整成功的联赛分区。
+- 失败联赛继续展示上一份已确认数据；成功联赛即使合法返回空 events，也会清除该联赛旧赛程。
+- 只要存在失败联赛，整体快照保持 stale 并保留分联赛错误信息。
+- 部分成功快照在内存中记录失败联赛集合；磁盘缓存 TTL 置为 0，防止下一次切换联赛/日期时把不完整数据当作新鲜缓存。
+- 全部联赛失败时保留当前已知比赛，标记失败联赛并写入过期缓存，等待后续重试。
+- 单场 Snapshot 更新不会错误清除其他失败联赛造成的 stale 状态。
+
+### 12.5 单场纠正调度
+
+- 已开球但仍为 Scheduled 的赛事继续走单场 Snapshot 纠正。
+- 对带有有效时钟/比赛时间字段的 Live、Extra Time、Penalties 赛事记录比分、状态、period 和 clock 的最后变化时间；连续 120 秒无推进时，每轮最多定向补查 1 场单场 Snapshot，并设置 120 秒单场冷却。
+- 增加每场 90 秒冷却，并按最久未尝试的赛事轮转；前两场持续失败时不会永久占用每轮补查名额，其他逾期开球赛事仍可获得补查机会。
+- 单场纠正请求与 Scoreboard、Summary、联赛目录请求共用同一个进程级 HTTP 并发闸门（最多 3 个请求）。
+
+### 12.6 回归测试与验证状态
+
+新增测试覆盖：
+- 成功空赛程与失败联赛的结果必须区分。
+- 一条联赛失败时，Service 仍返回其他联赛成功结果，并保留失败联赛名单。
+- Store 的失败分区保留规则：失败联赛保留旧比赛，成功联赛旧比赛允许被合法空结果清除。
+- 同一查询并发强制刷新只允许一个 follow-up，验证请求去重行为。
+- 直播比赛时钟和比分变化检测可识别时钟推进、比分变化，并忽略完全相同的快照。
+
+**实现边界：** Service 当前会等本轮所有联赛任务及必要重试完成后再将聚合结果交给 Store；虽然失败联赛不会使成功联赛失效，但慢联赛仍可能延迟这一轮统一发布。按联赛完成即刻发布的流式更新留待后续单独实施，避免本轮再扩大并发/状态写入改造范围。每联赛独立 nextDueAt、lastSuccessAt、lastContentChangedAt 持久观察也尚未接入；目前 Scheduler 仍按当前查询集合统一轮询。正常请求尚未持久采集 ESPN 响应的 Age/ETag/Last-Modified 等缓存元数据，sourceUpdatedAt 仍为 nil；主 Host 返回 HTTP 200 但内容陈旧时，不会自动对比备用 Host。
+
+**验证限制：** 本轮只完成 GitHub 分支源码修改和静态检查；当前执行环境没有本仓库的 Xcode/macOS 构建环境，尚未运行 XCTest、iOS 编译或真机验证。不得将本分支描述为已通过编译。未触发 IPA 构建，未合并 main。

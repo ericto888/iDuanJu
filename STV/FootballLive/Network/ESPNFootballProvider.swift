@@ -1,5 +1,32 @@
 import Foundation
 
+private actor ESPNRequestLimiter {
+    private let limit: Int
+    private var activeRequests = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(limit: Int) { self.limit = max(1, limit) }
+
+    func acquire() async {
+        if activeRequests < limit {
+            activeRequests += 1
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    func release() {
+        if waiters.isEmpty {
+            activeRequests = max(0, activeRequests - 1)
+        } else {
+            // Transfer the occupied permit directly to the next waiter.
+            waiters.removeFirst().resume()
+        }
+    }
+}
+
 enum ESPNFootballProviderError: Error {
     case invalidLeagueSlug
     case invalidEventID
@@ -8,10 +35,29 @@ enum ESPNFootballProviderError: Error {
     case httpStatus(Int)
 }
 
-final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveMatchDetailProviding, FootballLiveMatchSnapshotProviding, @unchecked Sendable {
+final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding, FootballLiveMatchDetailProviding, FootballLiveMatchSnapshotProviding, @unchecked Sendable {
     static let providerID = "espn"
+    private static let requestLimiter = ESPNRequestLimiter(limit: 3)
     private let session: URLSession
     private let hosts: [URL]
+
+    /// All ESPN endpoints share one process-wide request budget, including scoreboard,
+    /// single-event snapshots, summaries and league-directory lookups.
+    private func performRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        await Self.requestLimiter.acquire()
+        if Task.isCancelled {
+            await Self.requestLimiter.release()
+            throw CancellationError()
+        }
+        do {
+            let response = try await session.data(for: request)
+            await Self.requestLimiter.release()
+            return response
+        } catch {
+            await Self.requestLimiter.release()
+            throw error
+        }
+    }
 
     init(session: URLSession? = nil, hosts: [URL] = [
         URL(string: "https://site.api.espn.com")!,
@@ -62,7 +108,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveM
             request.cachePolicy = .reloadIgnoringLocalCacheData
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             request.setValue("iDuanJu/FootballLive", forHTTPHeaderField: "User-Agent")
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await performRequest(request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 throw ESPNFootballProviderError.invalidResponse
             }
@@ -120,7 +166,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveM
             request.timeoutInterval = 12
             request.cachePolicy = .reloadIgnoringLocalCacheData
             request.setValue("application/json", forHTTPHeaderField: "Accept")
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await performRequest(request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 return FootballLeagueOption(slug: slug, name: slug, region: Self.region(for: slug), abbreviation: nil)
@@ -189,87 +235,109 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveM
     }
 
     func fetchScoreboard(leagueSlug: String, date: Date? = nil) async throws -> [FootballLiveMatch] {
+        let result = try await fetchScoreboardResult(leagueSlug: leagueSlug, date: date)
+        guard result.isComplete else {
+            throw NSError(domain: "FootballLive.ESPN", code: -2,
+                          userInfo: [NSLocalizedDescriptionKey: result.failureMessage ?? "Incomplete scoreboard"])
+        }
+        return result.matches
+    }
+
+    /// Retains date-level failures and parse incompleteness instead of flattening them
+    /// into a seemingly complete league array.
+    func fetchScoreboardResult(leagueSlug: String, date: Date? = nil) async throws -> FootballLeagueScoreboardResult {
         guard Self.isValidLeagueSlug(leagueSlug), !hosts.isEmpty else {
             throw ESPNFootballProviderError.invalidLeagueSlug
         }
 
-        // ESPN's soccer site API has begun rejecting dates=START-END with HTTP 400.
-        // Query individual UTC calendar days instead. `date` encodes a local calendar
-        // day as UTC midnight; only query the UTC days that day actually touches.
         let queryDates: [Date?] = date.map { Self.utcDaysCovering(localDate: $0).map { Optional($0) } } ?? [nil]
-        var batches = await fetchBatches(
+        let batches = await fetchBatches(
             indices: Array(queryDates.indices),
             queryDates: queryDates,
             leagueSlug: leagueSlug
         )
-        // 单个日期的超时不应直接决定整场刷新结果：失败日期短暂等待后重试一次。
-        let failedIndices = batches.filter { $0.2 != nil }.map(\.0)
-        if !failedIndices.isEmpty, !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            if !Task.isCancelled {
-                let retried = await fetchBatches(
-                    indices: failedIndices,
-                    queryDates: queryDates,
-                    leagueSlug: leagueSlug
-                )
-                var byIndex = Dictionary(uniqueKeysWithValues: batches.map { ($0.0, $0) })
-                for item in retried { byIndex[item.0] = item }
-                batches = queryDates.indices.compactMap { byIndex[$0] }
-            }
-        }
         try Task.checkCancellation()
 
-        var matches: [FootballLiveMatch] = []
-        var seen = Set<String>()
+        var matchesByID: [String: FootballLiveMatch] = [:]
         var failures: [String] = []
-        var decodableResponses = 0
-        for (_, data, failure) in batches {
-            if let failure { failures.append(failure) }
-            guard let data else { continue }
+        for (index, data, failure) in batches {
+            if let failure {
+                failures.append("UTC date \(queryDates[index].map { ISO8601DateFormatter().string(from: $0) } ?? "unspecified"): \(failure)")
+                continue
+            }
+            guard let data else {
+                failures.append("UTC date response missing")
+                continue
+            }
             do {
                 let payload = try JSONDecoder().decode(ESPNFootballScoreboardDTO.self, from: data)
-                decodableResponses += 1
-                for match in ESPNFootballMapper.map(payload, leagueSlug: leagueSlug) where seen.insert(match.id).inserted {
-                    matches.append(match)
+                let mapped = ESPNFootballMapper.map(payload, leagueSlug: leagueSlug)
+                if !payload.events.isEmpty && mapped.isEmpty {
+                    failures.append("Decoded \(payload.events.count) events but mapped zero matches")
+                    continue
+                }
+                if mapped.count < payload.events.count {
+                    failures.append("Mapped \(mapped.count) of \(payload.events.count) events; response incomplete")
+                    continue
+                }
+                for match in mapped {
+                    if let current = matchesByID[match.id] {
+                        matchesByID[match.id] = Self.preferredSnapshot(current, match)
+                    } else {
+                        matchesByID[match.id] = match
+                    }
                 }
             } catch {
-                failures.append(String(describing: error))
+                failures.append("JSON decode failed: \(error)")
             }
         }
-        // 只要有一天成功返回，空结果就表示“该日无赛事”。不能因为相邻日期的请求超时，
-        // 让整个联赛刷新失败并保留旧的“未开始”快照。
-        if decodableResponses == 0, let failure = failures.last {
-            throw NSError(domain: "FootballLive.ESPN", code: -1,
-                          userInfo: [NSLocalizedDescriptionKey: failure])
+
+        let matches = Array(matchesByID.values)
+        guard failures.isEmpty else {
+            return .incomplete(matches, reason: failures.joined(separator: "; "))
         }
-        return matches
+        return .success(matches)
     }
 
+    private static func preferredSnapshot(_ lhs: FootballLiveMatch, _ rhs: FootballLiveMatch) -> FootballLiveMatch {
+        func rank(_ state: FootballLiveMatchState) -> Int {
+            switch state {
+            case .finished: return 5
+            case .penalties: return 4
+            case .extraTime: return 3
+            case .live, .halftime: return 2
+            case .scheduled, .postponed, .suspended, .cancelled: return 1
+            case .unknown: return 0
+            }
+        }
+        if rank(rhs.state) != rank(lhs.state) { return rank(rhs.state) > rank(lhs.state) ? rhs : lhs }
+        return rhs.receivedAt >= lhs.receivedAt ? lhs.mergingScoreboardUpdate(rhs) : rhs.mergingScoreboardUpdate(lhs)
+    }
+
+    /// Date requests are sequential within one league. The Service already runs at
+    /// most three leagues concurrently, so UTC date expansion cannot multiply that
+    /// limit into six simultaneous scoreboard HTTP requests.
     private func fetchBatches(
         indices: [Int],
         queryDates: [Date?],
         leagueSlug: String
     ) async -> [(Int, Data?, String?)] {
-        await withTaskGroup(of: (Int, Data?, String?).self, returning: [(Int, Data?, String?)].self) { group in
-            for index in indices {
-                let queryDate = queryDates[index]
-                group.addTask {
-                    do {
-                        let data = try await self.fetchData { host in
-                            try Self.makeRequest(host: host, leagueSlug: leagueSlug, date: queryDate)
-                        }
-                        return (index, data, nil)
-                    } catch is CancellationError {
-                        return (index, nil, "cancelled")
-                    } catch {
-                        return (index, nil, String(describing: error))
-                    }
+        var values: [(Int, Data?, String?)] = []
+        for index in indices {
+            if Task.isCancelled { break }
+            do {
+                let data = try await fetchData { host in
+                    try Self.makeRequest(host: host, leagueSlug: leagueSlug, date: queryDates[index])
                 }
+                values.append((index, data, nil))
+            } catch is CancellationError {
+                values.append((index, nil, "cancelled"))
+                break
+            } catch {
+                values.append((index, nil, String(describing: error)))
             }
-            var values: [(Int, Data?, String?)] = []
-            for await value in group { values.append(value) }
-            return values
         }
+        return values
     }
 
     /// 把“本地日历日编码成 UTC 零点”的查询日期展开为覆盖该本地日的 UTC 日期。
@@ -373,7 +441,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveM
                     request.url = url
                     request.timeoutInterval = 15
 
-                    let (data, response) = try await session.data(for: request)
+                    let (data, response) = try await performRequest(request)
                     guard let http = response as? HTTPURLResponse else {
                         throw ESPNFootballProviderError.invalidResponse
                     }
@@ -446,8 +514,12 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveM
                 return try await fetchData(from: host, makeRequest: makeRequest)
             } catch {
                 if Task.isCancelled { throw CancellationError() }
-                // A 400/404 can be host-specific for ESPN's site API. Try the
-                // alternate ESPN host before reporting the league as unavailable.
+                // Client errors (including 429) are not repaired by switching CDN hosts.
+                // Retry-After is handled on the same host; do not fan out around rate limits.
+                if case ESPNFootballProviderError.httpStatus(let status) = error,
+                   (400..<500).contains(status), status != 408 {
+                    throw error
+                }
                 lastError = error
                 if index == hosts.count - 1 { throw error }
             }
@@ -455,24 +527,28 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveM
         throw lastError ?? ESPNFootballProviderError.invalidResponse
     }
 
-    /// 命中 429 时按 Retry-After 等待并原地重试一次，再切到备用域名。
+    /// 429 只在当前 Host 按 Retry-After 重试一次；不会切换 Host 绕过限流。
     private func fetchData(
         from host: URL,
         makeRequest: (URL) throws -> URLRequest,
         isRetry: Bool = false
     ) async throws -> Data {
         let request = try makeRequest(host)
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performRequest(request)
         guard let http = response as? HTTPURLResponse else {
             throw ESPNFootballProviderError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
-            if http.statusCode == 429, !isRetry,
-               let retryAfter = http.value(forHTTPHeaderField: "Retry-After"),
-               let delay = Self.retryDelay(retryAfter), delay > 0 {
-                try await Task.sleep(nanoseconds: UInt64(min(delay, 30) * 1_000_000_000))
-                try Task.checkCancellation()
-                return try await fetchData(from: host, makeRequest: makeRequest, isRetry: true)
+            if http.statusCode == 429, !isRetry {
+                let retryAfter = http.value(forHTTPHeaderField: "Retry-After")
+                let delay = retryAfter.flatMap(Self.retryDelay) ?? 2
+                // Respect a useful Retry-After instead of retrying early. Long waits
+                // are surfaced to the caller and handled by the scheduler backoff.
+                if delay >= 0, delay <= 120 {
+                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                    try Task.checkCancellation()
+                    return try await fetchData(from: host, makeRequest: makeRequest, isRetry: true)
+                }
             }
             throw ESPNFootballProviderError.httpStatus(http.statusCode)
         }

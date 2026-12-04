@@ -581,6 +581,104 @@ final class FootballLiveStoreTests: XCTestCase {
         XCTAssertFalse(snapshot.1)
         XCTAssertNil(snapshot.2)
     }
+    @MainActor
+    func testLiveProgressDetectionRecognizesClockAndScoreChanges() {
+        var current = makeMatch("progress", state: .live)
+        current.homeScore = 1
+        current.awayScore = 0
+        current.elapsedSeconds = 1_200
+        current.displayClock = "20′"
+
+        var clockAdvanced = current
+        clockAdvanced.elapsedSeconds = 1_260
+        clockAdvanced.displayClock = "21′"
+        XCTAssertTrue(FootballLiveStore.hasMeaningfulProgress(from: current, to: clockAdvanced))
+
+        var scoreChanged = current
+        scoreChanged.homeScore = 2
+        XCTAssertTrue(FootballLiveStore.hasMeaningfulProgress(from: current, to: scoreChanged))
+
+        XCTAssertFalse(FootballLiveStore.hasMeaningfulProgress(from: current, to: current))
+    }
+
+    @MainActor
+    func testFailedLeaguePartitionRetainsOldMatchesButSuccessfulEmptyLeagueDoesNot() {
+        var failedLeagueMatch = makeMatch("failed-league-match")
+        failedLeagueMatch.leagueSlug = "eng.1"
+        var successfulLeagueMatch = makeMatch("successful-old-match")
+        successfulLeagueMatch.leagueSlug = "esp.1"
+
+        let retained = FootballLiveStore.preservingFailedLeaguePartitions(
+            [failedLeagueMatch, successfulLeagueMatch],
+            failedLeagueSlugs: ["eng.1"]
+        )
+
+        XCTAssertEqual(retained.map(\.id), ["failed-league-match"])
+    }
+
+    func testServiceReportsPartialLeagueFailureWithoutLosingSuccessfulLeague() async throws {
+        let provider = StaticLeagueScoreboardProvider(results: [
+            "eng.1": .success([]),
+            "esp.1": .incomplete([], reason: "temporary upstream failure")
+        ])
+
+        let batch = try await ESPNFootballService(provider: provider)
+            .fetchScoreboards(leagueSlugs: ["eng.1", "esp.1"])
+
+        XCTAssertEqual(batch.successfulLeagueSlugs, ["eng.1"])
+        XCTAssertEqual(batch.failedLeagueSlugs, ["esp.1"])
+        XCTAssertTrue(batch.matches.isEmpty)
+        XCTAssertFalse(batch.isComplete)
+        XCTAssertNotNil(batch.failureMessages["esp.1"])
+    }
+
+    @MainActor
+    func testSameQueryForcedRefreshesCoalesceToOneFollowUp() async throws {
+        let provider = CountingLeagueScoreboardProvider()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FootballLiveStore(
+            service: ESPNFootballService(provider: provider),
+            cache: FootballLiveCache(directory: directory)
+        )
+
+        async let first: Void = store.load(leagueSlugs: ["eng.1"], forceRefresh: true)
+        try await Task.sleep(nanoseconds: 10_000_000)
+        async let second: Void = store.load(leagueSlugs: ["eng.1"], forceRefresh: true)
+        _ = await (first, second)
+
+        let callCount = await provider.callCount
+        XCTAssertEqual(callCount, 2, "Concurrent forced refreshes should produce the active request plus one follow-up")
+    }
+
+}
+
+
+private actor CountingLeagueScoreboardProvider: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding {
+    private(set) var callCount = 0
+
+    func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] {
+        try await fetchScoreboardResult(leagueSlug: leagueSlug, date: date).matches
+    }
+
+    func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult {
+        callCount += 1
+        try await Task.sleep(nanoseconds: 150_000_000)
+        return .success([])
+    }
+}
+
+
+private struct StaticLeagueScoreboardProvider: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding {
+    let results: [String: FootballLeagueScoreboardResult]
+
+    func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] {
+        results[leagueSlug]?.matches ?? []
+    }
+
+    func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult {
+        results[leagueSlug] ?? .incomplete([], reason: "missing fixture for test")
+    }
 }
 
 
