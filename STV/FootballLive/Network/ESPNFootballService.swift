@@ -139,6 +139,12 @@ final class ESPNFootballService: Sendable {
             var collected: [(Int, FootballLeagueScoreboardResult?, String?)] = []
             while let item = await group.next() {
                 collected.append(item)
+                // Do not keep feeding new leagues into a cancelled parent task.
+                // The task group cancels outstanding children and waits for them to exit.
+                if Task.isCancelled {
+                    group.cancelAll()
+                    break
+                }
                 if nextIndex < indices.count {
                     let slugIndex = indices[nextIndex]
                     nextIndex += 1
