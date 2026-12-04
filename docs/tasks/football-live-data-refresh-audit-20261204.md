@@ -897,7 +897,7 @@ HTTP 200 和收到新响应不等于内容更新；比分没有变化也不一�
 - 一个日期请求失败、JSON 解码失败、非空 events 映射为 0 场，或映射数少于原始 events 数时，联赛结果标记不完整；不会把部分结果伪装成完整空赛程。
 - 相邻 UTC 日期出现相同 eventID 时，优先保留状态推进更高的快照（Final > Penalties > Extra Time > Live/Halftime > Scheduled/其他 > Unknown），同状态再结合接收时间合并。
 - 429 不切换备用 Host 扩大请求；同 Host 最多重试一次，优先遵守 Retry-After，超过可等待上限则交给 Scheduler 退避。
-- 400/其他 4xx 不再盲目切换备用 Host；408、5xx、网络错误仍允许有限备用 Host 故障转移。
+- 400 和 429 不切换备用 Host；404 等可能因 ESPN 两个站点 Host 路由差异产生的响应仍允许尝试备用 Host，408、5xx、网络错误也允许有限故障转移。
 - Provider 不再对日期失败额外嵌套重试；重试预算统一由 Service 执行一次联赛级重试，避免日期级和联赛级多层重试叠加。
 
 ### 12.3 Service
