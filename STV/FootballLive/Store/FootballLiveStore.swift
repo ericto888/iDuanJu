@@ -92,6 +92,28 @@ final class FootballLiveStore: ObservableObject {
     init(service: ESPNFootballService = ESPNFootballService(), cache: FootballLiveCache = FootballLiveCache()) {
         self.service = service
         self.cache = cache
+#if DEBUG
+        // Opt-in only: add -football-espn-feed-probe to the Debug launch arguments.
+        // Optional arguments: -football-espn-league eng.1 -football-espn-event 401234567
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-football-espn-feed-probe") {
+            func value(after key: String) -> String? {
+                guard let index = arguments.firstIndex(of: key),
+                      arguments.indices.contains(index + 1) else { return nil }
+                return arguments[index + 1]
+            }
+            let league = value(after: "-football-espn-league") ?? "eng.1"
+            let eventID = value(after: "-football-espn-event")
+            Task {
+                let report = await ESPNFootballProvider().runFeedProbe(
+                    leagueSlug: league,
+                    date: Calendar.current.startOfDay(for: Date()),
+                    eventID: eventID
+                )
+                print(report)
+            }
+        }
+#endif
     }
 
     func load(leagueSlugs: [String], date: Date? = nil, forceRefresh: Bool = false, userInitiated: Bool = false) async {
