@@ -10,13 +10,18 @@ struct FootballLeagueScoreboardResult: Sendable {
     let matches: [FootballLiveMatch]
     let isComplete: Bool
     let failureMessage: String?
+    let retryNotBefore: Date?
 
     static func success(_ matches: [FootballLiveMatch]) -> Self {
-        Self(matches: matches, isComplete: true, failureMessage: nil)
+        Self(matches: matches, isComplete: true, failureMessage: nil, retryNotBefore: nil)
     }
 
-    static func incomplete(_ matches: [FootballLiveMatch], reason: String) -> Self {
-        Self(matches: matches, isComplete: false, failureMessage: reason)
+    static func incomplete(
+        _ matches: [FootballLiveMatch],
+        reason: String,
+        retryNotBefore: Date? = nil
+    ) -> Self {
+        Self(matches: matches, isComplete: false, failureMessage: reason, retryNotBefore: retryNotBefore)
     }
 }
 
@@ -31,6 +36,7 @@ struct FootballLiveScoreboardBatch: Sendable {
     let successfulLeagueSlugs: Set<String>
     let failedLeagueSlugs: Set<String>
     let failureMessages: [String: String]
+    let retryNotBefore: Date?
 
     var isComplete: Bool { failedLeagueSlugs.isEmpty }
 }
@@ -51,7 +57,7 @@ final class ESPNFootballService: Sendable {
         var seenSlugs = Set<String>()
         let slugs = leagueSlugs.filter { ESPNFootballProvider.isValidLeagueSlug($0) && seenSlugs.insert($0).inserted }
         guard !slugs.isEmpty else {
-            return FootballLiveScoreboardBatch(matches: [], successfulLeagueSlugs: [], failedLeagueSlugs: [], failureMessages: [:])
+            return FootballLiveScoreboardBatch(matches: [], successfulLeagueSlugs: [], failedLeagueSlugs: [], failureMessages: [:], retryNotBefore: nil)
         }
 
         var results = await fetchLeagues(indices: Array(slugs.indices), slugs: slugs, date: date, onLeagueResult: onLeagueResult)
@@ -116,7 +122,8 @@ final class ESPNFootballService: Sendable {
             matches: Array(matchesByID.values),
             successfulLeagueSlugs: successful,
             failedLeagueSlugs: failed,
-            failureMessages: failureMessages
+            failureMessages: failureMessages,
+            retryNotBefore: results.compactMap { $0.1?.retryNotBefore }.max()
         )
     }
 
@@ -185,6 +192,7 @@ final class ESPNFootballService: Sendable {
     }
 
     private static func isRetryableFailure(_ message: String) -> Bool {
+        if message.contains("rateLimited") || message.contains("httpStatus(429)") { return false }
         guard let marker = message.range(of: "httpStatus("),
               let end = message[marker.upperBound...].firstIndex(of: ")"),
               let status = Int(message[marker.upperBound..<end]) else { return true }
