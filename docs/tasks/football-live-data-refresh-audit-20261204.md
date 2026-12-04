@@ -1030,3 +1030,17 @@ HTTP 200 和收到新响应不等于内容更新；比分没有变化也不一�
 **本轮结论：** 用户关心的“单场 Snapshot 在整批请求期间完成，随后被旧整批结果覆盖”已有 revision 级保护，并且逐联赛回调与最终汇总两处都应用了该保护；失败联赛保留旧数据时也会把已接受的新单场结果放在旧副本之后合并。当前没有确认需要修改 Store 的该条主路径。保留一个明确的扩展风险：若未来出现并发的同联赛分区刷新调用，应先加 per-league in-flight 去重或请求序列保护，再开放该调用路径。
 
 **验证状态：** 仅静态审查；未运行 XCTest、模拟器、Xcode 编译或 IPA 构建；没有编译或测试通过结论。
+
+
+### 12.14 第九轮：跨比赛阶段回退保护
+
+**发现：** 原 `isStale()` 只拒绝 `finished -> 非 finished`、`live-like -> scheduled`，并且只在 state 相同时比较 elapsed clock。它没有使用 ESPN 的 `periodNumber` 判断跨阶段回退，因此较晚返回的旧响应可能把点球/加时阶段回退到常规时间。比分下降本身不能作为充分证据：VAR 撤销进球、官方比分修正都可能合法降低比分。
+
+**已修改：**
+- `isStale()` 现在在当前与候选响应都属于 live-like 状态、且双方 periodNumber 均存在时，拒绝 periodNumber 下降的响应。
+- 对缺少 periodNumber 的载荷增加保守兜底：已确认的 penalties 不接受回退到 live / halftime / extraTime / scheduled；已确认的 extraTime 不接受回退到 live / halftime / scheduled。
+- 保留 halftime -> live 的正常下半场开球转换；保留进入更高 period 时比赛时钟重置的可能，不跨 period 比较 elapsedSeconds。
+- 不因比分单独下降而拒绝更新，避免阻断 VAR 或官方比分修正。
+- 增加回归测试源码：点球回退到常规时间、加时回退到中场、正常中场后重新开球，以及比赛时钟继续前进但比分下降的 VAR 修正场景。
+
+**验证状态：** 只添加了测试源码并完成静态阅读；没有运行 XCTest、模拟器、Xcode 编译或 IPA 构建。不能声称编译或测试通过。尚未使用真实 ESPN 比赛样本验证 periodNumber 在所有联赛的语义一致性；当前策略只在双方均有 periodNumber 时使用其单调性。
