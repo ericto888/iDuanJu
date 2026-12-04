@@ -164,8 +164,9 @@ enum ESPNFootballMapper {
         let mappedIDs = Set(matches.map(\.providerEventID))
         let unmapped = payload.events.filter { !mappedIDs.contains($0.id) }
         let incomplete = unmapped.filter { event in
-            guard let competitors = event.competitions?.first?.competitors else { return false }
-            return !competitors.isEmpty
+            // Some ESPN event shells contain multiple competitions. A non-first
+            // competition can still carry fixture data; do not silently ignore it.
+            event.competitions?.contains { !($0.competitors ?? []).isEmpty } ?? false
         }
         let incompleteIDs = Set(incomplete.map(\.id))
         return ESPNFootballMappingDiagnostics(
