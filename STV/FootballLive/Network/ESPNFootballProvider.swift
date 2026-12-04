@@ -33,6 +33,12 @@ enum ESPNFootballProviderError: Error {
     case invalidResponse
     case invalidHost
     case httpStatus(Int)
+    case rateLimited(retryNotBefore: Date)
+
+    var retryNotBefore: Date? {
+        if case .rateLimited(let date) = self { return date }
+        return nil
+    }
 }
 
 final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding, FootballLiveMatchDetailProviding, FootballLiveMatchSnapshotProviding, @unchecked Sendable {
@@ -260,7 +266,9 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
 
         var matchesByID: [String: FootballLiveMatch] = [:]
         var failures: [String] = []
-        for (index, data, failure) in batches {
+        var retryDates: [Date] = []
+        for (index, data, failure, retryAt) in batches {
+            if let retryAt { retryDates.append(retryAt) }
             if let failure {
                 failures.append("UTC date \(queryDates[index].map { ISO8601DateFormatter().string(from: $0) } ?? "unspecified"): \(failure)")
                 continue
@@ -294,7 +302,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
 
         let matches = Array(matchesByID.values)
         guard failures.isEmpty else {
-            return .incomplete(matches, reason: failures.joined(separator: "; "))
+            return .incomplete(matches, reason: failures.joined(separator: "; "), retryNotBefore: retryDates.max())
         }
         return .success(matches)
     }
@@ -321,20 +329,21 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         indices: [Int],
         queryDates: [Date?],
         leagueSlug: String
-    ) async -> [(Int, Data?, String?)] {
-        var values: [(Int, Data?, String?)] = []
+    ) async -> [(Int, Data?, String?, Date?)] {
+        var values: [(Int, Data?, String?, Date?)] = []
         for index in indices {
             if Task.isCancelled { break }
             do {
                 let data = try await fetchData { host in
                     try Self.makeRequest(host: host, leagueSlug: leagueSlug, date: queryDates[index])
                 }
-                values.append((index, data, nil))
+                values.append((index, data, nil, nil))
             } catch is CancellationError {
-                values.append((index, nil, "cancelled"))
+                values.append((index, nil, "cancelled", nil))
                 break
             } catch {
-                values.append((index, nil, String(describing: error)))
+                let retryAt = (error as? ESPNFootballProviderError)?.retryNotBefore
+                values.append((index, nil, String(describing: error), retryAt))
             }
         }
         return values
@@ -541,16 +550,19 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
             throw ESPNFootballProviderError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
-            if http.statusCode == 429, !isRetry {
-                let retryAfter = http.value(forHTTPHeaderField: "Retry-After")
-                let delay = retryAfter.flatMap(Self.retryDelay) ?? 2
-                // Respect a useful Retry-After instead of retrying early. Long waits
-                // are surfaced to the caller and handled by the scheduler backoff.
-                if delay >= 0, delay <= 120 {
-                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            if http.statusCode == 429 {
+                let retryAt = http.value(forHTTPHeaderField: "Retry-After")
+                    .flatMap(Self.retryDate)
+                    ?? Date().addingTimeInterval(30)
+                let delay = retryAt.timeIntervalSinceNow
+                if !isRetry, delay <= 120 {
+                    if delay > 0 {
+                        try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                    }
                     try Task.checkCancellation()
                     return try await fetchData(from: host, makeRequest: makeRequest, isRetry: true)
                 }
+                throw ESPNFootballProviderError.rateLimited(retryNotBefore: retryAt)
             }
             throw ESPNFootballProviderError.httpStatus(http.statusCode)
         }
@@ -615,13 +627,19 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         return request
     }
 
-    private static func retryDelay(_ value: String) -> TimeInterval? {
-        if let seconds = TimeInterval(value) { return seconds }
+    static func retryDate(_ value: String, now: Date = Date()) -> Date? {
+        if let seconds = TimeInterval(value) {
+            return now.addingTimeInterval(max(0, seconds))
+        }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss z"
-        return formatter.date(from: value)?.timeIntervalSinceNow
+        formatter.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss z"
+        return formatter.date(from: value)
+    }
+
+    private static func retryDelay(_ value: String) -> TimeInterval? {
+        retryDate(value)?.timeIntervalSinceNow
     }
 
     static func isValidLeagueSlug(_ value: String) -> Bool {
