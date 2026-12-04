@@ -11,17 +11,22 @@ struct FootballLeagueScoreboardResult: Sendable {
     let isComplete: Bool
     let failureMessage: String?
     let retryNotBefore: Date?
+    let responseMetadata: [ESPNResponseMetadata]
 
-    static func success(_ matches: [FootballLiveMatch]) -> Self {
-        Self(matches: matches, isComplete: true, failureMessage: nil, retryNotBefore: nil)
+    static func success(
+        _ matches: [FootballLiveMatch],
+        responseMetadata: [ESPNResponseMetadata] = []
+    ) -> Self {
+        Self(matches: matches, isComplete: true, failureMessage: nil, retryNotBefore: nil, responseMetadata: responseMetadata)
     }
 
     static func incomplete(
         _ matches: [FootballLiveMatch],
         reason: String,
-        retryNotBefore: Date? = nil
+        retryNotBefore: Date? = nil,
+        responseMetadata: [ESPNResponseMetadata] = []
     ) -> Self {
-        Self(matches: matches, isComplete: false, failureMessage: reason, retryNotBefore: retryNotBefore)
+        Self(matches: matches, isComplete: false, failureMessage: reason, retryNotBefore: retryNotBefore, responseMetadata: responseMetadata)
     }
 }
 
