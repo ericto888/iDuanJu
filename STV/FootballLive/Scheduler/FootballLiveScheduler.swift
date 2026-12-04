@@ -69,7 +69,11 @@ final class FootballLiveScheduler {
                 if failed {
                     nextDue = max(initialNow.addingTimeInterval(Self.backoffDelay(for: 1)), serverDeadline ?? .distantPast)
                 } else if Self.needsPolling(leagueMatches) {
-                    nextDue = initialNow.addingTimeInterval(Self.refreshInterval(for: leagueMatches))
+                    let interval = Self.refreshInterval(for: leagueMatches, now: initialNow)
+                    let delay = Self.delayCappedToNextKickoff(
+                        in: leagueMatches, baseDelay: interval, now: initialNow
+                    )
+                    nextDue = initialNow.addingTimeInterval(delay)
                 } else {
                     nextDue = .distantFuture
                 }
@@ -127,9 +131,15 @@ final class FootballLiveScheduler {
                             state.contentFingerprint = fingerprint
                         }
                         state.failureStreak = 0
-                        state.nextDueAt = Self.needsPolling(leagueMatches)
-                            ? refreshedAt.addingTimeInterval(Self.refreshInterval(for: leagueMatches))
-                            : .distantFuture
+                        if Self.needsPolling(leagueMatches) {
+                            let interval = Self.refreshInterval(for: leagueMatches, now: refreshedAt)
+                            let delay = Self.delayCappedToNextKickoff(
+                                in: leagueMatches, baseDelay: interval, now: refreshedAt
+                            )
+                            state.nextDueAt = refreshedAt.addingTimeInterval(delay)
+                        } else {
+                            state.nextDueAt = .distantFuture
+                        }
                     }
                     states[slug] = state
                 }
