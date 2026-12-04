@@ -92,6 +92,7 @@ final class FootballLiveStore: ObservableObject {
     }
     private var memorySnapshots: [String: MemorySnapshot] = [:]
     private var failedLeagueSlugs: Set<String> = []
+    private var leagueFailureMessages: [String: String] = [:]
     /// 含未开始比赛的日期可直接复用内存快照的时长；超过后仅在切换时补一次请求。
     private static let memorySnapshotFreshness: TimeInterval = 60
 
@@ -109,7 +110,7 @@ final class FootballLiveStore: ObservableObject {
             refreshTask = nil
             refreshFollowUpRequested = false
             matches = []; matchUpdateRevisions.removeAll(); activeCacheKey = nil; lastReceivedAt = nil
-            failedLeagueSlugs = []; lastError = nil; isStale = false; isLoading = false
+            failedLeagueSlugs = []; leagueFailureMessages = [:]; lastError = nil; isStale = false; isLoading = false
             return
         }
         let key = Self.makeCacheKey(slugs: slugs, date: date)
@@ -149,9 +150,10 @@ final class FootballLiveStore: ObservableObject {
                 matches = snapshot.matches
                 lastReceivedAt = snapshot.savedAt
                 failedLeagueSlugs = snapshot.failedLeagueSlugs
+                leagueFailureMessages = [:]
                 isStale = !snapshot.failedLeagueSlugs.isEmpty
             } else {
-                matches = []; lastReceivedAt = nil; failedLeagueSlugs = []; isStale = false
+                matches = []; lastReceivedAt = nil; failedLeagueSlugs = []; leagueFailureMessages = [:]; isStale = false
             }
         }
 
@@ -178,7 +180,20 @@ final class FootballLiveStore: ObservableObject {
         let service = self.service
         refreshTask = Task { [weak self] in
             do {
-                let fetched = try await service.fetchScoreboards(leagueSlugs: slugs, date: date)
+                let fetched = try await service.fetchScoreboards(
+                    leagueSlugs: slugs,
+                    date: date,
+                    onLeagueResult: { [weak self] slug, result, failure in
+                        await self?.applyLeagueRefresh(
+                            result,
+                            failure: failure,
+                            leagueSlug: slug,
+                            key: key,
+                            requestGeneration: requestGeneration,
+                            revisionsAtRequestStart: matchRevisionsAtRequestStart
+                        )
+                    }
+                )
                 try Task.checkCancellation()
                 guard let self, self.generation == requestGeneration, self.activeCacheKey == key else { return }
                 // Only complete league partitions are replaced. Failed leagues retain
@@ -207,8 +222,8 @@ final class FootballLiveStore: ObservableObject {
                 // Superseded request.
             } catch {
                 guard let self, self.generation == requestGeneration else { return }
-                self.lastError = String(describing: error)
-                self.failedLeagueSlugs = Set(slugs)
+                if self.lastError == nil { self.lastError = String(describing: error) }
+                self.failedLeagueSlugs.formUnion(slugs)
                 self.isStale = true
                 self.isLoading = false; self.refreshTask = nil
                 self.storeMemorySnapshot(self.matches, key: key, savedAt: Date(), failedLeagueSlugs: self.failedLeagueSlugs)
@@ -216,6 +231,74 @@ final class FootballLiveStore: ObservableObject {
             }
         }
         await refreshTask?.value
+    }
+
+    /// Publish a league partition immediately when its request completes. Other
+    /// leagues remain visible and are replaced independently; a slow league can no
+    /// longer hold successful league scoreboards behind the whole-batch barrier.
+    private func applyLeagueRefresh(
+        _ result: FootballLeagueScoreboardResult?,
+        failure: String?,
+        leagueSlug: String,
+        key: String,
+        requestGeneration: UInt64,
+        revisionsAtRequestStart: [String: UInt64]
+    ) {
+        guard generation == requestGeneration, activeCacheKey == key else { return }
+
+        guard let result, result.isComplete else {
+            failedLeagueSlugs.insert(leagueSlug)
+            leagueFailureMessages[leagueSlug] = result?.failureMessage ?? failure ?? "Scoreboard response incomplete"
+            isStale = true
+            lastError = leagueFailureMessages
+                .sorted { $0.key < $1.key }
+                .map { "\($0.key): \($0.value)" }
+                .joined(separator: "; ")
+            return
+        }
+
+        let incoming = result.matches.filter { $0.leagueSlug == leagueSlug }
+        let preserved = Self.preservingNewerFixtureUpdates(
+            incoming,
+            current: matches,
+            revisionsAtRequestStart: revisionsAtRequestStart,
+            revisionsNow: matchUpdateRevisions
+        )
+        let accepted = preserved.map { candidate -> FootballLiveMatch in
+            guard let current = match(id: candidate.id) else { return candidate }
+            guard !Self.isStale(
+                state: candidate.state,
+                elapsedSeconds: candidate.elapsedSeconds,
+                receivedAt: candidate.receivedAt,
+                against: current
+            ) else { return current }
+            return current.mergingScoreboardUpdate(candidate)
+        }
+
+        // A valid empty response clears only this league; all other league partitions
+        // stay on screen until their own result arrives.
+        let otherLeagues = matches.filter { $0.leagueSlug != leagueSlug }
+        let mergedByID = Dictionary(
+            (otherLeagues + accepted).map { ($0.id, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        let previous = matches
+        matches = Self.recordingFinishObservation(
+            Array(mergedByID.values),
+            previous: previous,
+            known: finishObservations
+        ).sorted(by: Self.isOrderedBefore)
+        recordLiveProgressObservations(incoming: accepted, previous: previous, now: Date())
+        for updated in matches { recordFinishObservation(updated) }
+
+        failedLeagueSlugs.remove(leagueSlug)
+        leagueFailureMessages[leagueSlug] = nil
+        isStale = !failedLeagueSlugs.isEmpty
+        lastError = leagueFailureMessages.isEmpty ? nil : leagueFailureMessages
+            .sorted { $0.key < $1.key }
+            .map { "\($0.key): \($0.value)" }
+            .joined(separator: "; ")
+        lastReceivedAt = Date()
     }
 
     /// 切换日期/联赛时同步换上内存快照，避免先闪出“暂无赛事”再异步加载。
