@@ -27,6 +27,26 @@ private actor ESPNRequestLimiter {
     }
 }
 
+struct ESPNResponseMetadata: Sendable, Equatable {
+    let host: String?
+    let receivedAt: Date
+    let serverDate: Date?
+    let lastModified: Date?
+    let ageSeconds: Int?
+    let entityTag: String?
+    let cacheControl: String?
+    let cacheStatus: String?
+
+    var isLikelyCached: Bool {
+        (ageSeconds ?? 0) > 0 || (cacheStatus?.localizedCaseInsensitiveContains("hit") ?? false)
+    }
+}
+
+private struct ESPNFetchedResponse {
+    let data: Data
+    let metadata: ESPNResponseMetadata
+}
+
 enum ESPNFootballProviderError: Error {
     case invalidLeagueSlug
     case invalidEventID
@@ -267,8 +287,10 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         var matchesByID: [String: FootballLiveMatch] = [:]
         var failures: [String] = []
         var retryDates: [Date] = []
-        for (index, data, failure, retryAt) in batches {
+        var responseMetadata: [ESPNResponseMetadata] = []
+        for (index, data, failure, retryAt, metadata) in batches {
             if let retryAt { retryDates.append(retryAt) }
+            if let metadata { responseMetadata.append(metadata) }
             if let failure {
                 failures.append("UTC date \(queryDates[index].map { ISO8601DateFormatter().string(from: $0) } ?? "unspecified"): \(failure)")
                 continue
@@ -302,9 +324,9 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
 
         let matches = Array(matchesByID.values)
         guard failures.isEmpty else {
-            return .incomplete(matches, reason: failures.joined(separator: "; "), retryNotBefore: retryDates.max())
+            return .incomplete(matches, reason: failures.joined(separator: "; "), retryNotBefore: retryDates.max(), responseMetadata: responseMetadata)
         }
-        return .success(matches)
+        return .success(matches, responseMetadata: responseMetadata)
     }
 
     private static func preferredSnapshot(_ lhs: FootballLiveMatch, _ rhs: FootballLiveMatch) -> FootballLiveMatch {
@@ -329,21 +351,21 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         indices: [Int],
         queryDates: [Date?],
         leagueSlug: String
-    ) async -> [(Int, Data?, String?, Date?)] {
-        var values: [(Int, Data?, String?, Date?)] = []
+    ) async -> [(Int, Data?, String?, Date?, ESPNResponseMetadata?)] {
+        var values: [(Int, Data?, String?, Date?, ESPNResponseMetadata?)] = []
         for index in indices {
             if Task.isCancelled { break }
             do {
-                let data = try await fetchData { host in
+                let fetched = try await fetchData { host in
                     try Self.makeRequest(host: host, leagueSlug: leagueSlug, date: queryDates[index])
                 }
-                values.append((index, data, nil, nil))
+                values.append((index, fetched.data, nil, nil, fetched.metadata))
             } catch is CancellationError {
-                values.append((index, nil, "cancelled", nil))
+                values.append((index, nil, "cancelled", nil, nil))
                 break
             } catch {
                 let retryAt = (error as? ESPNFootballProviderError)?.retryNotBefore
-                values.append((index, nil, String(describing: error), retryAt))
+                values.append((index, nil, String(describing: error), retryAt, nil))
             }
         }
         return values
@@ -515,7 +537,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         return lines.joined(separator: "\n")
     }
 
-    private func fetchData(makeRequest: (URL) throws -> URLRequest) async throws -> Data {
+    private func fetchData(makeRequest: (URL) throws -> URLRequest) async throws -> ESPNFetchedResponse {
         var lastError: Error?
         for (index, host) in hosts.enumerated() {
             try Task.checkCancellation()
@@ -547,7 +569,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         from host: URL,
         makeRequest: (URL) throws -> URLRequest,
         isRetry: Bool = false
-    ) async throws -> Data {
+    ) async throws -> ESPNFetchedResponse {
         let request = try makeRequest(host)
         let (data, response) = try await performRequest(request)
         guard let http = response as? HTTPURLResponse else {
@@ -570,7 +592,30 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
             }
             throw ESPNFootballProviderError.httpStatus(http.statusCode)
         }
-        return data
+        return ESPNFetchedResponse(data: data, metadata: Self.responseMetadata(from: http))
+    }
+
+    private static func responseMetadata(from response: HTTPURLResponse) -> ESPNResponseMetadata {
+        func parseHTTPDate(_ value: String?) -> Date? {
+            guard let value else { return nil }
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss z"
+            return formatter.date(from: value)
+        }
+        return ESPNResponseMetadata(
+            host: response.url?.host,
+            receivedAt: Date(),
+            serverDate: parseHTTPDate(response.value(forHTTPHeaderField: "Date")),
+            lastModified: parseHTTPDate(response.value(forHTTPHeaderField: "Last-Modified")),
+            ageSeconds: response.value(forHTTPHeaderField: "Age").flatMap(Int.init),
+            entityTag: response.value(forHTTPHeaderField: "ETag"),
+            cacheControl: response.value(forHTTPHeaderField: "Cache-Control"),
+            cacheStatus: response.value(forHTTPHeaderField: "X-Cache")
+                ?? response.value(forHTTPHeaderField: "CF-Cache-Status")
+                ?? response.value(forHTTPHeaderField: "X-Cache-Status")
+        )
     }
 
     static func makeRequest(host: URL, leagueSlug: String, date: Date?) throws -> URLRequest {
