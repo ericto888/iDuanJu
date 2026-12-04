@@ -932,11 +932,13 @@ HTTP 200 和收到新响应不等于内容更新；比分没有变化也不一�
 - 一条联赛失败时，Service 仍返回其他联赛成功结果，并保留失败联赛名单。
 - Store 的失败分区保留规则：失败联赛保留旧比赛，成功联赛旧比赛允许被合法空结果清除。
 - 同一查询并发强制刷新只允许一个 follow-up，验证请求去重行为。
+- 混合联赛回归：一个联赛刷新成功、另一个联赛刷新失败时，成功联赛替换旧赛程、失败联赛保留旧快照并标记 stale。
+- 单场新比分在联赛整批请求失败时仍优先于被保留的旧比分；429 不由 Service 立即重试。
 - 直播比赛时钟和比分变化检测可识别时钟推进、比分变化，并忽略完全相同的快照。
 
 **实现边界：** Service 当前会等本轮所有联赛任务及必要重试完成后再将聚合结果交给 Store；虽然失败联赛不会使成功联赛失效，但慢联赛仍可能延迟这一轮统一发布。按联赛完成即刻发布的流式更新留待后续单独实施，避免本轮再扩大并发/状态写入改造范围。每联赛独立 nextDueAt、lastSuccessAt、lastContentChangedAt 持久观察也尚未接入；目前 Scheduler 仍按当前查询集合统一轮询。正常请求尚未持久采集 ESPN 响应的 Age/ETag/Last-Modified 等缓存元数据，sourceUpdatedAt 仍为 nil；主 Host 返回 HTTP 200 但内容陈旧时，不会自动对比备用 Host。
 
-**验证限制：** 本轮只完成 GitHub 分支源码修改和静态检查；当前执行环境没有本仓库的 Xcode/macOS 构建环境，尚未运行 XCTest、iOS 编译或真机验证。不得将本分支描述为已通过编译。未触发 IPA 构建，未合并 main。
+**验证限制：** 已新增 `.github/workflows/football-live-validation.yml`，只在 iOS Simulator 上运行 `STVTests/FootballLiveStoreTests`，不执行 IPA 打包或发布。当前 GitHub Actions 运行正在排队，尚未取得 XCTest / iOS 编译结果；在运行完成前不得描述为已通过编译。未合并 main。
 
 
 ### 12.7 第二轮静态审查修正
