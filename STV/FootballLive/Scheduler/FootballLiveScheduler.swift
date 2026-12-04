@@ -38,6 +38,14 @@ final class FootballLiveScheduler {
         store.cancelPendingRefresh()
     }
 
+    private struct LeagueScheduleState {
+        var nextDueAt: Date
+        var lastSuccessAt: Date?
+        var lastContentChangedAt: Date?
+        var failureStreak: Int
+        var contentFingerprint: String
+    }
+
     private func restartIfNeeded() {
         loopTask?.cancel()
         loopTask = nil
@@ -50,42 +58,98 @@ final class FootballLiveScheduler {
         loopTask = Task { [weak self, weak store] in
             guard let store else { return }
             await store.load(leagueSlugs: slugs, date: selectedDate)
-            var failureStreak = 0
+            var states: [String: LeagueScheduleState] = [:]
+            let initialNow = Date()
+            for slug in slugs {
+                let leagueMatches = store.matches.filter { $0.leagueSlug == slug }
+                let fingerprint = Self.contentFingerprint(for: leagueMatches)
+                let failed = store.failedLeagueSlugsForScheduling.contains(slug)
+                let serverDeadline = store.retryNotBefore(for: slug)
+                let nextDue: Date
+                if failed {
+                    nextDue = max(initialNow.addingTimeInterval(Self.backoffDelay(for: 1)), serverDeadline ?? .distantPast)
+                } else if Self.needsPolling(leagueMatches) {
+                    nextDue = initialNow.addingTimeInterval(Self.refreshInterval(for: leagueMatches))
+                } else {
+                    nextDue = .distantFuture
+                }
+                states[slug] = LeagueScheduleState(
+                    nextDueAt: nextDue,
+                    lastSuccessAt: failed ? nil : (store.lastReceivedAt ?? initialNow),
+                    lastContentChangedAt: leagueMatches.isEmpty ? nil : initialNow,
+                    failureStreak: failed ? 1 : 0,
+                    contentFingerprint: fingerprint
+                )
+            }
+
             while !Task.isCancelled {
                 guard self?.isVisible == true, self?.isForeground == true else { break }
-                // 完场等不再变化的日期直接沿用已加载数据，不再重复请求；
-                // 直播/未开始的赛程继续轮询以刷新比分与状态。
-                guard Self.needsPolling(store.matches) else { break }
-                // 连续失败说明 ESPN 限流或网络不可用：指数退避，避免固定 30s 重试
-                // 与多级子请求叠加把限流窗口无限拉长（比分卡冻结 15-30 分钟的根源）。
-                if store.lastError != nil { failureStreak += 1 } else { failureStreak = 0 }
-                let backoff = Self.backoffDelay(for: failureStreak)
-                let serverDeadlineDelay = store.retryNotBefore.map {
-                    max(0, $0.timeIntervalSinceNow) + 1
-                } ?? 0
-                let base = store.isStale ? max(backoff, serverDeadlineDelay)
-                                         : Self.refreshInterval(for: store.matches)
-                // 未开始时段轮询间隔最长 180s，而开球常发生在休眠途中；
-                // 把休眠截止到最近一场开球后约 10s，比分卡即可在开球后尽快切到直播态，
-                // 不必等完这轮最长 3 分钟的休眠才纠正状态与比分。
-                let kickoffAdjustedDelay = Self.delayCappedToNextKickoff(in: store.matches, baseDelay: base)
-                // A kickoff optimization must never shorten a server-mandated 429 wait.
-                let delay = max(kickoffAdjustedDelay, serverDeadlineDelay)
+                guard let nextDue = states.values.map(\\.nextDueAt).min(),
+                      nextDue != .distantFuture else { break }
                 do {
+                    let seconds = max(0, nextDue.timeIntervalSinceNow)
                     let maximumSleepSeconds = Double(UInt64.max / 1_000_000_000)
-                    let safeDelay = min(max(0, delay), maximumSleepSeconds)
-                    try await Task.sleep(nanoseconds: UInt64(safeDelay * 1_000_000_000))
+                    try await Task.sleep(nanoseconds: UInt64(min(seconds, maximumSleepSeconds) * 1_000_000_000))
                 } catch { break }
                 guard !Task.isCancelled, self?.isVisible == true, self?.isForeground == true else { break }
-                await store.load(leagueSlugs: slugs, date: selectedDate, forceRefresh: true)
-                // 整批结果可能对个别已开球的场次滞后（同一响应里其余场次是新的），
-                // 对这类赛事再走一次单场接口纠正状态，避免长期停在“未开始”。
+
+                let now = Date()
+                let dueSlugs = slugs.filter { (states[$0]?.nextDueAt ?? .distantFuture) <= now }
+                guard !dueSlugs.isEmpty else { continue }
+                await store.refreshLeaguePartitions(
+                    dueSlugs,
+                    selectedLeagueSlugs: slugs,
+                    date: selectedDate
+                )
+                guard !Task.isCancelled else { break }
+
+                let refreshedAt = Date()
+                for slug in dueSlugs {
+                    let leagueMatches = store.matches.filter { $0.leagueSlug == slug }
+                    let fingerprint = Self.contentFingerprint(for: leagueMatches)
+                    var state = states[slug] ?? LeagueScheduleState(
+                        nextDueAt: refreshedAt, lastSuccessAt: nil,
+                        lastContentChangedAt: nil, failureStreak: 0,
+                        contentFingerprint: fingerprint
+                    )
+                    if store.failedLeagueSlugsForScheduling.contains(slug) {
+                        state.failureStreak += 1
+                        let backoff = Self.backoffDelay(for: state.failureStreak)
+                        let serverDeadline = store.retryNotBefore(for: slug) ?? .distantPast
+                        state.nextDueAt = max(
+                            refreshedAt.addingTimeInterval(backoff),
+                            serverDeadline.addingTimeInterval(1)
+                        )
+                    } else {
+                        state.lastSuccessAt = refreshedAt
+                        if fingerprint != state.contentFingerprint {
+                            state.lastContentChangedAt = refreshedAt
+                            state.contentFingerprint = fingerprint
+                        }
+                        state.failureStreak = 0
+                        state.nextDueAt = Self.needsPolling(leagueMatches)
+                            ? refreshedAt.addingTimeInterval(Self.refreshInterval(for: leagueMatches))
+                            : .distantFuture
+                    }
+                    states[slug] = state
+                }
+
+                // Fixture-level corrections stay separate and rate-limited.
                 await store.refreshKickedOffButScheduled()
-                // If a live match's clock/score has stopped advancing, probe one
-                // event snapshot on a rotating cooldown without refreshing the whole league.
                 await store.refreshStagnantLiveMatches()
             }
         }
+    }
+
+    private static func contentFingerprint(for matches: [FootballLiveMatch]) -> String {
+        matches.sorted { $0.id < $1.id }.map { match in
+            [
+                match.id, String(describing: match.state),
+                String(match.homeScore ?? -1), String(match.awayScore ?? -1),
+                String(match.periodNumber ?? -1), String(match.elapsedSeconds ?? -1),
+                match.displayClock ?? ""
+            ].joined(separator: "|")
+        }.joined(separator: ";")
     }
 
     /// Refresh detailed commentary/events while a match is active; stop polling completed fixtures.

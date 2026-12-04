@@ -353,13 +353,12 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
             }
             do {
                 let payload = try JSONDecoder().decode(ESPNFootballScoreboardDTO.self, from: data)
-                let mapped = ESPNFootballMapper.map(payload, leagueSlug: leagueSlug)
-                if !payload.events.isEmpty && mapped.isEmpty {
-                    failures.append("Decoded \(payload.events.count) events but mapped zero matches")
-                    continue
-                }
-                if mapped.count < payload.events.count {
-                    failures.append("Mapped \(mapped.count) of \(payload.events.count) events; response incomplete")
+                let diagnostics = ESPNFootballMapper.diagnose(payload, leagueSlug: leagueSlug)
+                let mapped = diagnostics.matches
+                if !diagnostics.incompleteEventIDs.isEmpty {
+                    failures.append(
+                        "Mapped \\(mapped.count) matches; \\(diagnostics.incompleteEventIDs.count) fixture-shaped events incomplete"
+                    )
                     continue
                 }
                 for match in mapped {

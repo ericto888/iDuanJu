@@ -47,6 +47,28 @@ final class FootballLiveMapperTests: XCTestCase {
     }
 
 
+    func testMapperDiagnosticsIgnoreNonFixtureShellsButFlagPartialFixtures() throws {
+        let payload = try decode(#"""
+        {
+          "leagues":[{"id":"700","name":"League"}],
+          "events":[
+            {"id":"shell","competitions":[{"status":{"type":{"state":"pre"}}}]},
+            {"id":"partial","competitions":[{"competitors":[
+              {"homeAway":"home","team":{"id":"h","displayName":"Home"}}
+            ]}]},
+            {"id":"valid","competitions":[{"competitors":[
+              {"homeAway":"home","team":{"id":"h","displayName":"Home"}},
+              {"homeAway":"away","team":{"id":"a","displayName":"Away"}}
+            ]}]}
+          ]
+        }
+        """#)
+        let result = ESPNFootballMapper.diagnose(payload, leagueSlug: "eng.1")
+        XCTAssertEqual(result.matches.map(\\.providerEventID), ["valid"])
+        XCTAssertEqual(result.incompleteEventIDs, ["partial"])
+        XCTAssertEqual(result.ignoredEventIDs, ["shell"])
+    }
+
     func testCompletedStatusFlagMapsToFinished() throws {
         let payload = try decode(#"""
         {"leagues":[{"id":"x","name":"League"}],"events":[{"id":"e1","competitions":[{"status":{"type":{"state":"in","name":"STATUS_FINAL","completed":true}},"competitors":[{"homeAway":"home","team":{"id":"h","displayName":"Home"}},{"homeAway":"away","team":{"id":"a","displayName":"Away"}}]}]}]}

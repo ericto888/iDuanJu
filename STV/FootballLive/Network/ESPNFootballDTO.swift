@@ -146,7 +146,35 @@ struct FlexibleInt: Decodable, Equatable {
     }
 }
 
+struct ESPNFootballMappingDiagnostics {
+    let matches: [FootballLiveMatch]
+    let incompleteEventIDs: [String]
+    let ignoredEventIDs: [String]
+}
+
 enum ESPNFootballMapper {
+    /// Non-fixture event shells are legal to ignore; fixture-shaped events that fail
+    /// mapping remain a partition-integrity problem.
+    static func diagnose(
+        _ payload: ESPNFootballScoreboardDTO,
+        receivedAt: Date = Date(),
+        leagueSlug: String? = nil
+    ) -> ESPNFootballMappingDiagnostics {
+        let matches = map(payload, receivedAt: receivedAt, leagueSlug: leagueSlug)
+        let mappedIDs = Set(matches.map(\.providerEventID))
+        let unmapped = payload.events.filter { !mappedIDs.contains($0.id) }
+        let incomplete = unmapped.filter { event in
+            guard let competitors = event.competitions?.first?.competitors else { return false }
+            return !competitors.isEmpty
+        }
+        let incompleteIDs = Set(incomplete.map(\.id))
+        return ESPNFootballMappingDiagnostics(
+            matches: matches,
+            incompleteEventIDs: incomplete.map(\.id),
+            ignoredEventIDs: unmapped.filter { !incompleteIDs.contains($0.id) }.map(\.id)
+        )
+    }
+
     static func map(_ payload: ESPNFootballScoreboardDTO, receivedAt: Date = Date(), leagueSlug: String? = nil) -> [FootballLiveMatch] {
         return payload.events.compactMap { event in
             guard let competition = event.competitions?.first,

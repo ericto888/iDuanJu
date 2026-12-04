@@ -66,7 +66,7 @@ final class ESPNFootballService: Sendable {
         }
 
         var results = await fetchLeagues(indices: Array(slugs.indices), slugs: slugs, date: date, onLeagueResult: onLeagueResult)
-        let retryIndices = results.compactMap { item in
+        let retryIndices: [Int] = results.compactMap { item -> Int? in
             let resultFailure = item.1?.failureMessage ?? item.2
             guard item.1?.isComplete != true,
                   resultFailure.map(Self.isRetryableFailure) ?? true else { return nil }

@@ -98,6 +98,8 @@ final class FootballLiveStore: ObservableObject {
     private var leagueFailureMessages: [String: String] = [:]
     private var leagueRetryNotBefore: [String: Date] = [:]
     var retryNotBefore: Date? { leagueRetryNotBefore.values.max() }
+    var failedLeagueSlugsForScheduling: Set<String> { failedLeagueSlugs }
+    func retryNotBefore(for leagueSlug: String) -> Date? { leagueRetryNotBefore[leagueSlug] }
     /// 含未开始比赛的日期可直接复用内存快照的时长；超过后仅在切换时补一次请求。
     private static let memorySnapshotFreshness: TimeInterval = 60
 
@@ -239,6 +241,79 @@ final class FootballLiveStore: ObservableObject {
             }
         }
         await refreshTask?.value
+    }
+
+    /// Refresh due league partitions without changing the active all-league query.
+    func refreshLeaguePartitions(
+        _ dueLeagueSlugs: [String],
+        selectedLeagueSlugs: [String],
+        date: Date? = nil
+    ) async {
+        var seen = Set<String>()
+        let selected = selectedLeagueSlugs.filter {
+            ESPNFootballProvider.isValidLeagueSlug($0) && seen.insert($0).inserted
+        }
+        let due = Array(Set(dueLeagueSlugs.filter { selected.contains($0) })).sorted()
+        guard !due.isEmpty else { return }
+        let key = Self.makeCacheKey(slugs: selected, date: date)
+        guard activeCacheKey == key else {
+            await load(leagueSlugs: selected, date: date)
+            return
+        }
+
+        let requestGeneration = generation
+        let revisionsAtRequestStart = matchUpdateRevisions
+        isLoading = true
+        do {
+            let fetched = try await service.fetchScoreboards(
+                leagueSlugs: due,
+                date: date,
+                onLeagueResult: { [weak self] slug, result, failure in
+                    await self?.applyLeagueRefresh(
+                        result,
+                        failure: failure,
+                        leagueSlug: slug,
+                        key: key,
+                        requestGeneration: requestGeneration,
+                        revisionsAtRequestStart: revisionsAtRequestStart
+                    )
+                }
+            )
+            try Task.checkCancellation()
+            guard generation == requestGeneration, activeCacheKey == key else { return }
+            failedLeagueSlugs = failedLeagueSlugs.subtracting(due).union(fetched.failedLeagueSlugs)
+            leagueFailureMessages = leagueFailureMessages.filter { !due.contains($0.key) }
+            leagueFailureMessages.merge(fetched.failureMessages) { _, new in new }
+            leagueRetryNotBefore = leagueRetryNotBefore.filter { !due.contains($0.key) }
+            isStale = !failedLeagueSlugs.isEmpty
+            lastError = leagueFailureMessages.isEmpty ? nil : leagueFailureMessages
+                .sorted { $0.key < $1.key }
+                .map { "\\($0.key): \\($0.value)" }
+                .joined(separator: "; ")
+            let now = Date()
+            lastReceivedAt = now
+            isLoading = false
+            storeMemorySnapshot(
+                matches, key: key, savedAt: now,
+                failedLeagueSlugs: failedLeagueSlugs,
+                retryNotBeforeByLeague: leagueRetryNotBefore
+            )
+            await cache.write(
+                matches: matches, providerID: providerID, cacheKey: key,
+                ttl: isStale ? 0 : Self.cacheTTL(for: matches), now: now
+            )
+        } catch is CancellationError {
+            isLoading = false
+        } catch {
+            guard generation == requestGeneration, activeCacheKey == key else { return }
+            for slug in due where !failedLeagueSlugs.contains(slug) {
+                failedLeagueSlugs.insert(slug)
+                leagueFailureMessages[slug] = String(describing: error)
+            }
+            isStale = !failedLeagueSlugs.isEmpty
+            lastError = leagueFailureMessages.values.sorted().joined(separator: "; ")
+            isLoading = false
+        }
     }
 
     /// Publish a league partition immediately when its request completes. Other
