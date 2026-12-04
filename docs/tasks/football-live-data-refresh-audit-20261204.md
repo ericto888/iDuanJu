@@ -877,3 +877,90 @@ HTTP 200 和收到新响应不等于内容更新；比分没有变化也不一�
 - 某些比赛时钟停滞是否来自 ESPN 本身未推进、响应缓存、Mapper 字段缺失、Store stale guard，或 UI 未重绘。
 
 **本节最终结论：** 不能把“请求返回 200”当作“比赛数据已刷新”。先让 ESPN Transport 暴露完整响应元数据，再让 Provider 保留日期/联赛分区结果，Service 保留失败名单，Store 只更新可信成功分区。主备 Host、Scoreboard、单场 Snapshot 和 Summary 必须通过字段级和响应头对照验证后，才能确定各自的职责与故障切换策略。
+
+
+## 12. GitHub 同类项目对照与本仓库落地策略
+
+本次对照了以下公开仓库的实现与测试：
+
+### 12.1 SeanConte/scoreboard
+
+仓库：<https://github.com/SeanConte/scoreboard>
+
+重点参考 core.js 与 test_revision_033.py：
+
+- **按联赛独立刷新与发布**：一个慢联赛不能阻塞其他联赛的比分更新。
+- **同联赛请求去重**：同一联赛已有请求时，不再重复启动同一请求。
+- **手动刷新合并**：用户在该联赛请求执行期间再次刷新，只为该联赛安排一个 follow-up，不对所有联赛形成请求风暴。
+- **统一网络队列**：所有请求经过一个并发限制队列，并共享超时、取消和 HTTP/JSON 检查。
+- **显式缓存策略**：Scoreboard 根据日期和是否含直播比赛使用不同 TTL；强制刷新绕过应用缓存。
+- **相邻日期去重**：同一比赛按状态优先级 Final > In Progress > Scheduled，再结合最新快照选择，避免旧的相邻日期响应覆盖较新的比赛状态。
+- **部分覆盖提示**：辅助赛程源失败不会阻塞主比分；覆盖不完整会明确标记，而不是把不完整结果当作完整赛程。
+- **测试方式**：用可控假数据模拟一个慢联赛和一个快联赛、手动刷新重入、状态迁移、重复请求风暴，并验证快联赛先更新。
+
+可移植到 iDuanJu 的原则：统一 HTTP 并发队列、联赛级 in-flight/follow-up、联赛分区独立结果、状态优先级合并和“覆盖不完整”语义。其 Web 应用的 6 请求上限不是 iOS 的直接推荐值；本项目应根据真实 P50/P95、429 和超时数据确定上限。
+
+### 12.2 Grudged/espn-scoreboard-api
+
+仓库：<https://github.com/Grudged/espn-scoreboard-api>
+
+重点参考 app/main.py 与 README：
+
+- 每次请求显式规范化日期，缓存键包含 sport 与日期。
+- 代理层使用短 TTL 缓存（项目默认 60 秒），不把不同日期混为一个缓存项。
+- 对 ESPN 返回结构做保守整理，并明确提示 ESPN API 未文档化、可能变化。
+- 项目作者记录了不带日期参数可能命中旧完场结果的观察；这是第三方经验，不是 ESPN 官方保证。
+
+可移植原则：每次比分请求都应明确查询日期；日期与联赛作为缓存分区键；将“未带日期”的行为作为真实请求对照测试，而不是未经验证直接认定为根因。
+
+### 12.3 rezarahiminia/livescoreFootball
+
+仓库：<https://github.com/rezarahiminia/livescoreFootball>
+
+重点参考其公开说明：
+
+- 比分、Summary 和 Plays 分开提供，不要求首页每次刷新详情数据。
+- 直播详情按需刷新。
+- 响应提供 lastSyncedAt，将外部同步时间暴露给客户端。
+- 不同类型数据使用不同缓存时间。
+
+可移植原则：比分主数据、比赛详情、事件流保持不同职责；记录“最后一次成功同步”和“内容最后变化”两种时间，不能把 HTTP 接收时间当作比赛数据更新时间。
+
+### 12.4 对当前 iDuanJu 的差距与实施顺序
+
+当前 ESPNFootballService 的 3 个并发限制作用于联赛任务，而不是实际 HTTP 请求；Provider 会对一个本地日期展开的多个 UTC 日期并发请求。另一方面，Provider 与 Service 都会把部分成功折叠成聚合比赛数组，Store 随后整批写入。这与 SeanConte 的分区独立更新机制不同。
+
+本项目按以下阶段实施，避免一次性重写赛事架构：
+
+1. **阶段一：只读 DEBUG Feed Probe（本次先落地）**
+   - 逐个 ESPN Host 直连，不走正常 fallback/retry，分别采集 Scoreboard、单场 Snapshot、Summary。
+   - 记录 requestID、Host、endpoint、HTTP 状态、MIME、响应字节、耗时、SHA-256、Date/Age/Cache-Control/ETag/Last-Modified/Via/Server/CDN 相关响应头。
+   - Scoreboard 记录原始 events 数、Mapper 成功数、丢弃数，以及 eventID/state/score/period/clock/kickoff。
+   - Snapshot 记录事件解码和映射情况；Summary 只记录响应元数据和 hash，不写入首页 Store。
+   - 诊断请求不改变首页数据、不写缓存、不修改正常请求策略。
+
+2. **阶段二：依据真实探测结果修正 Transport**
+   - 统一结构化 HTTP 响应与失败类型。
+   - 建立 Scoreboard、Snapshot、Summary、目录请求共用的全局并发预算。
+   - 分类处理 4xx、408、429、5xx、网络错误和解析错误；统一 Retry-After、退避和总重试预算。
+
+3. **阶段三：联赛/日期分区结果与 Store 局部更新**
+   - Provider 保留每个 UTC 日期的成功、失败、空结果和解析不完整状态。
+   - Service 保留每个联赛结果与失败名单。
+   - Store 只替换完整成功分区；失败分区继续展示旧数据并标记 stale。
+   - 同联赛请求去重，用户手动刷新期间只排一个 follow-up。
+
+4. **阶段四：新鲜度、异常单场补查和调度**
+   - 区分 requestCompletedAt、contentChangedAt、sourceUpdatedAt 和 responseAge。
+   - 对 live 比分/period/clock 停滞、状态回退、开球后未开始、完场滞后进行优先级补查。
+   - 单场补查按 leagueSlug + eventID 去重、冷却和限流；Summary 仍只服务详情。
+
+### 12.5 本次代码落地记录
+
+- 分支：fix/espn-feed-refresh-reliability
+- 新增 DEBUG-only 的 ESPNFootballProvider.runFeedProbe(...)，逐 Host 采样 Scoreboard；提供 eventID 时追加 Snapshot 与 Summary 对照。
+- 在 FootballLiveStore 初始化时增加显式启动参数入口：-football-espn-feed-probe。
+- 可选参数：-football-espn-league eng.1、-football-espn-event 401234567。
+- 探测仅在 DEBUG 且显式传入启动参数时运行；Release 不包含该探测逻辑。
+- 本阶段没有改动正常 Scoreboard 请求、Service 聚合、Store 合并、Scheduler、缓存 TTL、UI 或播放器等业务行为。
+- 尚未在 Xcode/macOS 环境编译运行；需要先做静态审查，再由 DEBUG 真机运行采集对照日志。未取得日志前，不提前决定是否切换 Host、增加单场请求或改变缓存策略。
