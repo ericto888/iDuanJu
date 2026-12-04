@@ -68,7 +68,9 @@ final class FootballLiveScheduler {
                 // 未开始时段轮询间隔最长 180s，而开球常发生在休眠途中；
                 // 把休眠截止到最近一场开球后约 10s，比分卡即可在开球后尽快切到直播态，
                 // 不必等完这轮最长 3 分钟的休眠才纠正状态与比分。
-                let delay = Self.delayCappedToNextKickoff(in: store.matches, baseDelay: base)
+                let kickoffAdjustedDelay = Self.delayCappedToNextKickoff(in: store.matches, baseDelay: base)
+                // A kickoff optimization must never shorten a server-mandated 429 wait.
+                let delay = max(kickoffAdjustedDelay, serverDeadlineDelay)
                 do {
                     try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 } catch { break }
