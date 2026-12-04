@@ -100,9 +100,6 @@ final class FootballLiveStore: ObservableObject {
     var retryNotBefore: Date? { leagueRetryNotBefore.values.max() }
     var failedLeagueSlugsForScheduling: Set<String> { failedLeagueSlugs }
     func retryNotBefore(for leagueSlug: String) -> Date? { leagueRetryNotBefore[leagueSlug] }
-    /// 含未开始比赛的日期可直接复用内存快照的时长；超过后仅在切换时补一次请求。
-    private static let memorySnapshotFreshness: TimeInterval = 60
-
     init(service: ESPNFootballService = ESPNFootballService(), cache: FootballLiveCache = FootballLiveCache()) {
         self.service = service
         self.cache = cache
@@ -544,7 +541,21 @@ final class FootballLiveStore: ObservableObject {
     /// Daily fixture lists are stable after the initial scoreboard load; live polling must not
     /// repeatedly download and replace the whole day's schedule.
     /// Requests are launched in groups of three, matching the shared ESPN transport limit.
-    func refreshLiveMatches(leagueSlugs: [String]? = nil, force: Bool = false) async {
+    func refreshLiveMatches(
+        leagueSlugs: [String]? = nil,
+        force: Bool = false,
+        userInitiated: Bool = false
+    ) async {
+        if userInitiated {
+            userLoadingCount += 1
+            isUserLoading = true
+        }
+        defer {
+            if userInitiated {
+                userLoadingCount = max(0, userLoadingCount - 1)
+                if userLoadingCount == 0 { isUserLoading = false }
+            }
+        }
         let now = Date()
         let selectedSlugs = leagueSlugs.map(Set.init)
         let cooldown: TimeInterval = 18
@@ -836,14 +847,10 @@ final class FootballLiveStore: ObservableObject {
     /// 判断某个日期能否直接用内存快照展示而不发起请求。
     /// 直播中的比分与进行时间必须继续刷新；含未开始比赛的日期在有效期内直接复用。
     private static func canServeFromMemory(_ snapshot: MemorySnapshot) -> Bool {
-        guard snapshot.failedLeagueSlugs.isEmpty else { return false }
-        let liveStates: [FootballLiveMatchState] = [.live, .halftime, .extraTime, .penalties]
-        if snapshot.matches.contains(where: { liveStates.contains($0.state) }) { return false }
-        let canChange = snapshot.matches.contains {
-            $0.state == .scheduled || $0.state == .suspended || $0.state == .unknown
-        }
-        if !canChange { return true }
-        return Date().timeIntervalSince(snapshot.savedAt) < memorySnapshotFreshness
+        // The daily fixture list is stable. Live scores/clocks are refreshed separately
+        // through event snapshots, so a healthy schedule snapshot can be reused without
+        // another full-league scoreboard request when returning to the match center.
+        snapshot.failedLeagueSlugs.isEmpty
     }
 
     static func matches(onLocalDate date: Date, from matches: [FootballLiveMatch], calendar: Calendar = .current) -> [FootballLiveMatch] {
