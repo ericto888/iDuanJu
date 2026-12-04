@@ -2002,6 +2002,8 @@ struct FootballMatchDetailView: View {
     @State private var headerStateBeforePlayer: (progress: CGFloat, isCollapsed: Bool)?
     /// 关闭播放器时暂时锁住刷新能力，直到比分卡恢复动画结束。
     @State private var isClosingInlinePlayer = false
+    /// 收缩比分卡后的恢复手势/动画期间保持刷新关闭，防止同一手势重新挂载 refreshable。
+    @State private var isRestoringHeader = false
     /// 最近一次详情滚动偏移；短内容没有可滚动距离时，用于确认下拉手势发生在顶部。
     @State private var detailScrollOffsetY: CGFloat = 0
     /// 收缩比分卡时的下拉优先用于恢复；拦截同一次手势触发的详情刷新请求。
@@ -2059,8 +2061,8 @@ struct FootballMatchDetailView: View {
                         detailPinnedTabBar
                         matchDataPanel
                             .padding(.bottom, 28)
-                            .compatScrollYContent()
                     }
+                    .compatScrollYContent()
                 }
                 .accessibilityIdentifier("football.detail.scrollView")
                 // 滚动进度直接跟手；阈值状态只负责锁定两档布局，不给每帧滚动叠加动画。
@@ -2134,16 +2136,25 @@ struct FootballMatchDetailView: View {
                                detailScrollOffsetY <= 2,
                                vertical > 65,
                                vertical > abs(horizontal) * 2.0 {
+                                isRestoringHeader = true
                                 withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
                                     headerProgress = 0
                                     headerLayoutCollapsed = false
+                                }
+                                // 保留本次恢复手势的刷新拦截，直到动画结束后才允许新手势刷新。
+                                Task { @MainActor in
+                                    try? await Task.sleep(nanoseconds: 380_000_000)
+                                    if inlineLine == nil {
+                                        suppressNextDetailRefresh = false
+                                        isRestoringHeader = false
+                                    }
                                 }
                             }
                         }
                 )
                 .scrollIndicators(.hidden)
                 .modifier(FootballDetailRefreshModifier(
-                    isEnabled: inlineLine != nil || (!headerLayoutCollapsed && !isClosingInlinePlayer)
+                    isEnabled: inlineLine != nil || (!headerLayoutCollapsed && !isClosingInlinePlayer && !isRestoringHeader)
                 ) {
                     // 播放器优先级最高：比分卡虽被强制收缩，下拉仍必须刷新直播数据。
                     // 不能让之前的收缩手势标记吞掉播放器期间的刷新请求。
@@ -2593,6 +2604,7 @@ struct FootballMatchDetailView: View {
             headerStateBeforePlayer = (headerProgress, headerLayoutCollapsed)
         }
         isClosingInlinePlayer = false
+        isRestoringHeader = false
         suppressNextDetailRefresh = false
         withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
             // 播放器期间比分卡固定收缩；关闭时恢复打开前的状态。
