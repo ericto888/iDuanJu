@@ -2,10 +2,37 @@ import Foundation
 
 private actor ESPNRequestLimiter {
     private let limit: Int
+    private let retryDeadlineKey = "football.live.espn.retryNotBefore"
+    private var blockedUntil: Date?
     private var activeRequests = 0
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
-    init(limit: Int) { self.limit = max(1, limit) }
+    init(limit: Int) {
+        self.limit = max(1, limit)
+        self.blockedUntil = UserDefaults.standard.object(forKey: retryDeadlineKey) as? Date
+    }
+
+    /// Persist the upstream rate-limit window so an app restart cannot immediately
+    /// reissue ESPN traffic before the server's Retry-After deadline.
+    func deferRequests(until date: Date) {
+        if let current = blockedUntil, current >= date { return }
+        blockedUntil = date
+        UserDefaults.standard.set(date, forKey: retryDeadlineKey)
+    }
+
+    func waitForRateLimit() async throws {
+        while let deadline = blockedUntil, deadline > Date() {
+            try Task.checkCancellation()
+            let delay = deadline.timeIntervalSinceNow
+            let maximumSleepSeconds = Double(UInt64.max / 1_000_000_000)
+            let safeDelay = min(max(0, delay), maximumSleepSeconds)
+            try await Task.sleep(nanoseconds: UInt64(safeDelay * 1_000_000_000))
+        }
+        if blockedUntil != nil, (blockedUntil ?? .distantPast) <= Date() {
+            blockedUntil = nil
+            UserDefaults.standard.removeObject(forKey: retryDeadlineKey)
+        }
+    }
 
     func acquire() async {
         if activeRequests < limit {
@@ -70,6 +97,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
     /// All ESPN endpoints share one process-wide request budget, including scoreboard,
     /// single-event snapshots, summaries and league-directory lookups.
     private func performRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        try await Self.requestLimiter.waitForRateLimit()
         await Self.requestLimiter.acquire()
         if Task.isCancelled {
             await Self.requestLimiter.release()
@@ -580,6 +608,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
                 let retryAt = http.value(forHTTPHeaderField: "Retry-After")
                     .flatMap(Self.retryDate)
                     ?? Date().addingTimeInterval(30)
+                await Self.requestLimiter.deferRequests(until: retryAt)
                 let delay = retryAt.timeIntervalSinceNow
                 if !isRetry, delay <= 120 {
                     if delay > 0 {
