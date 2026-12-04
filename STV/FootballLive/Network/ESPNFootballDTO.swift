@@ -183,8 +183,13 @@ enum ESPNFootballMapper {
     ) -> ESPNFootballScoreboardDTO.Competition? {
         event.competitions?.first { competition in
             let competitors = competition.competitors ?? []
-            return competitors.contains { $0.homeAway == "home" }
-                && competitors.contains { $0.homeAway == "away" }
+            let home = competitors.first { $0.homeAway == "home" }
+            let away = competitors.first { $0.homeAway == "away" }
+            // A placeholder competition may list home/away slots before ESPN fills
+            // team objects. Prefer a later competition with the fields required by
+            // the scoreboard mapper instead of selecting that incomplete placeholder.
+            return home?.team?.id != nil && home?.team?.displayName != nil
+                && away?.team?.id != nil && away?.team?.displayName != nil
         }
     }
 
