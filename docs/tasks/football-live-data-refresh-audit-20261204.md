@@ -957,7 +957,7 @@ HTTP 200 和收到新响应不等于内容更新；比分没有变化也不一�
 ### 12.8 仍需明确的限制
 
 - 当前没有在本环境运行 XCTest / Xcode 编译；以上新增测试尚未执行。
-- Retry-After 秒数或 HTTP-date 已转换为 retryNotBefore；短等待在同一 Host 重试一次，长等待由 Scheduler 按截止时间等待，并且开球时间优化不能缩短该等待。截止时间保存在当前进程内存快照中，尚未持久化到磁盘 / UserDefaults，应用重启后可能丢失。
+- Retry-After 秒数或 HTTP-date 已转换为 retryNotBefore；短等待在同一 Host 重试一次，长等待由 Scheduler 按截止时间等待，并且开球时间优化不能缩短该等待。每联赛截止时间保存在内存快照；同时 Provider 将 ESPN 全局 429 截止时间持久化到 UserDefaults，应用重启后所有 ESPN HTTP 请求仍会先等待全局限流窗口。
 - Mapper 当前用 mapped event 数与原始 event 数比较识别不完整 Feed。这是保守策略：单个事件字段不全可能让整联赛标记 stale，保护旧数据但也可能延长陈旧状态；需结合真实 ESPN 响应样本进一步校准。
 - 已采集 ESPN 响应缓存头用于诊断，但尚未实现每联赛 lastSuccessAt / lastContentChangedAt 的独立调度，也未证明 ESPN CDN 返回的 HTTP 200 内容一定是最新比赛数据。
 
@@ -966,7 +966,7 @@ HTTP 200 和收到新响应不等于内容更新；比分没有变化也不一�
 
 - Service 在每个联赛初次请求完成时立即回调 Store；如果该联赛需要一次短暂性重试，重试结果完成后再次回调。Store 在主线程按联赛分区更新，不再等待其他慢联赛后才显示已完成联赛的新比分。
 - Store 的分区更新保留其他尚未完成的联赛、失败联赛的旧快照；有效空赛程只清空当前成功联赛。单场 Snapshot 在整批刷新期间更新的比分继续受 revision 保护。
-- ESPN 429 变为结构化 rateLimited(retryNotBefore:)；支持 Retry-After 秒数和 HTTP-date。120 秒以内同 Host 最多重试一次，超过则不再发请求，交给 Scheduler 等到服务器截止时间后再轮询。
+- ESPN 429 变为结构化 rateLimited(retryNotBefore:)；支持 Retry-After 秒数和 HTTP-date。120 秒以内同 Host 最多重试一次，超过则不再发请求，交给 Scheduler 等到服务器截止时间后再轮询；全局限流截止时间持久化到 UserDefaults，应用重启后 Provider 仍会阻止过早请求。
 - Scheduler 在计算下一轮休眠时取指数退避与服务端截止时间的较大值，并在开球时间截断后再次取较大值，避免开球优化提前打破限流窗口。
 - Scoreboard 请求增加 Cache-Control / Pragma revalidation 请求头；响应记录 Host、Date、Age、ETag、Last-Modified、Cache-Control、X-Cache / CF-Cache-Status。Store 暴露每联赛最近观测到的响应元数据，便于判断是否命中 CDN 缓存。
 - 新增回归测试覆盖快速联赛先发布、慢速联赛后完成，以及 Retry-After 秒数 / HTTP-date 解析。
