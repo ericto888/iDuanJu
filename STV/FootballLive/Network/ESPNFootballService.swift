@@ -43,14 +43,18 @@ final class ESPNFootballService: Sendable {
         self.provider = provider
     }
 
-    func fetchScoreboards(leagueSlugs: [String], date: Date? = nil) async throws -> FootballLiveScoreboardBatch {
+    func fetchScoreboards(
+        leagueSlugs: [String],
+        date: Date? = nil,
+        onLeagueResult: (@Sendable (String, FootballLeagueScoreboardResult?, String?) async -> Void)? = nil
+    ) async throws -> FootballLiveScoreboardBatch {
         var seenSlugs = Set<String>()
         let slugs = leagueSlugs.filter { ESPNFootballProvider.isValidLeagueSlug($0) && seenSlugs.insert($0).inserted }
         guard !slugs.isEmpty else {
             return FootballLiveScoreboardBatch(matches: [], successfulLeagueSlugs: [], failedLeagueSlugs: [], failureMessages: [:])
         }
 
-        var results = await fetchLeagues(indices: Array(slugs.indices), slugs: slugs, date: date)
+        var results = await fetchLeagues(indices: Array(slugs.indices), slugs: slugs, date: date, onLeagueResult: onLeagueResult)
         let retryIndices = results.compactMap { item in
             let resultFailure = item.1?.failureMessage ?? item.2
             guard item.1?.isComplete != true,
@@ -60,7 +64,7 @@ final class ESPNFootballService: Sendable {
         if !retryIndices.isEmpty, !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 700_000_000)
             try Task.checkCancellation()
-            let retried = await fetchLeagues(indices: retryIndices, slugs: slugs, date: date)
+            let retried = await fetchLeagues(indices: retryIndices, slugs: slugs, date: date, onLeagueResult: onLeagueResult)
             var byIndex = Dictionary(uniqueKeysWithValues: results.map { ($0.0, $0) })
             for item in retried {
                 // Keep the best incomplete attempt for its failure details; never publish
@@ -119,7 +123,8 @@ final class ESPNFootballService: Sendable {
     private func fetchLeagues(
         indices: [Int],
         slugs: [String],
-        date: Date?
+        date: Date?,
+        onLeagueResult: (@Sendable (String, FootballLeagueScoreboardResult?, String?) async -> Void)?
     ) async -> [(Int, FootballLeagueScoreboardResult?, String?)] {
         let provider = self.provider
         let concurrency = maximumConcurrentLeagues
@@ -132,7 +137,9 @@ final class ESPNFootballService: Sendable {
                 let slugIndex = indices[nextIndex]
                 nextIndex += 1
                 group.addTask {
-                    await Self.fetchLeague(provider: provider, index: slugIndex, slug: slugs[slugIndex], date: date)
+                    let item = await Self.fetchLeague(provider: provider, index: slugIndex, slug: slugs[slugIndex], date: date)
+                    await onLeagueResult?(slugs[slugIndex], item.1, item.2)
+                    return item
                 }
             }
 
@@ -149,7 +156,9 @@ final class ESPNFootballService: Sendable {
                     let slugIndex = indices[nextIndex]
                     nextIndex += 1
                     group.addTask {
-                        await Self.fetchLeague(provider: provider, index: slugIndex, slug: slugs[slugIndex], date: date)
+                        let item = await Self.fetchLeague(provider: provider, index: slugIndex, slug: slugs[slugIndex], date: date)
+                        await onLeagueResult?(slugs[slugIndex], item.1, item.2)
+                        return item
                     }
                 }
             }
