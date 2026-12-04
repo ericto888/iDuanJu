@@ -302,6 +302,9 @@ final class FootballLiveStore: ObservableObject {
                 ttl: isStale ? 0 : Self.cacheTTL(for: matches), now: now
             )
         } catch is CancellationError {
+            // A newer query may already own the loading indicator. A cancelled older
+            // partition refresh must not clear the newer request's state.
+            guard generation == requestGeneration, activeCacheKey == key else { return }
             isLoading = false
         } catch {
             guard generation == requestGeneration, activeCacheKey == key else { return }
