@@ -567,7 +567,7 @@ final class FootballLiveStore: ObservableObject {
             }
         }
         let now = Date()
-        let selectedSlugs = leagueSlugs.map(Set.init)
+        let selectedSlugs = leagueSlugs.map { Set($0) }
         let cooldown: TimeInterval = 8
         let liveStates: Set<FootballLiveMatchState> = [.live, .halftime, .extraTime, .penalties]
         let candidates = matches.filter { match in
@@ -586,7 +586,8 @@ final class FootballLiveStore: ObservableObject {
                     guard let slug = match.leagueSlug else { continue }
                     lastLiveSnapshotAttemptAt[match.id] = Date()
                     group.addTask { [weak self] in
-                        await self?.refreshMatch(
+                        guard let self else { return }
+                        await self.refreshMatch(
                             leagueSlug: slug,
                             eventID: match.providerEventID,
                             date: match.kickoffAt,
