@@ -65,12 +65,19 @@ final class FootballLiveMapperTests: XCTestCase {
             {"id":"valid","competitions":[{"competitors":[
               {"homeAway":"home","team":{"id":"h","displayName":"Home"}},
               {"homeAway":"away","team":{"id":"a","displayName":"Away"}}
-            ]}]}
+            ]}]},
+            {"id":"valid-later-competition","competitions":[
+              {"status":{"type":{"state":"pre"}}},
+              {"competitors":[
+                {"homeAway":"home","team":{"id":"h3","displayName":"Home 3"}},
+                {"homeAway":"away","team":{"id":"a3","displayName":"Away 3"}}
+              ]}
+            ]}
           ]
         }
         """#)
         let result = ESPNFootballMapper.diagnose(payload, leagueSlug: "eng.1")
-        XCTAssertEqual(result.matches.map(\.providerEventID), ["valid"])
+        XCTAssertEqual(result.matches.map(\.providerEventID), ["valid", "valid-later-competition"])
         XCTAssertEqual(result.incompleteEventIDs, ["partial", "later-competition"])
         XCTAssertEqual(result.ignoredEventIDs, ["shell"])
     }
