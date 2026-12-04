@@ -682,6 +682,31 @@ final class FootballLiveStoreTests: XCTestCase {
         XCTAssertNotNil(snapshot.2)
     }
 
+    func testServicePublishesFastLeagueBeforeSlowLeagueCompletes() async throws {
+        let recorder = LeagueCompletionRecorder()
+        let provider = DelayedLeagueCompletionProvider()
+        _ = try await ESPNFootballService(provider: provider).fetchScoreboards(
+            leagueSlugs: ["eng.1", "esp.1"],
+            onLeagueResult: { slug, _, _ in
+                await recorder.record(slug)
+            }
+        )
+        let completed = await recorder.values
+        XCTAssertEqual(completed.first, "esp.1")
+        XCTAssertEqual(Set(completed), ["eng.1", "esp.1"])
+    }
+
+    func testRetryAfterParsesSecondsAndHTTPDate() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(
+            ESPNFootballProvider.retryDate("45", now: now),
+            now.addingTimeInterval(45)
+        )
+        let httpDate = ESPNFootballProvider.retryDate("Wed, 21 Oct 2015 07:28:00 GMT")
+        XCTAssertNotNil(httpDate)
+        XCTAssertEqual(httpDate?.timeIntervalSince1970, 1_445_412_480, accuracy: 1)
+    }
+
     func testServiceDoesNotImmediatelyRetryRateLimitedLeague() async {
         let provider = RateLimitedLeagueScoreboardProvider()
         do {
@@ -714,6 +739,23 @@ final class FootballLiveStoreTests: XCTestCase {
         XCTAssertEqual(callCount, 2, "Concurrent forced refreshes should produce the active request plus one follow-up")
     }
 
+}
+
+
+private actor LeagueCompletionRecorder {
+    private(set) var values: [String] = []
+    func record(_ slug: String) { values.append(slug) }
+}
+
+private struct DelayedLeagueCompletionProvider: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding {
+    func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] { [] }
+
+    func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult {
+        if leagueSlug == "eng.1" {
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        return .success([])
+    }
 }
 
 
