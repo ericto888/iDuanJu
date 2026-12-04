@@ -616,6 +616,71 @@ final class FootballLiveMapperTests: XCTestCase {
     }
 
 
+
+    @MainActor
+    func testStaleGuardRejectsCrossPeriodRegressionsButAllowsNormalTransitionsAndVARCorrections() {
+        let receivedAt = Date(timeIntervalSince1970: 1_800_000_100)
+
+        var penalties = makePolicyMatch(state: .penalties, kickoff: nil, receivedAt: receivedAt)
+        penalties.periodNumber = 5
+        penalties.elapsedSeconds = 5_400
+        var oldRegularTime = penalties
+        oldRegularTime.state = .live
+        oldRegularTime.periodNumber = 2
+        oldRegularTime.elapsedSeconds = 3_000
+        oldRegularTime.receivedAt = receivedAt.addingTimeInterval(10)
+        XCTAssertTrue(FootballLiveStore.isStale(
+            state: oldRegularTime.state,
+            elapsedSeconds: oldRegularTime.elapsedSeconds,
+            receivedAt: oldRegularTime.receivedAt,
+            against: penalties
+        ), "A late regular-time payload must not replace a confirmed penalty shootout")
+
+        var extraTime = makePolicyMatch(state: .extraTime, kickoff: nil, receivedAt: receivedAt)
+        extraTime.periodNumber = 4
+        extraTime.elapsedSeconds = 4_800
+        var oldSecondHalf = extraTime
+        oldSecondHalf.state = .halftime
+        oldSecondHalf.periodNumber = 2
+        oldSecondHalf.elapsedSeconds = 2_700
+        oldSecondHalf.receivedAt = receivedAt.addingTimeInterval(20)
+        XCTAssertTrue(FootballLiveStore.isStale(
+            state: oldSecondHalf.state,
+            elapsedSeconds: oldSecondHalf.elapsedSeconds,
+            receivedAt: oldSecondHalf.receivedAt,
+            against: extraTime
+        ), "A lower ESPN period must be treated as a regression")
+
+        var halftime = makePolicyMatch(state: .halftime, kickoff: nil, receivedAt: receivedAt)
+        halftime.periodNumber = 2
+        var secondHalf = halftime
+        secondHalf.state = .live
+        secondHalf.periodNumber = 2
+        secondHalf.receivedAt = receivedAt.addingTimeInterval(30)
+        XCTAssertFalse(FootballLiveStore.isStale(
+            state: secondHalf.state,
+            elapsedSeconds: secondHalf.elapsedSeconds,
+            receivedAt: secondHalf.receivedAt,
+            against: halftime
+        ), "Halftime to live is a normal second-half restart")
+
+        var beforeVAR = makePolicyMatch(state: .live, kickoff: nil, receivedAt: receivedAt)
+        beforeVAR.periodNumber = 2
+        beforeVAR.elapsedSeconds = 3_300
+        beforeVAR.homeScore = 2
+        beforeVAR.awayScore = 1
+        var correctedScore = beforeVAR
+        correctedScore.homeScore = 1
+        correctedScore.elapsedSeconds = 3_360
+        correctedScore.receivedAt = receivedAt.addingTimeInterval(40)
+        XCTAssertFalse(FootballLiveStore.isStale(
+            state: correctedScore.state,
+            elapsedSeconds: correctedScore.elapsedSeconds,
+            receivedAt: correctedScore.receivedAt,
+            against: beforeVAR
+        ), "A later clock with a lower score may be a legitimate VAR correction")
+    }
+
     func testGoalKickIsNotMappedAsAScoredGoal() throws {
         let json = #"""
         {
