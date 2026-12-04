@@ -514,10 +514,12 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
                 return try await fetchData(from: host, makeRequest: makeRequest)
             } catch {
                 if Task.isCancelled { throw CancellationError() }
-                // Client errors (including 429) are not repaired by switching CDN hosts.
-                // Retry-After is handled on the same host; do not fan out around rate limits.
+                // A malformed request (400) is identical on both hosts, and a 429
+                // must never be bypassed by switching hosts. Keep host failover for
+                // 404/408 and other host-specific responses, as ESPN's two site hosts
+                // do not always expose identical route behavior.
                 if case ESPNFootballProviderError.httpStatus(let status) = error,
-                   (400..<500).contains(status), status != 408 {
+                   status == 400 || status == 429 {
                     throw error
                 }
                 lastError = error
