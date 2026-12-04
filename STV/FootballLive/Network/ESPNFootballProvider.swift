@@ -527,6 +527,9 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
                 // must never be bypassed by switching hosts. Keep host failover for
                 // 404/408 and other host-specific responses, as ESPN's two site hosts
                 // do not always expose identical route behavior.
+                if case ESPNFootballProviderError.rateLimited = error {
+                    throw error
+                }
                 if case ESPNFootballProviderError.httpStatus(let status) = error,
                    status == 400 || status == 429 {
                     throw error
@@ -634,7 +637,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss z"
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss z"
         return formatter.date(from: value)
     }
 
