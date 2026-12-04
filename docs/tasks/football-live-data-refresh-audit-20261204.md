@@ -937,3 +937,18 @@ HTTP 200 和收到新响应不等于内容更新；比分没有变化也不一�
 **实现边界：** Service 当前会等本轮所有联赛任务及必要重试完成后再将聚合结果交给 Store；虽然失败联赛不会使成功联赛失效，但慢联赛仍可能延迟这一轮统一发布。按联赛完成即刻发布的流式更新留待后续单独实施，避免本轮再扩大并发/状态写入改造范围。每联赛独立 nextDueAt、lastSuccessAt、lastContentChangedAt 持久观察也尚未接入；目前 Scheduler 仍按当前查询集合统一轮询。正常请求尚未持久采集 ESPN 响应的 Age/ETag/Last-Modified 等缓存元数据，sourceUpdatedAt 仍为 nil；主 Host 返回 HTTP 200 但内容陈旧时，不会自动对比备用 Host。
 
 **验证限制：** 本轮只完成 GitHub 分支源码修改和静态检查；当前执行环境没有本仓库的 Xcode/macOS 构建环境，尚未运行 XCTest、iOS 编译或真机验证。不得将本分支描述为已通过编译。未触发 IPA 构建，未合并 main。
+
+
+### 12.7 第二轮静态审查修正
+
+- 修正并发请求被取消时 Service 仍继续向任务组补充新联赛任务的问题：父任务取消后停止补充并取消未完成子任务。
+- 修正一个重要的写入竞态：若单场 Snapshot 在整批请求期间成功更新，而该联赛 Scoreboard 随后失败，Store 现在优先保留较新的单场修正，不再被失败分区中的旧副本覆盖。
+- 恢复 ESPN 两个 Host 对 404 等 Host 特定响应的备用域名切换；400 参数错误和 429 限流不切换 Host，避免无意义请求或绕过限流。
+- 新增回归测试：单场新比分优先于失败联赛旧快照；429 不由 Service 立即重复请求。
+
+### 12.8 仍需明确的限制
+
+- 当前没有在本环境运行 XCTest / Xcode 编译；以上新增测试尚未执行。
+- Retry-After 的秒数或 HTTP 日期格式在 120 秒以内会在同一 Host 等待并重试一次；超过 120 秒时将 429 交给 Scheduler 的指数退避。Scheduler 当前没有精确保存服务端 Retry-After 截止时间，因此长于退避上限的 Retry-After 尚未做到严格遵守，后续需要结构化传递 retryNotBefore。
+- Mapper 当前用 mapped event 数与原始 event 数比较识别不完整 Feed。这是保守策略：单个事件字段不全可能让整联赛标记 stale，保护旧数据但也可能延长陈旧状态；需结合真实 ESPN 响应样本进一步校准。
+- 目前 freshness 以成功/失败联赛集合和整体 stale 状态表达，尚未加入每联赛 lastSuccessAt / lastContentChangedAt，也未证明 ESPN CDN 200 响应内容新鲜。
