@@ -2004,6 +2004,8 @@ struct FootballMatchDetailView: View {
     @State private var isClosingInlinePlayer = false
     /// 收缩比分卡后的恢复手势/动画期间保持刷新关闭，防止同一手势重新挂载 refreshable。
     @State private var isRestoringHeader = false
+    /// 比分卡/播放器布局过渡解锁任务；新状态变化会取消旧任务，避免旧延时误解锁。
+    @State private var headerTransitionUnlockTask: Task<Void, Never>?
     /// 最近一次详情滚动偏移；短内容没有可滚动距离时，用于确认下拉手势发生在顶部。
     @State private var detailScrollOffsetY: CGFloat = 0
     /// 收缩比分卡时的下拉优先用于恢复；拦截同一次手势触发的详情刷新请求。
@@ -2047,8 +2049,10 @@ struct FootballMatchDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 比分卡 + Tab 条固定在顶部，不参与下拉刷新；只有下方详细内容下拉刷新。
+            // 比分卡真实高度参与外层布局动画；Tab 固定紧贴比分卡下边缘。
+            // 收缩/恢复时，比分卡、Tab 与详情视口整体同步移动，不会出现视觉缩放但布局脱节。
             detailPinnedHeader
+            detailPinnedTabBar
 
             ScrollViewReader { proxy in
                 ScrollView {
@@ -2056,16 +2060,13 @@ struct FootballMatchDetailView: View {
                         Color.clear
                             .frame(height: 1)
                             .id("football.detail.contentTop")
-                        // Tab 导航与当前 Tab 的赛事数据共用同一纵向滚动容器；
-                        // 收缩比分卡后，两者仍作为一个整体滚动，不再固定悬停在顶部。
-                        detailPinnedTabBar
                         matchDataPanel
                             .padding(.bottom, 28)
                     }
                     .compatScrollYContent()
                 }
                 .accessibilityIdentifier("football.detail.scrollView")
-                // 滚动进度直接跟手；阈值状态只负责锁定两档布局，不给每帧滚动叠加动画。
+                // 这里只跟踪详情内容的滚动偏移；固定 Tab 不参与滚动坐标。
                 .compatOnScrollYContinuous { y in
                     guard y.isFinite else { return }
                     detailScrollOffsetY = y
@@ -2083,7 +2084,7 @@ struct FootballMatchDetailView: View {
                             let horizontal = value.translation.width
                             let vertical = value.translation.height
                             // 播放器打开时比分卡的收缩是强制布局，不代表普通收缩态：
-                            // 下拉必须交给 refreshable 刷新直播，绝不标记为比分卡恢复手势。
+                            // 下拉必须交给 refreshable 刷新当前 Tab，绝不标记为比分卡恢复手势。
                             if inlineLine != nil {
                                 suppressNextDetailRefresh = false
                             } else if headerLayoutCollapsed,
@@ -2094,14 +2095,13 @@ struct FootballMatchDetailView: View {
                             } else if !headerLayoutCollapsed,
                                       vertical > 18,
                                       vertical > abs(horizontal) * 1.2 {
-                                // 展开态的新手势恢复正常下拉刷新。
                                 suppressNextDetailRefresh = false
                             }
                         }
                         .onEnded { value in
                             let horizontal = value.translation.width
                             let vertical = value.translation.height
-                            // 明确的横向手势只切换 Tab。
+                            // 明确的横向手势只切换一个 Tab。
                             if !didSwipeDetailTab,
                                abs(horizontal) > 70,
                                abs(horizontal) > abs(vertical) * 2.0 {
@@ -2114,9 +2114,7 @@ struct FootballMatchDetailView: View {
                                 }
                                 return
                             }
-                            // 短内容没有足够滚动距离时，ScrollView 不一定产生正向偏移；
-                            // 仅在顶部的明确上滑手势补齐收缩，长内容仍由滚动偏移连续驱动。
-                            // 播放器打开期间不响应手势补偿，避免改变播放时的收缩状态。
+                            // 短内容没有足够滚动距离时，详情顶部明确上滑仍可收缩比分卡。
                             if inlineLine == nil,
                                !headerLayoutCollapsed,
                                detailScrollOffsetY <= 2,
@@ -2129,26 +2127,22 @@ struct FootballMatchDetailView: View {
                                 return
                             }
 
-                            // 仅当比分卡已收缩、播放器已关闭且滚动位置在顶部，主动下拉才恢复。
-                            // 长内容在列表中段下拉仍交给 ScrollView，不会误展开比分卡。
+                            // 收缩态且详情内容位于顶部时，下拉只恢复比分卡。
+                            // refreshable 在收缩态卸载；恢复动画期间继续保持卸载，
+                            // 确保这一次手势不会同时触发刷新。
                             if inlineLine == nil,
                                headerLayoutCollapsed,
                                detailScrollOffsetY <= 2,
                                vertical > 65,
                                vertical > abs(horizontal) * 2.0 {
+                                headerTransitionUnlockTask?.cancel()
                                 isRestoringHeader = true
+                                suppressNextDetailRefresh = true
                                 withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
                                     headerProgress = 0
                                     headerLayoutCollapsed = false
                                 }
-                                // 保留本次恢复手势的刷新拦截，直到动画结束后才允许新手势刷新。
-                                Task { @MainActor in
-                                    try? await Task.sleep(nanoseconds: 380_000_000)
-                                    if inlineLine == nil {
-                                        suppressNextDetailRefresh = false
-                                        isRestoringHeader = false
-                                    }
-                                }
+                                scheduleHeaderTransitionUnlock()
                             }
                         }
                 )
@@ -2156,21 +2150,21 @@ struct FootballMatchDetailView: View {
                 .modifier(FootballDetailRefreshModifier(
                     isEnabled: inlineLine != nil || (!headerLayoutCollapsed && !isClosingInlinePlayer && !isRestoringHeader)
                 ) {
-                    // 播放器优先级最高：比分卡虽被强制收缩，下拉仍必须刷新直播数据。
-                    // 不能让之前的收缩手势标记吞掉播放器期间的刷新请求。
+                    // 播放器打开时保留当前 Tab 的刷新职责，不因播放器存在而混合数据源。
                     if inlineLine != nil {
                         suppressNextDetailRefresh = false
                         await refreshCurrentTab()
                         return
                     }
-                    if suppressNextDetailRefresh {
+                    // 防御系统刷新回调与恢复动画交界处的竞态。
+                    if isRestoringHeader || suppressNextDetailRefresh {
                         suppressNextDetailRefresh = false
                         return
                     }
                     await refreshCurrentTab()
                 })
                 .onChange(of: selectedDetailTab) { _ in
-                    // Tab 内容共用同一 ScrollView，切换后回到顶部，但不重置比分卡收缩状态。
+                    // Tab 固定；切换后只把详情内容滚动到顶部，不移动 Tab。
                     withAnimation(.easeInOut(duration: 0.22)) {
                         proxy.scrollTo("football.detail.contentTop", anchor: .top)
                     }
@@ -2230,6 +2224,7 @@ struct FootballMatchDetailView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .onDisappear {
+            headerTransitionUnlockTask?.cancel()
             cancelLiveSourceRequest()
             store.cancelDetail(eventID: currentMatch.providerEventID)
         }
@@ -2603,6 +2598,8 @@ struct FootballMatchDetailView: View {
         if inlineLine == nil && inlineSource == nil {
             headerStateBeforePlayer = (headerProgress, headerLayoutCollapsed)
         }
+        headerTransitionUnlockTask?.cancel()
+        headerTransitionUnlockTask = nil
         isClosingInlinePlayer = false
         isRestoringHeader = false
         suppressNextDetailRefresh = false
@@ -2628,12 +2625,27 @@ struct FootballMatchDetailView: View {
             headerLayoutCollapsed = previousHeaderState?.isCollapsed ?? false
         }
         headerStateBeforePlayer = nil
-        // 与比分卡恢复动画留出完整过渡窗口，避免动画尚未结束就触发系统刷新。
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 380_000_000)
-            if inlineLine == nil {
-                isClosingInlinePlayer = false
+        // 由可取消的过渡任务解锁；快速重新打开播放器时，旧任务不会覆盖新状态。
+        scheduleHeaderTransitionUnlock()
+    }
+
+    /// 比分卡收缩/恢复、播放器关闭共用的动画解锁窗口。
+    /// 新一轮状态变化会先取消旧任务，避免旧延时误清除新状态。
+    private func scheduleHeaderTransitionUnlock() {
+        headerTransitionUnlockTask?.cancel()
+        headerTransitionUnlockTask = Task { @MainActor in
+            do {
+                try await Task.sleep(nanoseconds: 380_000_000)
+            } catch {
+                return
             }
+            guard !Task.isCancelled else { return }
+            if inlineLine == nil {
+                isRestoringHeader = false
+                isClosingInlinePlayer = false
+                suppressNextDetailRefresh = false
+            }
+            headerTransitionUnlockTask = nil
         }
     }
 
