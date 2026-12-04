@@ -248,7 +248,7 @@ final class FootballLiveScheduler {
     }
 
     /// 把本轮休眠截止到最近一场未开球比赛的开球时刻 +10s。
-    /// 全部未开始时基础间隔最长 180s，开球恰好落在休眠途中时，比分卡会滞后到下一轮才纠正；
+    /// 全部未开始时赛程兜底刷新间隔为 30 分钟，开球恰好落在休眠途中时，比分卡会滞后到下一轮才纠正；
     /// 截断后开球后 ~10s 内必有一次刷新把卡片切到直播态并带出比分。
     static func delayCappedToNextKickoff(
         in matches: [FootballLiveMatch],
