@@ -63,6 +63,8 @@ final class FootballLiveStore: ObservableObject {
     @Published private(set) var lastError: String?
     @Published private(set) var lastReceivedAt: Date?
     @Published private(set) var isStale = false
+    /// Last observed HTTP cache headers per league, retained for diagnosing stale CDN responses.
+    @Published private(set) var responseMetadataByLeague: [String: [ESPNResponseMetadata]] = [:]
 
     private let service: ESPNFootballService
     private let cache: FootballLiveCache
@@ -251,6 +253,10 @@ final class FootballLiveStore: ObservableObject {
         revisionsAtRequestStart: [String: UInt64]
     ) {
         guard generation == requestGeneration, activeCacheKey == key else { return }
+
+        if let result, !result.responseMetadata.isEmpty {
+            responseMetadataByLeague[leagueSlug] = result.responseMetadata
+        }
 
         guard let result, result.isComplete else {
             failedLeagueSlugs.insert(leagueSlug)
