@@ -220,7 +220,7 @@ final class FootballLiveScheduler {
         if states.contains(where: { [.extraTime, .penalties].contains($0) }) { return 10 }
         if states.contains(.live) { return 20 }
         if states.contains(.halftime) { return 45 }
-        if states.contains(.scheduled) { return 180 }
+        if states.contains(.scheduled) { return 1_800 }
         return 600
     }
 
