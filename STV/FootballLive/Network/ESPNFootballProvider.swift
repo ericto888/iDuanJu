@@ -105,6 +105,14 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         }
         do {
             let response = try await session.data(for: request)
+            // Close the permit hand-off race: persist a 429 deadline before releasing
+            // the occupied slot to the next queued ESPN request.
+            if let http = response.1 as? HTTPURLResponse, http.statusCode == 429 {
+                let retryAt = http.value(forHTTPHeaderField: "Retry-After")
+                    .flatMap(Self.retryDate)
+                    ?? Date().addingTimeInterval(30)
+                await Self.requestLimiter.deferRequests(until: retryAt)
+            }
             await Self.requestLimiter.release()
             return response
         } catch {
