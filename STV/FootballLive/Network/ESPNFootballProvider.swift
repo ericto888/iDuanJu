@@ -37,10 +37,26 @@ private actor ESPNRequestLimiter {
     func acquire() async {
         if activeRequests < limit {
             activeRequests += 1
-            return
+        } else {
+            await withCheckedContinuation { continuation in
+                waiters.append(continuation)
+            }
         }
-        await withCheckedContinuation { continuation in
-            waiters.append(continuation)
+
+        // A waiter may have entered the permit queue before another request received
+        // HTTP 429. Re-check the shared deadline after permit hand-off, before HTTP.
+        while let deadline = blockedUntil, deadline > Date() {
+            let maximumSleepSeconds = Double(UInt64.max / 1_000_000_000)
+            let safeDelay = min(max(0, deadline.timeIntervalSinceNow), maximumSleepSeconds)
+            do {
+                try await Task.sleep(nanoseconds: UInt64(safeDelay * 1_000_000_000))
+            } catch {
+                return
+            }
+        }
+        if blockedUntil != nil, (blockedUntil ?? .distantPast) <= Date() {
+            blockedUntil = nil
+            UserDefaults.standard.removeObject(forKey: retryDeadlineKey)
         }
     }
 
