@@ -301,6 +301,8 @@ final class FootballLiveStore: ObservableObject {
         ).sorted(by: Self.isOrderedBefore)
         recordLiveProgressObservations(incoming: accepted, previous: previous, now: Date())
         for updated in matches { recordFinishObservation(updated) }
+        let retainedIDs = Set(matches.map(\\.id))
+        matchUpdateRevisions = matchUpdateRevisions.filter { retainedIDs.contains($0.key) }
 
         failedLeagueSlugs.remove(leagueSlug)
         leagueFailureMessages[leagueSlug] = nil
