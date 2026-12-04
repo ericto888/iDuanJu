@@ -628,6 +628,10 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("iDuanJu/FootballLive", forHTTPHeaderField: "User-Agent")
+        // URLCache is disabled, but ESPN sits behind a CDN. Ask intermediaries
+        // to revalidate rather than serving a still-fresh cached scoreboard object.
+        request.setValue("no-cache, no-store, max-age=0", forHTTPHeaderField: "Cache-Control")
+        request.setValue("no-cache", forHTTPHeaderField: "Pragma")
         return request
     }
 
