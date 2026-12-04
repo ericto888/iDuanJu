@@ -284,11 +284,10 @@ final class FootballLiveStore: ObservableObject {
             failedLeagueSlugs = failedLeagueSlugs.subtracting(due).union(fetched.failedLeagueSlugs)
             leagueFailureMessages = leagueFailureMessages.filter { !due.contains($0.key) }
             leagueFailureMessages.merge(fetched.failureMessages) { _, new in new }
-            leagueRetryNotBefore = leagueRetryNotBefore.filter { !due.contains($0.key) }
             isStale = !failedLeagueSlugs.isEmpty
             lastError = leagueFailureMessages.isEmpty ? nil : leagueFailureMessages
                 .sorted { $0.key < $1.key }
-                .map { "\\($0.key): \\($0.value)" }
+                .map { "\($0.key): \($0.value)" }
                 .joined(separator: "; ")
             let now = Date()
             lastReceivedAt = now

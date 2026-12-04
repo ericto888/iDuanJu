@@ -64,7 +64,7 @@ final class FootballLiveMapperTests: XCTestCase {
         }
         """#)
         let result = ESPNFootballMapper.diagnose(payload, leagueSlug: "eng.1")
-        XCTAssertEqual(result.matches.map(\\.providerEventID), ["valid"])
+        XCTAssertEqual(result.matches.map(\.providerEventID), ["valid"])
         XCTAssertEqual(result.incompleteEventIDs, ["partial"])
         XCTAssertEqual(result.ignoredEventIDs, ["shell"])
     }

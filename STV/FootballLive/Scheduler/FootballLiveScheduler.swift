@@ -84,7 +84,7 @@ final class FootballLiveScheduler {
 
             while !Task.isCancelled {
                 guard self?.isVisible == true, self?.isForeground == true else { break }
-                guard let nextDue = states.values.map(\\.nextDueAt).min(),
+                guard let nextDue = states.values.map(\.nextDueAt).min(),
                       nextDue != .distantFuture else { break }
                 do {
                     let seconds = max(0, nextDue.timeIntervalSinceNow)

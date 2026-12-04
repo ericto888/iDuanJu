@@ -357,7 +357,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
                 let mapped = diagnostics.matches
                 if !diagnostics.incompleteEventIDs.isEmpty {
                     failures.append(
-                        "Mapped \\(mapped.count) matches; \\(diagnostics.incompleteEventIDs.count) fixture-shaped events incomplete"
+                        "Mapped \(mapped.count) matches; \(diagnostics.incompleteEventIDs.count) fixture-shaped events incomplete"
                     )
                     continue
                 }
