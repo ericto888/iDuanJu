@@ -447,7 +447,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveM
     func runFeedProbe(leagueSlug: String, date: Date?, eventID: String?) async -> String {
         guard Self.isValidLeagueSlug(leagueSlug) else { return "ESPN Feed Probe: invalid league slug" }
         let probeID = UUID().uuidString
-        var lines = ["ESPN Feed Probe \(probeID)", "league=\(leagueSlug) date=\(date.map(String.init(describing:)) ?? "all") event=\(eventID ?? "none")"]
+        var lines = ["ESPN Feed Probe \(probeID)", "league=\(leagueSlug) date=\(date.map { String(describing: $0) } ?? "all") event=\(eventID ?? "none")"]
         let endpoints: [(String, (URL) throws -> URLRequest)] = [
             ("scoreboard", { try Self.makeRequest(host: $0, leagueSlug: leagueSlug, date: date) })
         ]
@@ -486,7 +486,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveM
                             let mapped = ESPNFootballMapper.map(payload, leagueSlug: leagueSlug)
                             lines.append("request=\(requestID) events=\(payload.events.count) mapped=\(mapped.count) dropped=\(max(0, payload.events.count - mapped.count))")
                             for match in mapped {
-                                lines.append("event=\(match.providerEventID) state=\(match.state) score=\(match.homeScore.map(String.init) ?? "?")-\(match.awayScore.map(String.init) ?? "?") period=\(match.periodNumber.map(String.init) ?? "?") clock=\(match.displayClock ?? "?") kickoff=\(match.kickoffAt.map(ISO8601DateFormatter().string(from:)) ?? "?")")
+                                lines.append("event=\(match.providerEventID) state=\(match.state) score=\(match.homeScore.map { String($0) } ?? "?")-\(match.awayScore.map { String($0) } ?? "?") period=\(match.periodNumber.map { String($0) } ?? "?") clock=\(match.displayClock ?? "?") kickoff=\(match.kickoffAt.map { ISO8601DateFormatter().string(from: $0) } ?? "?")")
                             }
                         } catch {
                             lines.append("request=\(requestID) decodeError=\(error)")
