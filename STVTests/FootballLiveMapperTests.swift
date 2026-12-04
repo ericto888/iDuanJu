@@ -556,6 +556,23 @@ final class FootballLiveMapperTests: XCTestCase {
         )
     }
 
+    func testSchedulerCapsLeagueRefreshAroundScheduledKickoff() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let upcoming = makePolicyMatch(state: .scheduled, kickoff: now.addingTimeInterval(30))
+        XCTAssertEqual(
+            FootballLiveScheduler.delayCappedToNextKickoff(in: [upcoming], baseDelay: 180, now: now),
+            40,
+            accuracy: 0.001
+        )
+
+        let justKickedOff = makePolicyMatch(state: .scheduled, kickoff: now.addingTimeInterval(-60))
+        XCTAssertEqual(
+            FootballLiveScheduler.delayCappedToNextKickoff(in: [justKickedOff], baseDelay: 180, now: now),
+            65,
+            accuracy: 0.001
+        )
+    }
+
     private func makePolicyMatch(
         state: FootballLiveMatchState,
         kickoff: Date?,
