@@ -470,14 +470,15 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveM
                         lines.append("request=\(requestID) host=\(host.host ?? "?") endpoint=\(endpoint) error=non-http-response")
                         continue
                     }
-                    let headerNames = ["Date", "Age", "Cache-Control", "ETag", "Last-Modified", "Via", "Server", "X-Cache", "CF-Cache-Status", "X-Served-By"]
+                    let headerNames = ["Date", "Age", "Cache-Control", "ETag", "Last-Modified", "Via", "Server", "X-Cache", "CF-Cache-Status", "X-Served-By", "Retry-After"]
                     let headerText = headerNames.compactMap { name -> String? in
                         guard let value = http.value(forHTTPHeaderField: name) else { return nil }
                         return "\(name)=\(value)"
                     }.joined(separator: " ")
                     let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
                     let mime = http.value(forHTTPHeaderField: "Content-Type") ?? "unknown"
-                    lines.append("request=\(requestID) host=\(host.host ?? "?") endpoint=\(endpoint) status=\(http.statusCode) mime=\(mime) bytes=\(data.count) elapsedMs=\(Int(elapsed)) sha256=\(hash) \(headerText)")
+                    let pathAndQuery = request.url.map { $0.path + ($0.query.map { "?" + $0 } ?? "") } ?? "unknown"
+                    lines.append("request=\(requestID) host=\(host.host ?? "?") endpoint=\(endpoint) path=\(pathAndQuery) status=\(http.statusCode) mime=\(mime) bytes=\(data.count) elapsedMs=\(Int(elapsed)) sha256=\(hash) \(headerText)")
 
                     guard (200..<300).contains(http.statusCode) else { continue }
                     if endpoint == "scoreboard" {
