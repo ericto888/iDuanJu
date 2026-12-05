@@ -1130,4 +1130,57 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertFalse(batch.isComplete)
     }
 
+
+    func testRetryCombinesComplementarySuccessfulUTCDatePartitions() async throws {
+        actor AttemptCounter {
+            private var count = 0
+            func next() -> Int {
+                count += 1
+                return count
+            }
+        }
+        struct Stub: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding {
+            let counter: AttemptCounter
+            let firstDateMatch: FootballLiveMatch
+            let secondDateMatch: FootballLiveMatch
+
+            func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] {
+                let result = try await fetchScoreboardResult(leagueSlug: leagueSlug, date: date)
+                return result.matches
+            }
+
+            func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult {
+                if await counter.next() == 1 {
+                    return .incomplete(
+                        [firstDateMatch],
+                        reason: "temporary network failure",
+                        successfulDateKeys: ["20261204"],
+                        failedDateKeys: ["20261205"]
+                    )
+                }
+                return .incomplete(
+                    [secondDateMatch],
+                    reason: "temporary network failure",
+                    successfulDateKeys: ["20261205"],
+                    failedDateKeys: ["20261204"]
+                )
+            }
+        }
+
+        let first = makeMatch("first-date-event", leagueSlug: "eng.1")
+        let second = makeMatch("second-date-event", leagueSlug: "eng.1")
+        let service = ESPNFootballService(provider: Stub(
+            counter: AttemptCounter(),
+            firstDateMatch: first,
+            secondDateMatch: second
+        ))
+
+        let batch = try await service.fetchScoreboards(leagueSlugs: ["eng.1"])
+
+        XCTAssertTrue(batch.isComplete)
+        XCTAssertEqual(batch.successfulLeagueSlugs, ["eng.1"])
+        XCTAssertTrue(batch.failedLeagueSlugs.isEmpty)
+        XCTAssertEqual(Set(batch.matches.map(\.id)), Set(["first-date-event", "second-date-event"]))
+    }
+
 }
