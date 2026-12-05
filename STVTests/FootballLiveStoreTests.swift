@@ -32,6 +32,15 @@ final class FootballLiveStoreTests: XCTestCase {
         ))
     }
 
+    func testKickoffRescheduleCountsAsMeaningfulEventProgress() {
+        var current = makeMatch("rescheduled", state: .scheduled)
+        current.kickoffAt = Date(timeIntervalSince1970: 1_800_000_000)
+        var updated = current
+        updated.kickoffAt = current.kickoffAt?.addingTimeInterval(3_600)
+
+        XCTAssertTrue(FootballLiveStore.hasMeaningfulProgress(from: current, to: updated))
+    }
+
     func testDelayedKickoffIsAwaitingConfirmationNotConfirmedLive() {
         var match = makeMatch("awaiting", state: .scheduled)
         let kickoff = Date(timeIntervalSince1970: 1_800_000_000)
