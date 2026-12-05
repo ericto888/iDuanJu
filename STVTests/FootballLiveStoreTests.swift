@@ -1341,6 +1341,15 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertEqual(result.successfulDateKeys, ["20261204"])
         let calls = await recorder.values()
         XCTAssertEqual(calls, ["utc|20261204|refresh-test-001"])
+
+        _ = try await service.fetchScoreboards(
+            leagueSlugs: ["eng.1"], refreshID: "refresh-initial-002"
+        )
+        let allCalls = await recorder.values()
+        XCTAssertEqual(allCalls, [
+            "utc|20261204|refresh-test-001",
+            "local|refresh-initial-002"
+        ])
     }
 
     func testScoreboardCoalescerKeepsSharedRequestWhenOneWaiterCancels() async throws {
