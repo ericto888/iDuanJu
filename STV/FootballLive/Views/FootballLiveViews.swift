@@ -310,6 +310,33 @@ struct FootballLiveHomeView: View {
         return matches.filter { $0.kickoffAt != nil }
     }
 
+    /// Changes only when the selected local day or its scheduled kickoff boundaries change.
+    /// Using this as the task identity recalculates the next wake-up after scoreboard updates
+    /// without publishing a timer value into the home view every few seconds.
+    private var displayTransitionSignature: String {
+        let day = Calendar.current.startOfDay(for: selectedDate).timeIntervalSince1970
+        let schedule = dayMatches.compactMap { match -> String? in
+            guard match.state == .scheduled, let kickoff = match.kickoffAt else { return nil }
+            return "\(match.id):\(kickoff.timeIntervalSince1970)"
+        }.sorted().joined(separator: "|")
+        return "\(day)|\(TimeZone.autoupdatingCurrent.identifier)|\(schedule)"
+    }
+
+    /// displayState changes at kickoff + 30s and returns to the source state after 4h.
+    /// Schedule both boundaries so the UI stays correct without a continuously ticking clock.
+    private func nextDisplayTransition(after now: Date) -> Date? {
+        dayMatches
+            .filter { $0.state == .scheduled }
+            .flatMap { match -> [Date] in
+                guard let kickoff = match.kickoffAt else { return [] }
+                return [
+                    kickoff.addingTimeInterval(30),
+                    kickoff.addingTimeInterval(4 * 60 * 60 + 1)
+                ].filter { $0 > now }
+            }
+            .min()
+    }
+
     private var visibleMatches: [FootballLiveMatch] {
         dayMatches.filter { selectedMatchFilter.includes($0.displayState(now: displayNow)) }.sorted {
             let liveA = [.live, .halftime, .extraTime, .penalties].contains($0.displayState(now: displayNow))
@@ -670,44 +697,59 @@ struct FootballLiveHomeView: View {
 
             homeFixedHeader
         }
-        .task {
-            while !Task.isCancelled {
-                if scenePhase == .active {
-                    let now = Date()
-                    displayNow = now
+        .task(id: displayTransitionSignature) {
+            guard scenePhase == .active else { return }
+            while !Task.isCancelled, scenePhase == .active {
+                let now = Date()
+                let currentTimeZoneIdentifier = TimeZone.autoupdatingCurrent.identifier
+                let timeZoneChanged = currentTimeZoneIdentifier != observedTimeZoneIdentifier
+                let localDayChanged = selectedDateFollowsToday && !Calendar.current.isDate(selectedDate, inSameDayAs: now)
 
-                    let currentTimeZoneIdentifier = TimeZone.autoupdatingCurrent.identifier
-                    let timeZoneChanged = currentTimeZoneIdentifier != observedTimeZoneIdentifier
-                    let localDayChanged = selectedDateFollowsToday && !Calendar.current.isDate(selectedDate, inSameDayAs: now)
-                    if timeZoneChanged || localDayChanged {
-                        observedTimeZoneIdentifier = currentTimeZoneIdentifier
-                        if selectedDateFollowsToday {
-                            let today = Calendar.current.startOfDay(for: now)
-                            selectedDate = today
-                            dateStripAnchor = today
-                        }
-                        // A timezone change alters which UTC scoreboard dates cover the
-                        // selected local day, even if its YYYYMMDD label happens to match.
-                        let slugs = selectedSlugs
-                        let date = queryDate
-                        scheduler.configure(leagueSlugs: slugs, date: date)
-                        Task {
-                            await store.load(
-                                leagueSlugs: slugs,
-                                date: date,
-                                forceRefresh: true
-                            )
-                        }
+                if timeZoneChanged || localDayChanged {
+                    observedTimeZoneIdentifier = currentTimeZoneIdentifier
+                    if selectedDateFollowsToday {
+                        let today = Calendar.current.startOfDay(for: now)
+                        selectedDate = today
+                        dateStripAnchor = today
+                    }
+                    // A timezone change alters which UTC scoreboard dates cover the
+                    // selected local day, even if its YYYYMMDD label happens to match.
+                    let slugs = selectedSlugs
+                    let date = queryDate
+                    scheduler.configure(leagueSlugs: slugs, date: date)
+                    displayNow = now
+                    Task {
+                        await store.load(
+                            leagueSlugs: slugs,
+                            date: date,
+                            forceRefresh: true
+                        )
                     }
                 }
 
+                // Wake only for a real display-state boundary, local midnight, or a
+                // low-frequency timezone/day sanity check. No periodic root-view tick.
+                let nextTransition = nextDisplayTransition(after: now) ?? .distantFuture
+                let nextMidnight = Calendar.current.date(
+                    byAdding: .day,
+                    value: 1,
+                    to: Calendar.current.startOfDay(for: now)
+                ) ?? now.addingTimeInterval(300)
+                let periodicCheck = now.addingTimeInterval(300)
+                let wakeAt = min(nextTransition, nextMidnight, periodicCheck)
+                let sleepSeconds = max(0.1, wakeAt.timeIntervalSince(now))
+
                 do {
-                    // Keep the display clock quiet while the app is backgrounded.
-                    // Foreground activation updates it immediately in onChange below.
-                    let interval: UInt64 = scenePhase == .active ? 5_000_000_000 : 30_000_000_000
-                    try await Task.sleep(nanoseconds: interval)
+                    try await Task.sleep(nanoseconds: UInt64(sleepSeconds * 1_000_000_000))
                 } catch {
                     break
+                }
+
+                let wakeTime = Date()
+                if nextTransition <= wakeTime {
+                    // This single state update moves only fixtures whose kickoff grace
+                    // boundary has actually elapsed; it does not tick the page every 5s.
+                    displayNow = wakeTime
                 }
             }
         }
