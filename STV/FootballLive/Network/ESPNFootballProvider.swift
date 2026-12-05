@@ -572,7 +572,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
     }
 
     private static func utcDate(from key: String) -> Date? {
-        guard key.count == 8, key.allSatisfy(\.isNumber) else { return nil }
+        guard key.count == 8, key.allSatisfy({ $0.isNumber }) else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
