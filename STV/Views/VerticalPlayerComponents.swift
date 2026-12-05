@@ -152,6 +152,8 @@ struct PlayerTouchCatcher: UIViewRepresentable {
     var locked: Bool = false
     /// Long-press speed (off for live).
     var speedEnabled = true
+    /// Horizontal seek is disabled for all live streams and the football module.
+    var seekEnabled = true
     var onTap: () -> Void
     /// x as a fraction of the width.
     var onDoubleTap: (CGFloat) -> Void = { _ in }
@@ -162,6 +164,11 @@ struct PlayerTouchCatcher: UIViewRepresentable {
     var onAdjustBegan: (AdjustSide) -> Void = { _ in }
     var onAdjustChanged: (AdjustSide, Double) -> Void = { _, _ in }
     var onAdjustEnded: () -> Void = {}
+    /// Horizontal drag seek; vertical paging and brightness/volume remain independently arbitrated.
+    var onSeekBegan: () -> Void = {}
+    var onSeekChanged: (CGFloat, CGFloat) -> Void = { _, _ in }
+    var onSeekEnded: () -> Void = {}
+    var onSeekCancelled: () -> Void = {}
     /// Pinch out → fill the screen, pinch in → fit (true = fill).
     var onPinchFill: (Bool) -> Void = { _ in }
 
@@ -189,12 +196,18 @@ struct PlayerTouchCatcher: UIViewRepresentable {
         c.onAdjustBegan = onAdjustBegan
         c.onAdjustChanged = onAdjustChanged
         c.onAdjustEnded = onAdjustEnded
+        c.seekEnabled = seekEnabled
+        c.onSeekBegan = onSeekBegan
+        c.onSeekChanged = onSeekChanged
+        c.onSeekEnded = onSeekEnded
+        c.onSeekCancelled = onSeekCancelled
         c.onPinchFill = onPinchFill
         c.pinch.isEnabled = playbackReady && !locked && !speedMode
         // While speed HUD is up, keep catcher receiving the finger; chrome is hit-disabled.
         uiView.isUserInteractionEnabled = true
         c.longPress.isEnabled = playbackReady && !locked && speedEnabled
         c.adjustPan.isEnabled = !locked
+        c.seekPan.isEnabled = playbackReady && !locked && !speedMode && seekEnabled
         c.doubleTapEnabled = playbackReady && !speedMode && !locked
         c.tap.isEnabled = !speedMode
     }
@@ -215,6 +228,11 @@ struct PlayerTouchCatcher: UIViewRepresentable {
         var onAdjustBegan: (AdjustSide) -> Void = { _ in }
         var onAdjustChanged: (AdjustSide, Double) -> Void = { _, _ in }
         var onAdjustEnded: () -> Void = {}
+        var seekEnabled = true
+        var onSeekBegan: () -> Void = {}
+        var onSeekChanged: (CGFloat, CGFloat) -> Void = { _, _ in }
+        var onSeekEnded: () -> Void = {}
+        var onSeekCancelled: () -> Void = {}
         var onPinchFill: (Bool) -> Void = { _ in }
         let pinch = UIPinchGestureRecognizer()
         let tap = UITapGestureRecognizer()
@@ -227,6 +245,9 @@ struct PlayerTouchCatcher: UIViewRepresentable {
         let longPress = UILongPressGestureRecognizer()
         /// Brightness / volume vertical pan (outer fifths, leaving the middle for paging).
         let adjustPan = UIPanGestureRecognizer()
+        /// Horizontal seek recognizer; it only begins for a clearly horizontal movement.
+        let seekPan = UIPanGestureRecognizer()
+        private var seekActive = false
         private var adjustSide: AdjustSide?
         private var speedOrigin: CGPoint = .zero
         private var speedArmed = false
@@ -247,9 +268,14 @@ struct PlayerTouchCatcher: UIViewRepresentable {
             adjustPan.delegate = self
             adjustPan.maximumNumberOfTouches = 1
             adjustPan.cancelsTouchesInView = false
+            seekPan.addTarget(self, action: #selector(handleSeek(_:)))
+            seekPan.delegate = self
+            seekPan.maximumNumberOfTouches = 1
+            seekPan.cancelsTouchesInView = false
             view.addGestureRecognizer(tap)
             view.addGestureRecognizer(longPress)
             view.addGestureRecognizer(adjustPan)
+            view.addGestureRecognizer(seekPan)
             pinch.addTarget(self, action: #selector(handlePinch))
             pinch.delegate = self
             pinch.cancelsTouchesInView = false
@@ -324,6 +350,27 @@ struct PlayerTouchCatcher: UIViewRepresentable {
             onPinchFill(g.scale > 1)
         }
 
+        @objc private func handleSeek(_ g: UIPanGestureRecognizer) {
+            guard let view else { return }
+            switch g.state {
+            case .began:
+                seekActive = true
+                onSeekBegan()
+            case .changed:
+                guard seekActive else { return }
+                onSeekChanged(g.translation(in: view).x, max(1, view.bounds.width))
+            case .ended:
+                guard seekActive else { return }
+                seekActive = false
+                onSeekEnded()
+            case .cancelled, .failed:
+                guard seekActive else { return }
+                seekActive = false
+                onSeekCancelled()
+            default: break
+            }
+        }
+
         @objc private func handleAdjust(_ g: UIPanGestureRecognizer) {
             guard let view else { return }
             switch g.state {
@@ -374,6 +421,11 @@ struct PlayerTouchCatcher: UIViewRepresentable {
                 guard !speedMode, Coordinator.side(pan, in: view, landscape: landscape) != nil else { return false }
                 let v = pan.velocity(in: view)
                 return abs(v.y) > abs(v.x) * 1.2
+            }
+            if gestureRecognizer === seekPan, let pan = gestureRecognizer as? UIPanGestureRecognizer {
+                guard seekEnabled, !speedMode else { return false }
+                let v = pan.velocity(in: view)
+                return abs(v.x) > abs(v.y) * 1.2
             }
             return true
         }
