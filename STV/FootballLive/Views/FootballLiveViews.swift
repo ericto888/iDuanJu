@@ -785,7 +785,7 @@ struct FootballLiveHomeView: View {
             }
         }
         .onChange(of: selectedLeague) { _ in reloadSelection() }
-        .onChange(of: selectedDate) {
+        .onChange(of: selectedDate) { _ in
             selectedDateFollowsToday = Calendar.current.isDateInToday(selectedDate)
             reloadSelection()
         }
