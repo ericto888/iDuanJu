@@ -468,7 +468,7 @@ final class FootballLiveStore: ObservableObject {
         leagueRetryNotBefore = snapshot.retryNotBeforeByLeague
         updateFreshnessState()
         isLoading = false
-        lastError = failedLeagueSlugs.isEmpty ? nil : "部分联赛上次刷新失败"
+        lastError = !failedLeagueSlugs.isEmpty ? "部分联赛上次刷新失败" : (liveSnapshotStale ? "个别比赛单场纠偏失败，仍保留联赛 Scoreboard 数据" : nil)
     }
 
     /// 写入内存快照，并对旧日期做上限淘汰，避免长时间使用后无限增长。
