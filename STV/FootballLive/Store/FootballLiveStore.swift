@@ -923,20 +923,24 @@ final class FootballLiveStore: ObservableObject {
                 (state.lastAttemptAt.map { Date().timeIntervalSince($0) < 4 * 3600 } ?? true)
         }
 
-        if result.isComplete {
+        let remainingDateFailures = datePartitionFailures.filter {
+            $0.key.hasPrefix("\(leagueSlug)|")
+        }
+        if remainingDateFailures.isEmpty {
             failedLeagueSlugs.remove(leagueSlug)
             leagueFailureMessages[leagueSlug] = nil
             leagueRetryNotBefore[leagueSlug] = nil
-            clearSnapshotFailures(forLeagueSlug: leagueSlug)
         } else {
             failedLeagueSlugs.insert(leagueSlug)
-            leagueFailureMessages[leagueSlug] = result.failureMessage ?? failure ?? "部分 UTC 日期赛程刷新失败"
-            let dateDeadlines = datePartitionFailures
-                .filter { $0.key.hasPrefix("\(leagueSlug)|") }
-                .values.map(\.retryNotBefore)
-            leagueRetryNotBefore[leagueSlug] = dateDeadlines.max() ?? result.retryNotBefore
-            clearSnapshotFailures(forLeagueSlug: leagueSlug, successfulDateKeys: result.successfulDateKeys)
+            leagueFailureMessages[leagueSlug] = remainingDateFailures.values
+                .map(\.message).sorted().joined(separator: "; ")
+            leagueRetryNotBefore[leagueSlug] = remainingDateFailures.values
+                .map(\.retryNotBefore).max()
         }
+        clearSnapshotFailures(
+            forLeagueSlug: leagueSlug,
+            successfulDateKeys: result.successfulDateKeys.contains("all") ? nil : result.successfulDateKeys
+        )
         updateFreshnessState()
         let partitionError = leagueFailureMessages
             .sorted { $0.key < $1.key }
