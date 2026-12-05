@@ -484,7 +484,9 @@ final class FootballLiveStore: ObservableObject {
             let result = try await service.fetchScoreboardPartition(leagueSlug: leagueSlug, utcDateKey: utcDateKey, refreshID: refreshID)
             try Task.checkCancellation()
             guard generation == requestGeneration, activeCacheKey == key else { return }
-            if !result.responseMetadata.isEmpty { responseMetadataByLeague[leagueSlug] = result.responseMetadata }
+            if !result.responseMetadata.isEmpty {
+                responseMetadataByLeague[leagueSlug] = Array((responseMetadataByLeague[leagueSlug] ?? []) .suffix(50) + result.responseMetadata).suffix(50)
+            }
             guard result.isComplete, result.successfulDateKeys.contains(utcDateKey) else {
                 let old = datePartitionFailures[requestKey]?.failureStreak ?? 0
                 let streak = old + 1
@@ -589,7 +591,7 @@ final class FootballLiveStore: ObservableObject {
         guard generation == requestGeneration, activeCacheKey == key else { return }
 
         if let result, !result.responseMetadata.isEmpty {
-            responseMetadataByLeague[leagueSlug] = result.responseMetadata
+            responseMetadataByLeague[leagueSlug] = Array((responseMetadataByLeague[leagueSlug] ?? []).suffix(50) + result.responseMetadata).suffix(50)
         }
 
         guard let result else {
