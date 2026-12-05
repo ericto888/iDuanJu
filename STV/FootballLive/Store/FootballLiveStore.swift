@@ -182,27 +182,27 @@ final class FootballLiveStore: ObservableObject {
                 let dateKey = String(entry.key.dropFirst(slug.count + 1))
                 return dateKeys.contains(dateKey)
             }
-            if failures.isEmpty, isStale {
+            if isStale {
                 let retryAt = Date()
                 for dateKey in dateKeys {
-                    datePartitionFailures[Self.datePartitionStateKey(leagueSlug: slug, utcDateKey: dateKey)] =
-                        DatePartitionFailureState(
-                            failureStreak: 1,
-                            message: "Cached schedule is stale; refresh required",
-                            retryNotBefore: retryAt
-                        )
+                    let stateKey = Self.datePartitionStateKey(leagueSlug: slug, utcDateKey: dateKey)
+                    guard datePartitionFailures[stateKey] == nil else { continue }
+                    datePartitionFailures[stateKey] = DatePartitionFailureState(
+                        failureStreak: 1,
+                        message: "Cached schedule is stale; refresh required",
+                        retryNotBefore: retryAt
+                    )
                 }
-                failedLeagueSlugs.insert(slug)
-                leagueFailureMessages[slug] = "Cached schedule is stale; refresh required"
-                leagueRetryNotBefore[slug] = retryAt
-            } else if failures.isEmpty {
+            }
+            let currentFailures = datePartitionFailureStates(for: slug, localDate: date)
+            if currentFailures.isEmpty {
                 failedLeagueSlugs.remove(slug)
                 leagueFailureMessages[slug] = nil
                 leagueRetryNotBefore[slug] = nil
             } else {
                 failedLeagueSlugs.insert(slug)
-                leagueFailureMessages[slug] = failures.values.map(\.message).sorted().joined(separator: "; ")
-                leagueRetryNotBefore[slug] = failures.values.map(\.retryNotBefore).max()
+                leagueFailureMessages[slug] = currentFailures.values.map(\.message).sorted().joined(separator: "; ")
+                leagueRetryNotBefore[slug] = currentFailures.values.map(\.retryNotBefore).max()
             }
         }
     }
