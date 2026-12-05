@@ -324,6 +324,7 @@ final class FootballLiveStore: ObservableObject {
                             leagueSlug: slug,
                             key: key,
                             requestGeneration: requestGeneration,
+                            refreshID: refreshID,
                             revisionsAtRequestStart: matchRevisionsAtRequestStart
                         )
                     }
@@ -399,6 +400,7 @@ final class FootballLiveStore: ObservableObject {
                         leagueSlug: slug,
                         key: key,
                         requestGeneration: requestGeneration,
+                        refreshID: refreshID,
                         revisionsAtRequestStart: revisionsAtRequestStart
                     )
                 }
@@ -600,6 +602,7 @@ final class FootballLiveStore: ObservableObject {
         leagueSlug: String,
         key: String,
         requestGeneration: UInt64,
+        refreshID: String,
         revisionsAtRequestStart: [String: UInt64]
     ) {
         guard generation == requestGeneration, activeCacheKey == key else { return }
@@ -609,6 +612,7 @@ final class FootballLiveStore: ObservableObject {
         }
 
         guard let result else {
+            print("[FootballLive][Store] refreshID=\\(refreshID) league=\\(leagueSlug) failed=\\(failure ?? "scoreboard response incomplete")")
             failedLeagueSlugs.insert(leagueSlug)
             leagueFailureMessages[leagueSlug] = failure ?? "Scoreboard response incomplete"
             leagueRetryNotBefore[leagueSlug] = nil
@@ -672,6 +676,23 @@ final class FootballLiveStore: ObservableObject {
         // A complete response replaces the league. A partial response replaces only
         // its successful UTC-date partitions and retains the previous failed dates.
         let previous = matches
+        let replacedPrevious = previous.filter { match in
+            guard match.leagueSlug == leagueSlug else { return false }
+            if replacesWholeLeague { return true }
+            guard let kickoff = match.kickoffAt else { return false }
+            return result.successfulDateKeys.contains(Self.utcDatePartitionKey(for: kickoff))
+        }
+        let previousByID = Dictionary(uniqueKeysWithValues: replacedPrevious.map { ($0.id, $0) })
+        let acceptedIDs = Set(accepted.map(\\.id))
+        let addedCount = accepted.filter { previousByID[$0.id] == nil }.count
+        let updatedCount = accepted.filter { candidate in
+            guard let old = previousByID[candidate.id] else { return false }
+            return old.homeScore != candidate.homeScore || old.awayScore != candidate.awayScore ||
+                old.state != candidate.state || old.periodNumber != candidate.periodNumber ||
+                old.elapsedSeconds != candidate.elapsedSeconds || old.displayClock != candidate.displayClock
+        }.count
+        let removedCount = replacedPrevious.filter { !acceptedIDs.contains($0.id) }.count
+        print("[FootballLive][Store] refreshID=\\(refreshID) league=\\(leagueSlug) dates=\\(result.successfulDateKeys.sorted().joined(separator: ",")) added=\\(addedCount) updated=\\(updatedCount) removed=\\(removedCount) total=\\(accepted.count)")
         let merged = Self.mergingLeagueDatePartitions(
             accepted: accepted,
             current: matches,
