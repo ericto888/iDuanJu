@@ -479,8 +479,8 @@ final class FootballLiveStore: ObservableObject {
                             retryNotBefore: failedAt.addingTimeInterval(Self.datePartitionBackoff(for: streak))
                         )
                     }
-                    let failures = self.datePartitionFailures.filter { $0.key.hasPrefix("\\(slug)|") }
-                    self.leagueRetryNotBefore[slug] = failures.values.map(\\.retryNotBefore).max()
+                    let failures = self.datePartitionFailures.filter { $0.key.hasPrefix("\(slug)|") }
+                    self.leagueRetryNotBefore[slug] = failures.values.map(\.retryNotBefore).max()
                 }
                 self.updateFreshnessState()
                 self.isLoading = false; self.refreshTask = nil
