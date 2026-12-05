@@ -1264,7 +1264,8 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
 
         XCTAssertTrue(result.isComplete)
         XCTAssertEqual(result.successfulDateKeys, ["20261204"])
-        XCTAssertEqual(await recorder.keys(), ["20261204"])
+        let requestedKeys = await recorder.keys()
+        XCTAssertEqual(requestedKeys, ["20261204"])
     }
 
     @MainActor
