@@ -139,7 +139,7 @@ final class FootballLiveStore: ObservableObject {
         isStale: Bool
     ) {
         guard let date else { return }
-        let dateKeys = Set(ESPNFootballProvider.utcDaysCovering(localDate: date).map(Self.utcDatePartitionKey(for:)))
+        let dateKeys = Set(ESPNFootballProvider.utcDaysCovering(localDate: date).map { Self.utcDatePartitionKey(for: $0) })
         for slug in leagueSlugs {
             for dateKey in dateKeys {
                 datePartitionFailures[Self.datePartitionStateKey(leagueSlug: slug, utcDateKey: dateKey)] = nil
@@ -694,7 +694,7 @@ final class FootballLiveStore: ObservableObject {
             let message = failure ?? "Scoreboard response incomplete"
             print("[FootballLive][Store] refreshID=\(refreshID) league=\(leagueSlug) failed=\(message)")
             if message != "cancelled", let date {
-                let dateKeys = ESPNFootballProvider.utcDaysCovering(localDate: date).map(Self.utcDatePartitionKey(for:))
+                let dateKeys = ESPNFootballProvider.utcDaysCovering(localDate: date).map { Self.utcDatePartitionKey(for: $0) }
                 for dateKey in dateKeys {
                     let stateKey = Self.datePartitionStateKey(leagueSlug: leagueSlug, utcDateKey: dateKey)
                     let streak = (datePartitionFailures[stateKey]?.failureStreak ?? 0) + 1
