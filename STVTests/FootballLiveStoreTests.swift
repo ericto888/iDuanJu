@@ -1712,9 +1712,9 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
 
     func testESPNRequestLimiterRemovesCancelledQueuedWaiterWithoutLeakingPermit() async throws {
         let suffix = UUID().uuidString
-        let retryKey = "football.test.retry.\\(suffix)"
-        let rateKey = "football.test.rate.\\(suffix)"
-        let limitedAtKey = "football.test.limitedAt.\\(suffix)"
+        let retryKey = "football.test.retry.\(suffix)"
+        let rateKey = "football.test.rate.\(suffix)"
+        let limitedAtKey = "football.test.limitedAt.\(suffix)"
         defer {
             UserDefaults.standard.removeObject(forKey: retryKey)
             UserDefaults.standard.removeObject(forKey: rateKey)
@@ -1747,7 +1747,7 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         } catch is CancellationError {
             // Expected: cancellation removes the waiter before it owns a permit.
         } catch {
-            XCTFail("Unexpected permit waiter error: \\(error)")
+            XCTFail("Unexpected permit waiter error: \(error)")
         }
 
         let queuedAfterCancellation = await limiter.queuedRequestCount()
