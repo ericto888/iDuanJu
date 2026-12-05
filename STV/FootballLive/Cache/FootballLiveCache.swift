@@ -87,6 +87,19 @@ actor FootballLiveCache {
         datePartitionFailures: [String: FootballLiveDatePartitionFailureSnapshot] = [:],
         now: Date = Date()
     ) {
+        // Actor serialization alone does not guarantee that an older request reaches
+        // this actor before a newer request. Never let a late stale write replace a
+        // snapshot that was already persisted from a newer observation.
+        let url = fileURL(providerID: providerID, cacheKey: cacheKey, kind: "scoreboard")
+        if let existingData = try? Data(contentsOf: url),
+           let existing = try? JSONDecoder().decode(FootballLiveCacheSnapshot.self, from: existingData),
+           (1...schemaVersion).contains(existing.schemaVersion),
+           existing.providerID == providerID,
+           existing.cacheKey == cacheKey,
+           existing.savedAt >= now {
+            return
+        }
+
         let snapshot = FootballLiveCacheSnapshot(
             schemaVersion: schemaVersion, providerID: providerID, cacheKey: cacheKey,
             savedAt: now, expiresAt: now.addingTimeInterval(max(0, ttl)), matches: matches,
