@@ -1463,7 +1463,7 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         let failedKey = try XCTUnwrap(keys.last)
         let successfulKey = keys.count > 1 ? keys.first : nil
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("FootballPartialFailureTests-\\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("FootballPartialFailureTests-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = FootballLiveStore(
             service: ESPNFootballService(provider: PartialProvider(successfulKey: successfulKey, failedKey: failedKey)),
@@ -1483,6 +1483,7 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         actor AttemptCounter {
             private var count = 0
             func next() -> Int { count += 1; return count }
+            func value() -> Int { count }
         }
         struct RetryProvider: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding {
             let counter: AttemptCounter
@@ -1507,7 +1508,7 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         )
         let counter = AttemptCounter()
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("FootballRetryRecoveryTests-\\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("FootballRetryRecoveryTests-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = FootballLiveStore(
             service: ESPNFootballService(provider: RetryProvider(counter: counter, dateKeys: dateKeys)),
@@ -1587,7 +1588,7 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
 
     func testFootballLiveCacheRejectsOutOfOrderOlderSnapshotWrites() async throws {
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("FootballLiveCacheOrderingTests-\\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("FootballLiveCacheOrderingTests-\(UUID().uuidString)", isDirectory: true)
         let cache = FootballLiveCache(directory: directory)
         let older = Date(timeIntervalSince1970: 1_800_000_000)
         let newer = older.addingTimeInterval(30)
