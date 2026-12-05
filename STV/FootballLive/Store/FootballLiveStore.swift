@@ -1212,13 +1212,22 @@ final class FootballLiveStore: ObservableObject {
         return utc.date(from: parts) ?? instant
     }
 
-    static func makeCacheKey(slugs: [String], date: Date?) -> String {
+    static func makeCacheKey(
+        slugs: [String],
+        date: Date?,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
         let sorted = Array(Set(slugs)).sorted().joined(separator: ",")
-        guard let date else { return sorted + "|all" }
+        let zoneKey = timeZone.identifier
+        guard let date else { return sorted + "|all|tz=" + zoneKey }
         let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian); formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0); formatter.dateFormat = "yyyyMMdd"
-        return sorted + "|" + formatter.string(from: date)
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        // The selected local calendar date is encoded as UTC midnight by the view.
+        // Keep that stable date label while namespacing cached data by device timezone.
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd"
+        return sorted + "|" + formatter.string(from: date) + "|tz=" + zoneKey
     }
 
     static func cacheTTL(for matches: [FootballLiveMatch]) -> TimeInterval {
