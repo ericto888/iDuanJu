@@ -154,7 +154,7 @@ struct ESPNResponseMetadata: Sendable, Equatable {
     let cacheDisposition: String?
 
     var isLikelyCached: Bool {
-        (ageSeconds ?? 0) > 0 || (cacheStatus?.localizedCaseInsensitiveContains("hit") ?? false)
+        cacheDisposition == "revalidated-304" || (ageSeconds ?? 0) > 0 || (cacheStatus?.localizedCaseInsensitiveContains("hit") ?? false)
     }
 }
 
