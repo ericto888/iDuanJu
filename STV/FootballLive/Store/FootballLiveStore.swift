@@ -591,7 +591,7 @@ final class FootballLiveStore: ObservableObject {
         guard generation == requestGeneration, activeCacheKey == key else { return }
 
         if let result, !result.responseMetadata.isEmpty {
-            responseMetadataByLeague[leagueSlug] = Array((responseMetadataByLeague[leagueSlug] ?? []).suffix(50) + result.responseMetadata).suffix(50)
+            responseMetadataByLeague[leagueSlug] = Array((Array((responseMetadataByLeague[leagueSlug] ?? []).suffix(50)) + result.responseMetadata).suffix(50))
         }
 
         guard let result else {
