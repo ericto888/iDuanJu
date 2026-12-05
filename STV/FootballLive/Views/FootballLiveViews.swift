@@ -686,7 +686,7 @@ struct FootballLiveHomeView: View {
                                     }
                                 }
                             }
-                            .scrollTargetLayout()
+                            .footballScrollTargetLayoutCompat()
                         }
 
                         if let error = store.lastError {
