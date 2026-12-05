@@ -119,13 +119,19 @@ final class ESPNFootballService: Sendable {
             let retried = await fetchLeagues(indices: retryIndices, slugs: slugs, date: date, onLeagueResult: onLeagueResult)
             var byIndex = Dictionary(uniqueKeysWithValues: results.map { ($0.0, $0) })
             for item in retried {
-                // Keep the best incomplete attempt for its failure details; never publish
-                // its partial matches as a successful league partition.
-                // Prefer complete results; otherwise retain the attempt with more mapped matches.
                 if let previous = byIndex[item.0] {
                     if previous.1 != nil && item.1 == nil { continue }
                     if let oldResult = previous.1, let newResult = item.1,
-                       !newResult.isComplete, oldResult.matches.count > newResult.matches.count {
+                       !oldResult.isComplete, !newResult.isComplete {
+                        byIndex[item.0] = (
+                            item.0,
+                            Self.mergingIncompleteAttempts(oldResult, newResult),
+                            nil
+                        )
+                        continue
+                    }
+                    if let oldResult = previous.1, oldResult.isComplete,
+                       item.1?.isComplete != true {
                         continue
                     }
                 }
@@ -269,6 +275,43 @@ final class ESPNFootballService: Sendable {
               let end = message[marker.upperBound...].firstIndex(of: ")"),
               let status = Int(message[marker.upperBound..<end]) else { return true }
         return status == 408 || status >= 500
+    }
+
+    /// A retry may succeed for a different UTC date than the first attempt.
+    /// Combine date partitions across attempts instead of discarding one usable half.
+    private static func mergingIncompleteAttempts(
+        _ first: FootballLeagueScoreboardResult,
+        _ second: FootballLeagueScoreboardResult
+    ) -> FootballLeagueScoreboardResult {
+        let successfulDateKeys = first.successfulDateKeys.union(second.successfulDateKeys)
+        let failedDateKeys = first.failedDateKeys.intersection(second.failedDateKeys)
+        var matchesByID: [String: FootballLiveMatch] = [:]
+        for match in first.matches + second.matches {
+            if let current = matchesByID[match.id] {
+                matchesByID[match.id] = preferredSnapshot(current, match)
+            } else {
+                matchesByID[match.id] = match
+            }
+        }
+        let matches = Array(matchesByID.values)
+        let metadata = first.responseMetadata + second.responseMetadata
+        if failedDateKeys.isEmpty {
+            return .success(
+                matches,
+                responseMetadata: metadata,
+                successfulDateKeys: successfulDateKeys
+            )
+        }
+        let reasons = [first.failureMessage, second.failureMessage].compactMap { $0 }
+        let retryAt = [first.retryNotBefore, second.retryNotBefore].compactMap { $0 }.max()
+        return .incomplete(
+            matches,
+            reason: reasons.joined(separator: "; "),
+            retryNotBefore: retryAt,
+            responseMetadata: metadata,
+            successfulDateKeys: successfulDateKeys,
+            failedDateKeys: failedDateKeys
+        )
     }
 
     private static func preferredSnapshot(_ lhs: FootballLiveMatch, _ rhs: FootballLiveMatch) -> FootballLiveMatch {
