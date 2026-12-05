@@ -259,7 +259,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
             // the occupied slot to the next queued ESPN request.
             if let http = response.1 as? HTTPURLResponse, http.statusCode == 429 {
                 let retryAt = http.value(forHTTPHeaderField: "Retry-After")
-                    .flatMap(Self.retryDate)
+                    .flatMap { Self.retryDate($0) }
                     ?? Date().addingTimeInterval(30)
                 await Self.requestLimiter.deferRequests(until: retryAt)
             }
@@ -1028,7 +1028,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
             }
             if http.statusCode == 429 {
                 let retryAt = http.value(forHTTPHeaderField: "Retry-After")
-                    .flatMap(Self.retryDate)
+                    .flatMap { Self.retryDate($0) }
                     ?? Date().addingTimeInterval(30)
                 // performRequest() already publishes the shared 429 deadline and lowers the global budget.
                 let delay = retryAt.timeIntervalSinceNow
