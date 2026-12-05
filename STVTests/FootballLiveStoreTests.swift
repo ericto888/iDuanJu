@@ -32,6 +32,7 @@ final class FootballLiveStoreTests: XCTestCase {
         ))
     }
 
+    @MainActor
     func testKickoffRescheduleCountsAsMeaningfulEventProgress() {
         var current = makeMatch("rescheduled", state: .scheduled)
         current.kickoffAt = Date(timeIntervalSince1970: 1_800_000_000)
@@ -76,6 +77,7 @@ final class FootballLiveStoreTests: XCTestCase {
         XCTAssertEqual(calls, 1)
     }
 
+    @MainActor
     func testLeaguePollingJitterIsDeterministicAndDoesNotDelayDeadline() {
         let first = FootballLiveScheduler.jitteredDelay(45, leagueSlug: "eng.1")
         let second = FootballLiveScheduler.jitteredDelay(45, leagueSlug: "eng.1")
@@ -85,6 +87,7 @@ final class FootballLiveStoreTests: XCTestCase {
         XCTAssertGreaterThan(first, 39.999)
     }
 
+    @MainActor
     func testSnapshotFailureVisibilityExpiresAfterFifteenMinutes() {
         let failedAt = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -98,6 +101,7 @@ final class FootballLiveStoreTests: XCTestCase {
         ))
     }
 
+    @MainActor
     func testSnapshotFailureBackoffGrowsAndCaps() {
         XCTAssertEqual(FootballLiveStore.snapshotFailureBackoff(for: 1), 120)
         XCTAssertEqual(FootballLiveStore.snapshotFailureBackoff(for: 2), 240)
@@ -105,6 +109,7 @@ final class FootballLiveStoreTests: XCTestCase {
         XCTAssertEqual(FootballLiveStore.snapshotFailureBackoff(for: 8), 900)
     }
 
+    @MainActor
     func testSnapshotFailureCleanupIsScopedToSuccessfulLeague() {
         let failures: Set<String> = ["eng.1#event-a", "eng.1#event-b", "esp.1#event-c"]
 
