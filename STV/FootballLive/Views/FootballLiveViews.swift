@@ -556,15 +556,17 @@ struct FootballLiveHomeView: View {
                         // 最近一次刷新失败且手里还有旧数据时明确告知，
                         // 否则失败是静默的，用户会以为“下拉也不更新”而只能重启 App。
                         // 点击重新获取全部选中联赛的 Scoreboard；纠偏请求仍只针对异常比赛。
-                        if store.isStale {
+                        if store.scheduleStale || store.liveSnapshotStale {
                             Button {
-                                // 失败恢复同样走完整联赛 Scoreboard 主链路。
+                                // 失败恢复优先重新获取完整联赛 Scoreboard；成功后按联赛作用域清理旧 Snapshot 失败。
                                 Task { await store.load(leagueSlugs: selectedSlugs, date: queryDate, forceRefresh: true, userInitiated: true) }
                             } label: {
                                 HStack(spacing: 5) {
                                     Image(systemName: "wifi.exclamationmark")
                                         .font(.caption2.weight(.semibold))
-                                    Text("部分比赛数据更新失败，点击重试")
+                                    Text(store.scheduleStale
+                                         ? "部分联赛赛程更新失败，点击重试"
+                                         : "个别比赛纠偏暂不可用，仍显示联赛数据")
                                         .font(.caption2)
                                 }
                                 .foregroundStyle(Color.red.opacity(0.7))
@@ -604,8 +606,11 @@ struct FootballLiveHomeView: View {
                         if let error = store.lastError {
                             Text("部分赛事数据暂不可用：\(error)").font(.footnote).foregroundStyle(STVTheme.tertiary)
                         }
-                        if store.isStale {
-                            Label("当前显示缓存数据，正在尝试更新", systemImage: "clock.arrow.circlepath")
+                        if store.scheduleStale {
+                            Label("部分联赛暂时保留上次有效赛程数据", systemImage: "clock.arrow.circlepath")
+                                .font(.footnote).foregroundStyle(STVTheme.tertiary)
+                        } else if store.liveSnapshotStale {
+                            Label("个别比赛纠偏失败，联赛比分主数据仍可用", systemImage: "clock.arrow.circlepath")
                                 .font(.footnote).foregroundStyle(STVTheme.tertiary)
                         }
                     }
