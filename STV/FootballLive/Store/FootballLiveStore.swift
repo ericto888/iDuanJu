@@ -469,7 +469,7 @@ final class FootballLiveStore: ObservableObject {
             if generation == requestGeneration, activeCacheKey == key, datePartitionRefreshCount == 0 {
                 // Multiple due UTC dates may refresh concurrently; only the final waiter
                 // clears the shared loading state for this generation.
-
+                isLoading = false
             }
         }
         datePartitionRefreshCount += 1
