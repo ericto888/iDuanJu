@@ -757,7 +757,12 @@ final class FootballLiveStore: ObservableObject {
             recordLiveProgressObservations(incoming: accepted, previous: previousMatches, now: Date())
             let activeLiveIDs = Set(matches.filter(\.isLiveLike).map(\.id))
             lastMeaningfulChangeAt = lastMeaningfulChangeAt.filter { activeLiveIDs.contains($0.key) }
-            lastLiveSnapshotAttemptAt = lastLiveSnapshotAttemptAt.filter { activeLiveIDs.contains($0.key) }
+            // Keep the correction cooldown for scheduled fixtures whose kickoff has
+            // passed; they remain Scheduled in ESPN until the correction succeeds.
+            let retainedMatchIDs = Set(matches.map(\.id))
+            lastLiveSnapshotAttemptAt = lastLiveSnapshotAttemptAt.filter {
+                retainedMatchIDs.contains($0.key) && Date().timeIntervalSince($0.value) < 4 * 3600
+            }
             for updated in merged { recordFinishObservation(updated) }
             let mergedIDs = Set(merged.map(\.id))
             matchUpdateRevisions = matchUpdateRevisions.filter { mergedIDs.contains($0.key) }
