@@ -283,7 +283,7 @@ final class ESPNFootballService: Sendable {
                         let slug = slugs[slugIndex]
                         let key = "\(scopeID)|\(slug)|\(dateKey)"
                         let outcome = await coalescer.fetch(key: key) {
-                            let item = await Self.fetchLeague(provider: provider, index: slugIndex, slug: slug, date: date)
+                            let item = await Self.fetchLeague(provider: provider, index: slugIndex, slug: slug, date: date, refreshID: refreshID)
                             return (item.1, item.2)
                         }
                         guard !Task.isCancelled else { return (slugIndex, nil, "cancelled") }
