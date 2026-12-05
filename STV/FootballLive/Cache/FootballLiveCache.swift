@@ -14,6 +14,7 @@ struct FootballLiveCacheSnapshot: Codable {
     var expiresAt: Date
     var matches: [FootballLiveMatch]
     var datePartitionFailures: [String: FootballLiveDatePartitionFailureSnapshot]? = nil
+    var datePartitionSuccessAt: [String: Date]? = nil
 }
 
 private struct FootballLiveDetailCacheSnapshot: Codable {
@@ -31,6 +32,7 @@ struct FootballLiveCacheEntry: Sendable {
     let expiresAt: Date
     let isStale: Bool
     let datePartitionFailures: [String: FootballLiveDatePartitionFailureSnapshot]
+    let datePartitionSuccessAt: [String: Date]
 }
 
 actor FootballLiveCache {
@@ -75,7 +77,8 @@ actor FootballLiveCache {
         return FootballLiveCacheEntry(
             matches: snapshot.matches, savedAt: snapshot.savedAt,
             expiresAt: snapshot.expiresAt, isStale: now >= snapshot.expiresAt,
-            datePartitionFailures: snapshot.datePartitionFailures ?? [:]
+            datePartitionFailures: snapshot.datePartitionFailures ?? [:],
+            datePartitionSuccessAt: snapshot.datePartitionSuccessAt ?? [:]
         )
     }
 
@@ -85,6 +88,7 @@ actor FootballLiveCache {
         cacheKey: String,
         ttl: TimeInterval,
         datePartitionFailures: [String: FootballLiveDatePartitionFailureSnapshot] = [:],
+        datePartitionSuccessAt: [String: Date] = [:],
         now: Date = Date()
     ) {
         // Actor serialization alone does not guarantee that an older request reaches
@@ -103,7 +107,8 @@ actor FootballLiveCache {
         let snapshot = FootballLiveCacheSnapshot(
             schemaVersion: schemaVersion, providerID: providerID, cacheKey: cacheKey,
             savedAt: now, expiresAt: now.addingTimeInterval(max(0, ttl)), matches: matches,
-            datePartitionFailures: datePartitionFailures
+            datePartitionFailures: datePartitionFailures,
+            datePartitionSuccessAt: datePartitionSuccessAt
         )
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         writeData(data, providerID: providerID, cacheKey: cacheKey, kind: "scoreboard")
