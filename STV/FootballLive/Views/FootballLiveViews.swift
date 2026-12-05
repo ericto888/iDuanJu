@@ -253,6 +253,9 @@ struct FootballLiveHomeView: View {
     /// 左右滑切日期时排除的手势起点区域（联赛/分类/日期条三行，global→滚动坐标系）。
     @State private var swipeExclusionRows: [String: CGRect] = [:]
     @State private var selectedDate = Calendar.current.startOfDay(for: Date())
+    /// Keep the home date pinned to "today" across local midnight and device timezone changes.
+    @State private var selectedDateFollowsToday = true
+    @State private var observedTimeZoneIdentifier = TimeZone.autoupdatingCurrent.identifier
     @State private var datePickerDraft = Calendar.current.startOfDay(for: Date())
     /// 日期条固定的五天窗口基准；按住拖动选择时不随选中日期跳动。
     @State private var dateStripAnchor = Calendar.current.startOfDay(for: Date())
@@ -649,7 +652,33 @@ struct FootballLiveHomeView: View {
         }
         .task {
             while !Task.isCancelled {
-                displayNow = Date()
+                let now = Date()
+                displayNow = now
+
+                let currentTimeZoneIdentifier = TimeZone.autoupdatingCurrent.identifier
+                let timeZoneChanged = currentTimeZoneIdentifier != observedTimeZoneIdentifier
+                let localDayChanged = selectedDateFollowsToday && !Calendar.current.isDate(selectedDate, inSameDayAs: now)
+                if timeZoneChanged || localDayChanged {
+                    observedTimeZoneIdentifier = currentTimeZoneIdentifier
+                    if selectedDateFollowsToday {
+                        let today = Calendar.current.startOfDay(for: now)
+                        selectedDate = today
+                        dateStripAnchor = today
+                    }
+                    // A timezone change alters which UTC scoreboard dates cover the
+                    // selected local day, even if its YYYYMMDD label happens to match.
+                    let slugs = selectedSlugs
+                    let date = queryDate
+                    scheduler.configure(leagueSlugs: slugs, date: date)
+                    Task {
+                        await store.load(
+                            leagueSlugs: slugs,
+                            date: date,
+                            forceRefresh: true
+                        )
+                    }
+                }
+
                 do {
                     try await Task.sleep(nanoseconds: 1_000_000_000)
                 } catch {
@@ -731,7 +760,10 @@ struct FootballLiveHomeView: View {
             }
         }
         .onChange(of: selectedLeague) { _ in reloadSelection() }
-        .onChange(of: selectedDate) { _ in reloadSelection() }
+        .onChange(of: selectedDate) {
+            selectedDateFollowsToday = Calendar.current.isDateInToday(selectedDate)
+            reloadSelection()
+        }
         .onChange(of: enabledLeagueSlugs) { _ in
             if selectedLeague != "all", !leagues.contains(where: { $0.slug == selectedLeague }) {
                 selectedLeague = "all"
