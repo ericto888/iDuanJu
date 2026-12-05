@@ -485,7 +485,7 @@ final class FootballLiveStore: ObservableObject {
             try Task.checkCancellation()
             guard generation == requestGeneration, activeCacheKey == key else { return }
             if !result.responseMetadata.isEmpty {
-                responseMetadataByLeague[leagueSlug] = Array((responseMetadataByLeague[leagueSlug] ?? []).suffix(50) + result.responseMetadata).suffix(50)
+                responseMetadataByLeague[leagueSlug] = Array((Array((responseMetadataByLeague[leagueSlug] ?? []).suffix(50)) + result.responseMetadata).suffix(50))
             }
             guard result.isComplete, result.successfulDateKeys.contains(utcDateKey) else {
                 let old = datePartitionFailures[requestKey]?.failureStreak ?? 0
