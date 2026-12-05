@@ -634,9 +634,15 @@ struct FootballLiveHomeView: View {
                     }
             )
             .refreshable {
-                // 赛程列表首次加载后基本稳定；下拉刷新更新当前直播比赛，以及进入开球窗口但仍显示未开始的比赛，
-                // 不重复下载当天全部联赛赛程。
-                await store.refreshLiveMatches(leagueSlugs: selectedSlugs, force: true, userInitiated: true)
+                // 首页手动刷新必须覆盖当前选择范围内的所有联赛完整赛程，
+                // 包括新增、改期和此前缺失的比赛；Snapshot 仅在 Scoreboard 合并后纠偏。
+                await store.load(
+                    leagueSlugs: selectedSlugs,
+                    date: queryDate,
+                    forceRefresh: true,
+                    userInitiated: true
+                )
+                await store.refreshLiveMatches(leagueSlugs: selectedSlugs, force: true)
             }
 
             homeFixedHeader
