@@ -1206,6 +1206,38 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertTrue(recorded[0].2.isEmpty)
     }
 
+    func testServicePublishesFastLeagueBeforeSlowerLeagueFinishes() async throws {
+        actor CallbackRecorder {
+            private var slugs: [String] = []
+            func record(_ slug: String) { slugs.append(slug) }
+            func snapshot() -> [String] { slugs }
+        }
+        struct DelayedStub: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding {
+            func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] { [] }
+            func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult {
+                if leagueSlug == "esp.1" {
+                    try await Task.sleep(nanoseconds: 1_200_000_000)
+                }
+                return .success([])
+            }
+        }
+
+        let recorder = CallbackRecorder()
+        let service = ESPNFootballService(provider: DelayedStub())
+        let task = Task {
+            try await service.fetchScoreboards(
+                leagueSlugs: ["eng.1", "esp.1"],
+                onLeagueResult: { slug, _, _ in await recorder.record(slug) }
+            )
+        }
+
+        try await Task.sleep(nanoseconds: 150_000_000)
+        let earlyCallbacks = await recorder.snapshot()
+        XCTAssertEqual(earlyCallbacks, ["eng.1"])
+        _ = try await task.value
+        XCTAssertEqual(await recorder.snapshot(), ["eng.1", "esp.1"])
+    }
+
     func testRetryCombinesComplementarySuccessfulUTCDatePartitions() async throws {
         actor AttemptCounter {
             private var count = 0
