@@ -231,21 +231,23 @@ final class FootballLiveStore: ObservableObject {
     private func localizedTeamNames(in incoming: [FootballLiveMatch]) async -> [FootballLiveMatch] {
         let teams = incoming.flatMap { [$0.homeTeam, $0.awayTeam] }
         let names = await FootballLiveJSProvider.localizeTeams(teams)
-        let existingByTeamID = Dictionary(
-            matches.flatMap { [$0.homeTeam, $0.awayTeam] }.map { ($0.id, $0.pluginChineseName) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        var existingByTeamID: [String: String] = [:]
+        for team in matches.flatMap({ [$0.homeTeam, $0.awayTeam] }) {
+            if let chinese = team.pluginChineseName {
+                existingByTeamID[team.id] = chinese
+            }
+        }
         return incoming.map { original in
             var match = original
             if let chinese = names[match.homeTeam.id] {
                 match.homeTeam.pluginChineseName = chinese
             } else if match.homeTeam.pluginChineseName == nil {
-                match.homeTeam.pluginChineseName = existingByTeamID[match.homeTeam.id] ?? nil
+                match.homeTeam.pluginChineseName = existingByTeamID[match.homeTeam.id]
             }
             if let chinese = names[match.awayTeam.id] {
                 match.awayTeam.pluginChineseName = chinese
             } else if match.awayTeam.pluginChineseName == nil {
-                match.awayTeam.pluginChineseName = existingByTeamID[match.awayTeam.id] ?? nil
+                match.awayTeam.pluginChineseName = existingByTeamID[match.awayTeam.id]
             }
             return match
         }
