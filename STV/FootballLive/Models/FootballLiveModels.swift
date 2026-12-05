@@ -116,6 +116,13 @@ extension FootballLiveMatch {
         return .live
     }
 
+    /// ESPN 仍返回 scheduled、但本地开球宽限已过时，属于“已开球、等待上游确认”，不应冒充已确认直播。
+    func isAwaitingUpstreamConfirmation(now: Date = Date()) -> Bool {
+        guard state == .scheduled, let kickoffAt else { return false }
+        let elapsed = now.timeIntervalSince(kickoffAt)
+        return elapsed >= 30 && elapsed <= 4 * 3600
+    }
+
     /// 事实口径的“已开始未结束”（含中场、加时、点球）。展示判定请用 `displayState()`。
     var isLiveLike: Bool {
         [.live, .halftime, .extraTime, .penalties].contains(state)
