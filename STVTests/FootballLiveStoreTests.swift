@@ -219,8 +219,8 @@ final class FootballLiveStoreTests: XCTestCase {
     @MainActor
     func testCacheKeyAndRefreshIntervalsReflectMatchState() {
         XCTAssertEqual(FootballLiveStore.makeCacheKey(slugs: ["esp.1", "eng.1", "eng.1"], date: nil), "eng.1,esp.1|all")
-        XCTAssertEqual(FootballLiveStore.cacheTTL(for: [makeMatch("live")]), 15)
-        XCTAssertEqual(FootballLiveStore.cacheTTL(for: [makeMatch("scheduled", state: .scheduled)]), 180)
+        XCTAssertEqual(FootballLiveStore.cacheTTL(for: [makeMatch("live")]), 86_400)
+        XCTAssertEqual(FootballLiveStore.cacheTTL(for: [makeMatch("scheduled", state: .scheduled)]), 86_400)
         XCTAssertEqual(FootballLiveScheduler.refreshInterval(for: [makeMatch("extra", state: .extraTime)]), 10)
         XCTAssertEqual(FootballLiveScheduler.refreshInterval(for: [makeMatch("live")]), 20)
         XCTAssertEqual(FootballLiveScheduler.refreshInterval(for: [makeMatch("half", state: .halftime)]), 45)
@@ -244,7 +244,7 @@ final class FootballLiveStoreTests: XCTestCase {
 
         var upcoming = makeMatch("upcoming", state: .scheduled)
         upcoming.kickoffAt = now.addingTimeInterval(2 * 60 * 60)
-        XCTAssertEqual(FootballLiveScheduler.refreshInterval(for: [upcoming], now: now), 180)
+        XCTAssertEqual(FootballLiveScheduler.refreshInterval(for: [upcoming], now: now), 1_800)
     }
 
     @MainActor
@@ -258,26 +258,26 @@ final class FootballLiveStoreTests: XCTestCase {
         // 开球还远：沿用基础间隔（未开始最长 180s），不提前拉快轮询。
         XCTAssertEqual(
             FootballLiveScheduler.delayCappedToNextKickoff(
-                in: [scheduledIn(2 * 60 * 60)], baseDelay: 180, now: now
-            ), 180
+                in: [scheduledIn(2 * 60 * 60)], baseDelay: 1_800, now: now
+            ), 1_800
         )
         // 开球在 70s 后：休眠截断为开球 +10s，开球后立即纠正“未开始”卡片。
         XCTAssertEqual(
             FootballLiveScheduler.delayCappedToNextKickoff(
-                in: [scheduledIn(70)], baseDelay: 180, now: now
+                in: [scheduledIn(70)], baseDelay: 1_800, now: now
             ), 80
         )
         // 开球就在眼前：至少再睡 10s，醒来时 ESPN 通常已给出直播状态。
         XCTAssertEqual(
             FootballLiveScheduler.delayCappedToNextKickoff(
-                in: [scheduledIn(3)], baseDelay: 180, now: now
-            ), 10
+                in: [scheduledIn(3)], baseDelay: 1_800, now: now
+            ), 13
         )
         // 刚过开球、展示态仍未切换：在开球 +2 分钟（切换点）醒来一次（+5s 余量）。
         XCTAssertEqual(
             FootballLiveScheduler.delayCappedToNextKickoff(
-                in: [scheduledIn(-10)], baseDelay: 180, now: now
-            ), 115
+                in: [scheduledIn(-10)], baseDelay: 1_800, now: now
+            ), 25
         )
         // 已过展示态切换点：不再额外截断，沿用基础间隔。
         XCTAssertEqual(
