@@ -66,6 +66,15 @@ final class FootballLiveScheduler {
                 // that prevents configure() from restarting polling later.
                 if !Task.isCancelled { self?.loopTask = nil }
             }
+            // Date/league scrubbing can emit many intermediate selections. Keep the
+            // last query only; Store.activate has already switched the visible snapshot.
+            do {
+                try await Task.sleep(nanoseconds: 250_000_000)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, self?.isVisible == true, self?.isForeground == true else { return }
+
             // Activation restores the latest snapshot immediately and lets the Store
             // revalidate only stale, active/live-window, or failed date partitions.
             await store.load(leagueSlugs: slugs, date: selectedDate, forceRefresh: false)
