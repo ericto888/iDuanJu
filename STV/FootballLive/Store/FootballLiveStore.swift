@@ -102,6 +102,9 @@ final class FootballLiveStore: ObservableObject {
     private var matchUpdateRevisions: [String: UInt64] = [:]
     private var refreshTask: Task<Void, Never>?
     private var refreshTaskCacheKey: String?
+    private var initialBatchPublicationKey: String?
+    private var stagedInitialBatchMatches: [FootballLiveMatch]?
+    private var initialBatchPublishTask: Task<Void, Never>?
     private var refreshFollowUpRequested = false
     private var detailTasks: [String: Task<Void, Never>] = [:]
     private var detailTaskTokens: [String: UUID] = [:]
@@ -512,6 +515,13 @@ final class FootballLiveStore: ObservableObject {
 
         isLoading = true
         lastError = nil
+        let batchInitialResults = matches.isEmpty
+        if batchInitialResults {
+            initialBatchPublicationKey = key
+            stagedInitialBatchMatches = matches
+            initialBatchPublishTask?.cancel()
+            initialBatchPublishTask = nil
+        }
         let service = self.service
         let task = Task { [weak self] in
             do {
@@ -528,7 +538,8 @@ final class FootballLiveStore: ObservableObject {
                             requestGeneration: requestGeneration,
                             date: date,
                             refreshID: refreshID,
-                            revisionsAtRequestStart: matchRevisionsAtRequestStart
+                            revisionsAtRequestStart: matchRevisionsAtRequestStart,
+                            batchInitialPublication: batchInitialResults
                         )
                     }
                 )
@@ -538,6 +549,9 @@ final class FootballLiveStore: ObservableObject {
                 // UTC-date partitions. Do not re-apply the aggregate batch here: doing so
                 // would reintroduce old fixtures from a failed date into a successful date.
                 let now = Date()
+                if batchInitialResults {
+                    self.finishInitialBatchPublication(key: key, requestGeneration: requestGeneration)
+                }
                 self.lastReceivedAt = now
                 self.failedLeagueSlugs = fetched.failedLeagueSlugs
                 self.leagueFailureMessages = fetched.failureMessages
@@ -559,6 +573,9 @@ final class FootballLiveStore: ObservableObject {
                 await self.writeCacheSnapshot(matches: self.matches, cacheKey: key,
                                                ttl: Self.cacheTTL(for: self.matches), now: now)
             } catch is CancellationError {
+                if let self, batchInitialResults, self.generation == requestGeneration, self.activeCacheKey == key {
+                    self.finishInitialBatchPublication(key: key, requestGeneration: requestGeneration)
+                }
                 // Superseded request.
             } catch {
                 guard let self, self.generation == requestGeneration else { return }
@@ -1004,16 +1021,17 @@ final class FootballLiveStore: ObservableObject {
             return
         }
 
+        let workingMatches = stagedInitialBatchMatches ?? matches
         let incoming = result.matches.filter { $0.leagueSlug == leagueSlug }
         let preserved = Self.preservingNewerFixtureUpdates(
             incoming,
-            current: matches,
+            current: workingMatches,
             revisionsAtRequestStart: revisionsAtRequestStart,
             revisionsNow: matchUpdateRevisions
         )
         let accepted = preserved.compactMap { candidate -> FootballLiveMatch? in
             guard candidate.leagueSlug == leagueSlug else { return nil }
-            guard let current = match(id: candidate.id) else { return candidate }
+            guard let current = workingMatches.first(where: { $0.id == candidate.id }) else { return candidate }
             guard !Self.isStale(
                 state: candidate.state,
                 periodNumber: candidate.periodNumber,
@@ -1026,7 +1044,7 @@ final class FootballLiveStore: ObservableObject {
 
         // Only an unpartitioned all-date response replaces the whole league. A complete
         // local-day response still replaces only its successful UTC-date partitions.
-        let previous = matches
+        let previous = workingMatches
         let replacedPrevious = previous.filter { match in
             guard match.leagueSlug == leagueSlug else { return false }
             if replacesWholeLeague { return true }
@@ -1047,19 +1065,24 @@ final class FootballLiveStore: ObservableObject {
         print("[FootballLive][Store] refreshID=\(diagnosticRefreshID) league=\(leagueSlug) dates=\(result.successfulDateKeys.sorted().joined(separator: ",")) added=\(addedCount) updated=\(updatedCount) removed=\(removedCount) total=\(accepted.count)")
         let merged = Self.mergingLeagueDatePartitions(
             accepted: accepted,
-            current: matches,
+            current: workingMatches,
             leagueSlug: leagueSlug,
             successfulDateKeys: result.successfulDateKeys,
             replaceWholeLeague: replacesWholeLeague
         )
-        matches = Self.recordingFinishObservation(
+        let publishedCandidate = Self.recordingFinishObservation(
             merged,
             previous: previous,
             known: finishObservations
         ).sorted(by: Self.isOrderedBefore)
+        if initialBatchPublicationKey == key {
+            stagedInitialBatchMatches = publishedCandidate
+        } else {
+            matches = publishedCandidate
+        }
         recordLiveProgressObservations(incoming: accepted, previous: previous)
-        for updated in matches { recordFinishObservation(updated) }
-        let retainedIDs = Set(matches.map(\.id))
+        for updated in publishedCandidate { recordFinishObservation(updated) }
+        let retainedIDs = Set(publishedCandidate.map(\.id))
         matchUpdateRevisions = matchUpdateRevisions.filter { retainedIDs.contains($0.key) }
         eventRefreshStates = eventRefreshStates.filter { id, state in
             retainedIDs.contains(id) &&
@@ -1109,7 +1132,8 @@ final class FootballLiveStore: ObservableObject {
         requestGeneration: UInt64,
         date: Date?,
         refreshID: String,
-        revisionsAtRequestStart: [String: UInt64]
+        revisionsAtRequestStart: [String: UInt64],
+        batchInitialPublication: Bool = false
     ) async {
         applyLeagueRefresh(
             result,
@@ -1122,16 +1146,42 @@ final class FootballLiveStore: ObservableObject {
             revisionsAtRequestStart: revisionsAtRequestStart
         )
         guard generation == requestGeneration, activeCacheKey == key else { return }
+        if batchInitialPublication {
+            scheduleInitialBatchPublication(key: key, requestGeneration: requestGeneration)
+        }
         let now = Date()
+        let snapshotMatches = stagedInitialBatchMatches ?? matches
         storeMemorySnapshot(
-            matches, key: key, savedAt: now,
+            snapshotMatches, key: key, savedAt: now,
             failedLeagueSlugs: failedLeagueSlugs,
             retryNotBeforeByLeague: leagueRetryNotBefore
         )
         await writeCacheSnapshot(
-            matches: matches, cacheKey: key,
-            ttl: Self.cacheTTL(for: matches), now: now
+            matches: snapshotMatches, cacheKey: key,
+            ttl: Self.cacheTTL(for: snapshotMatches), now: now
         )
+    }
+
+    private func scheduleInitialBatchPublication(key: String, requestGeneration: UInt64) {
+        guard initialBatchPublicationKey == key else { return }
+        initialBatchPublishTask?.cancel()
+        initialBatchPublishTask = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 300_000_000) } catch { return }
+            guard let self, self.generation == requestGeneration,
+                  self.activeCacheKey == key, self.initialBatchPublicationKey == key else { return }
+            if let staged = self.stagedInitialBatchMatches { self.matches = staged }
+            self.initialBatchPublishTask = nil
+        }
+    }
+
+    private func finishInitialBatchPublication(key: String, requestGeneration: UInt64) {
+        guard generation == requestGeneration, activeCacheKey == key,
+              initialBatchPublicationKey == key else { return }
+        initialBatchPublishTask?.cancel()
+        initialBatchPublishTask = nil
+        if let staged = stagedInitialBatchMatches { matches = staged }
+        initialBatchPublicationKey = nil
+        stagedInitialBatchMatches = nil
     }
 
     func activate(leagueSlugs: [String], date: Date? = nil) {
