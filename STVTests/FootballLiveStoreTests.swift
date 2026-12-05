@@ -32,6 +32,16 @@ final class FootballLiveStoreTests: XCTestCase {
         ))
     }
 
+    func testDelayedKickoffIsAwaitingConfirmationNotConfirmedLive() {
+        var match = makeMatch("awaiting", state: .scheduled)
+        let kickoff = Date(timeIntervalSince1970: 1_800_000_000)
+        match.kickoffAt = kickoff
+
+        XCTAssertTrue(match.isAwaitingUpstreamConfirmation(now: kickoff.addingTimeInterval(30)))
+        XCTAssertEqual(match.displayState(now: kickoff.addingTimeInterval(30)), .live)
+        XCTAssertFalse(match.isAwaitingUpstreamConfirmation(now: kickoff.addingTimeInterval(4 * 3600 + 1)))
+    }
+
     func testOverlappingScoreboardCallsCoalescePerLeagueAndDate() async throws {
         actor Counter {
             private(set) var calls = 0
