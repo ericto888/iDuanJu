@@ -84,6 +84,8 @@ final class FootballLiveStore: ObservableObject {
     private var matchRefreshTasks: [String: Task<Void, Never>] = [:]
     /// Event snapshots that most recently failed; keyed by league + event.
     private var liveSnapshotFailures: Set<String> = []
+    private var liveSnapshotFailureAt: [String: Date] = [:]
+    private let snapshotFailureVisibilityLifetime: TimeInterval = 15 * 60
     private enum EventObservationSource {
         case scoreboard
         case snapshot
@@ -115,9 +117,13 @@ final class FootballLiveStore: ObservableObject {
     var retryNotBefore: Date? { leagueRetryNotBefore.values.max() }
     var failedLeagueSlugsForScheduling: Set<String> { failedLeagueSlugs }
     var failedLiveSnapshotLeagueSlugs: Set<String> {
-        Set(matches.compactMap { match in
-            guard let slug = match.leagueSlug,
-                  liveSnapshotFailures.contains(Self.liveSnapshotFailureKey(leagueSlug: slug, eventID: match.providerEventID)) else { return nil }
+        let now = Date()
+        return Set(matches.compactMap { match in
+            guard let slug = match.leagueSlug else { return nil }
+            let key = Self.liveSnapshotFailureKey(leagueSlug: slug, eventID: match.providerEventID)
+            guard liveSnapshotFailures.contains(key),
+                  let failedAt = liveSnapshotFailureAt[key],
+                  now.timeIntervalSince(failedAt) < snapshotFailureVisibilityLifetime else { return nil }
             return slug
         })
     }
@@ -138,6 +144,8 @@ final class FootballLiveStore: ObservableObject {
             forLeagueSlug: leagueSlug,
             from: liveSnapshotFailures
         )
+        let prefix = "\(leagueSlug)#"
+        liveSnapshotFailureAt = liveSnapshotFailureAt.filter { !$0.key.hasPrefix(prefix) }
     }
 
     static func snapshotFailureBackoff(for failureStreak: Int) -> TimeInterval {
@@ -151,9 +159,20 @@ final class FootballLiveStore: ObservableObject {
 
     /// Keep the compatibility flag as the aggregate of independently tracked failure scopes.
     private func updateFreshnessState() {
+        let now = Date()
+        let expiredFailureKeys = liveSnapshotFailureAt.compactMap { key, failedAt in
+            now.timeIntervalSince(failedAt) >= snapshotFailureVisibilityLifetime ? key : nil
+        }
+        for key in expiredFailureKeys {
+            liveSnapshotFailureAt[key] = nil
+            liveSnapshotFailures.remove(key)
+        }
         scheduleStale = !failedLeagueSlugs.isEmpty
         liveSnapshotStale = !failedLiveSnapshotLeagueSlugs.isEmpty
         isStale = scheduleStale || liveSnapshotStale
+        if !scheduleStale, !liveSnapshotStale, lastError?.contains("单场纠偏失败") == true {
+            lastError = nil
+        }
     }
     func retryNotBefore(for leagueSlug: String) -> Date? { leagueRetryNotBefore[leagueSlug] }
     init(service: ESPNFootballService = ESPNFootballService(), cache: FootballLiveCache = FootballLiveCache()) {
@@ -170,7 +189,7 @@ final class FootballLiveStore: ObservableObject {
             refreshTask = nil
             refreshFollowUpRequested = false
             matches = []; matchUpdateRevisions.removeAll(); activeCacheKey = nil; lastReceivedAt = nil
-            failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; liveSnapshotFailures.removeAll(); lastError = nil; updateFreshnessState(); isLoading = false
+            failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; liveSnapshotFailures.removeAll(); liveSnapshotFailureAt.removeAll(); lastError = nil; updateFreshnessState(); isLoading = false
             return
         }
         let key = Self.makeCacheKey(slugs: slugs, date: date)
@@ -696,6 +715,7 @@ final class FootballLiveStore: ObservableObject {
             let snapshot = try await service.fetchMatchSnapshot(leagueSlug: leagueSlug, eventID: eventID)
             guard !Task.isCancelled else { return }
             liveSnapshotFailures.remove(failureKey)
+            liveSnapshotFailureAt[failureKey] = nil
             // 只更新当前查询里正在展示的比赛，避免把其他日期/联赛的数据写进活动快照。
             // 旧响应保护在 applySnapshot 内统一处理，不在这里丢弃合法的详情页刷新。
             let previousMatch = matches.first { $0.leagueSlug == leagueSlug && $0.providerEventID == snapshot.providerEventID }
@@ -738,6 +758,7 @@ final class FootballLiveStore: ObservableObject {
         } catch {
             // Keep the last confirmed data, but report this event failure to the scheduler/UI.
             liveSnapshotFailures.insert(failureKey)
+            liveSnapshotFailureAt[failureKey] = Date()
             if let match = matches.first(where: { $0.leagueSlug == leagueSlug && $0.providerEventID == eventID }) {
                 var state = eventRefreshStates[match.id] ?? EventRefreshState()
                 state.failureStreak += 1
@@ -745,7 +766,7 @@ final class FootballLiveStore: ObservableObject {
                 eventRefreshStates[match.id] = state
             }
             updateFreshnessState()
-            lastError = "部分直播比赛数据刷新失败，暂时保留上次有效数据。"
+            lastError = "个别比赛单场纠偏失败，暂时保留上次有效数据。"
         }
     }
 
