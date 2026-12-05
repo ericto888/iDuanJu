@@ -79,7 +79,7 @@ final class FootballLiveScheduler {
             for slug in slugs {
                 for utcDateKey in utcDateKeys {
                     let partitionMatches = store.matches.filter {
-                        $0.leagueSlug == slug && $0.kickoffAt.map(FootballLiveStore.utcDatePartitionKey(for:)) == utcDateKey
+                        $0.leagueSlug == slug && $0.kickoffAt.map { FootballLiveStore.utcDatePartitionKey(for: $0) } == utcDateKey
                     }
                     let stateKey = "\(slug)|\(utcDateKey)"
                     let failed = failedDateKeys.contains(stateKey) ||
