@@ -1298,7 +1298,12 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "=", with: "")
         let url = directory.appendingPathComponent(safe + ".json")
-        try JSONEncoder().encode(snapshot).write(to: url, options: .atomic)
+        var legacyJSON = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)) as? [String: Any]
+        )
+        legacyJSON.removeValue(forKey: "datePartitionFailures")
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyJSON)
+        try legacyData.write(to: url, options: .atomic)
 
         let cache = FootballLiveCache(directory: directory)
         let restored = await cache.read(providerID: "espn", cacheKey: cacheKey, now: now)
