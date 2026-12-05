@@ -3,6 +3,8 @@ import Foundation
 private actor ESPNRequestLimiter {
     private let limit: Int
     private let retryDeadlineKey = "football.live.espn.retryNotBefore"
+    private let requestRateKey = "football.live.espn.requestsPerMinute"
+    private let lastRateLimitKey = "football.live.espn.lastRateLimitAt"
     private let maximumRequestsPerMinute = 24.0
     private let minimumRequestsPerMinute = 6.0
     private let burstCapacity = 4.0
@@ -17,17 +19,23 @@ private actor ESPNRequestLimiter {
     init(limit: Int) {
         self.limit = max(1, limit)
         self.blockedUntil = UserDefaults.standard.object(forKey: retryDeadlineKey) as? Date
+        let storedRate = UserDefaults.standard.double(forKey: requestRateKey)
+        if storedRate > 0 {
+            self.requestsPerMinute = min(maximumRequestsPerMinute, max(minimumRequestsPerMinute, storedRate))
+        }
+        self.lastRateLimitAt = UserDefaults.standard.object(forKey: lastRateLimitKey) as? Date
     }
 
     /// Persist the upstream rate-limit window so an app restart cannot immediately
     /// reissue ESPN traffic before the server's Retry-After deadline.
     func deferRequests(until date: Date) {
-        if let current = blockedUntil, current >= date { return }
-        blockedUntil = date
+        blockedUntil = max(blockedUntil ?? .distantPast, date)
         lastRateLimitAt = Date()
         requestsPerMinute = max(minimumRequestsPerMinute, requestsPerMinute * 0.5)
         budgetTokens = min(budgetTokens, 1)
-        UserDefaults.standard.set(date, forKey: retryDeadlineKey)
+        UserDefaults.standard.set(blockedUntil, forKey: retryDeadlineKey)
+        UserDefaults.standard.set(requestsPerMinute, forKey: requestRateKey)
+        UserDefaults.standard.set(lastRateLimitAt, forKey: lastRateLimitKey)
     }
 
     /// A process-wide token bucket bounds all ESPN endpoints, not only scoreboard tasks.
@@ -50,6 +58,11 @@ private actor ESPNRequestLimiter {
             let elapsed = max(0, now.timeIntervalSince(lastBudgetRefillAt))
             if let lastRateLimitAt, now.timeIntervalSince(lastRateLimitAt) >= 60 {
                 requestsPerMinute = min(maximumRequestsPerMinute, requestsPerMinute + elapsed / 60 * 2)
+                UserDefaults.standard.set(requestsPerMinute, forKey: requestRateKey)
+                if requestsPerMinute >= maximumRequestsPerMinute {
+                    self.lastRateLimitAt = nil
+                    UserDefaults.standard.removeObject(forKey: lastRateLimitKey)
+                }
             }
             budgetTokens = min(
                 burstCapacity,
