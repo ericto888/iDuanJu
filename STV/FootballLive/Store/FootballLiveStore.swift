@@ -821,13 +821,6 @@ final class FootballLiveStore: ObservableObject {
             let previousMatches = matches
             let merged = Self.recordingFinishObservation(Array(mergedByID.values), previous: previousMatches, known: finishObservations)
             matches = merged.sorted(by: Self.isOrderedBefore)
-            if !successfulLeagueSlugs.isEmpty {
-                let recoveredKeys = Set(matches.compactMap { match -> String? in
-                    guard let slug = match.leagueSlug, successfulLeagueSlugs.contains(slug) else { return nil }
-                    return Self.liveSnapshotFailureKey(leagueSlug: slug, eventID: match.providerEventID)
-                })
-                liveSnapshotFailures.subtract(recoveredKeys)
-            }
             recordLiveProgressObservations(incoming: incoming, previous: previousMatches)
             // Keep event-level cooldown state for retained fixtures, including delayed kickoff fixtures.
             let retainedMatchIDs = Set(matches.map(\.id))
