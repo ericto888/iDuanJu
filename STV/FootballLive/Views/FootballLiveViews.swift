@@ -252,6 +252,9 @@ struct FootballLiveHomeView: View {
     /// 固定头仅保留标题行；联赛/分类/日期行随内容正常滚动，无收起状态。
     /// 左右滑切日期时排除的手势起点区域（联赛/分类/日期条三行，global→滚动坐标系）。
     @State private var swipeExclusionRows: [String: CGRect] = [:]
+    /// Native scroll identity keeps the first visible fixture anchored when score updates
+    /// insert/remove/reorder rows or move a match between lifecycle sections.
+    @State private var visibleMatchAnchorID: String?
     @State private var selectedDate = Calendar.current.startOfDay(for: Date())
     /// Keep the home date pinned to "today" across local midnight and device timezone changes.
     @State private var selectedDateFollowsToday = true
@@ -656,9 +659,12 @@ struct FootballLiveHomeView: View {
                             LazyVStack(spacing: 12) {
                                 ForEach(matchSections) { section in
                                     matchSectionTitle(section.title, count: section.matches.count, live: section.isLive)
-                                    ForEach(section.matches) { match in matchLink(match) }
+                                    ForEach(section.matches) { match in
+                                        matchLink(match).id("match:\(match.id)")
+                                    }
                                 }
                             }
+                            .scrollTargetLayout()
                         }
 
                         if let error = store.lastError {
@@ -680,6 +686,7 @@ struct FootballLiveHomeView: View {
             }
             .accessibilityIdentifier("football.home.scrollView")
             .coordinateSpace(name: "football.home.scroll")
+            .scrollPosition(id: $visibleMatchAnchorID, anchor: .top)
             .onPreferenceChange(FootballHomeRowFrameKey.self) { swipeExclusionRows = $0 }
             // 横向滑动：滑切日期（排除联赛/分类/日期条三行）+ 卡片误触屏蔽。
             .simultaneousGesture(
