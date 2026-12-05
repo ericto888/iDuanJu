@@ -791,11 +791,29 @@ final class FootballLiveStore: ObservableObject {
                 return
             }
             let incoming = result.matches.filter { $0.leagueSlug == leagueSlug }
-            let accepted = Self.preservingNewerFixtureUpdates(
+            let preserved = Self.preservingNewerFixtureUpdates(
                 incoming, current: matches,
                 revisionsAtRequestStart: revisionsAtStart,
                 revisionsNow: matchUpdateRevisions
             )
+            // Apply the same stale-response guard used by whole-league refreshes.
+            // Partition requests may overlap or return from a lagging ESPN cache;
+            // a lower state/period/clock must never roll back the visible fixture.
+            let accepted = preserved.compactMap { candidate -> FootballLiveMatch? in
+                guard let current = matches.first(where: { $0.id == candidate.id }) else {
+                    return candidate
+                }
+                guard !Self.isStale(
+                    state: candidate.state,
+                    periodNumber: candidate.periodNumber,
+                    elapsedSeconds: candidate.elapsedSeconds,
+                    receivedAt: candidate.receivedAt,
+                    against: current
+                ) else {
+                    return current
+                }
+                return current.mergingScoreboardUpdate(candidate)
+            }
             let previous = matches
             let previousPartition = previous.filter {
                 $0.leagueSlug == leagueSlug && $0.kickoffAt.map { Self.utcDatePartitionKey(for: $0) } == utcDateKey
