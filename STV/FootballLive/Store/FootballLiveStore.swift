@@ -17,7 +17,29 @@ final class FootballLiveStore: ObservableObject {
 
 #if DEBUG
     /// Deterministic scoreboard data for UI tests; never used in normal app launches.
-    private struct FootballLiveUITestFixtureProvider: FootballLiveScoreboardProviding {
+    private struct FootballLiveUITestFixtureProvider: FootballLiveScoreboardProviding, FootballLiveTraceableScoreboardProviding {
+        func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult {
+            .success(try await fetchScoreboard(leagueSlug: leagueSlug, date: date))
+        }
+
+        func fetchScoreboardResult(leagueSlug: String, date: Date?, refreshID: String) async throws -> FootballLeagueScoreboardResult {
+            .success(try await fetchScoreboard(leagueSlug: leagueSlug, date: date))
+        }
+
+        func fetchScoreboardResult(leagueSlug: String, utcDateKey: String) async throws -> FootballLeagueScoreboardResult {
+            .success(
+                try await fetchScoreboard(leagueSlug: leagueSlug, date: nil),
+                successfulDateKeys: [utcDateKey]
+            )
+        }
+
+        func fetchScoreboardResult(leagueSlug: String, utcDateKey: String, refreshID: String) async throws -> FootballLeagueScoreboardResult {
+            .success(
+                try await fetchScoreboard(leagueSlug: leagueSlug, date: nil),
+                successfulDateKeys: [utcDateKey]
+            )
+        }
+
         func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] {
             guard leagueSlug == "eng.1" else { return [] }
             let now = Date()
