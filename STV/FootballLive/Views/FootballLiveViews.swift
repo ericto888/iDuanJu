@@ -2020,9 +2020,6 @@ private struct FootballDetailScrollBounceConfigurator: UIViewRepresentable {
                     if scrollView.bounces != isBounceEnabled {
                         scrollView.bounces = isBounceEnabled
                     }
-                    if scrollView.alwaysBounceVertical != isBounceEnabled {
-                        scrollView.alwaysBounceVertical = isBounceEnabled
-                    }
                     return
                 }
                 ancestor = view.superview
