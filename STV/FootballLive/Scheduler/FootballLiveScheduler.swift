@@ -180,9 +180,9 @@ final class FootballLiveScheduler {
 
     /// UTC partitions intersecting one device-local calendar day. Calendar arithmetic,
     /// rather than adding 86,400 seconds, preserves 23/25-hour DST days.
-    private static func utcDateKeysCoveringLocalDate(_ date: Date) -> [String] {
+    static func utcDateKeysCoveringLocalDate(_ date: Date, timeZone: TimeZone = .autoupdatingCurrent) -> [String] {
         var localCalendar = Calendar(identifier: .gregorian)
-        localCalendar.timeZone = .autoupdatingCurrent
+        localCalendar.timeZone = timeZone
         let start = localCalendar.startOfDay(for: date)
         guard let end = localCalendar.date(byAdding: .day, value: 1, to: start) else { return [] }
         var utcCalendar = Calendar(identifier: .gregorian)
