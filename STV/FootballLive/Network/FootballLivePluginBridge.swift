@@ -135,7 +135,7 @@ enum FootballLivePluginBridge {
         return HGSeries(
             source: .plugin(pluginID),
             seriesId: "api:\(slug):\(match.providerEventID)",
-            title: "\(homeName) vs \(awayName)",
+            title: "\(match.homeTeam.displayName) vs \(match.awayTeam.displayName)",
             cover: "",
             orientation: "landscape",
             liveMatch: liveMatch
