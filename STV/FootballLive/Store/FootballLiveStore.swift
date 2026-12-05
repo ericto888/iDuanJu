@@ -234,7 +234,11 @@ final class FootballLiveStore: ObservableObject {
         })
     }
     func retryNotBefore(leagueSlug: String, utcDateKey: String) -> Date? {
-        datePartitionFailures[Self.datePartitionStateKey(leagueSlug: leagueSlug, utcDateKey: utcDateKey)]?.retryNotBefore
+        if let exact = datePartitionFailures[Self.datePartitionStateKey(leagueSlug: leagueSlug, utcDateKey: utcDateKey)] {
+            return exact.retryNotBefore
+        }
+        let hasDateFailures = datePartitionFailures.keys.contains { $0.hasPrefix("\(leagueSlug)|") }
+        return hasDateFailures ? nil : leagueRetryNotBefore[leagueSlug]
     }
     func datePartitionFailureStreak(leagueSlug: String, utcDateKey: String) -> Int {
         datePartitionFailures[Self.datePartitionStateKey(leagueSlug: leagueSlug, utcDateKey: utcDateKey)]?.failureStreak ?? 0
@@ -764,7 +768,15 @@ final class FootballLiveStore: ObservableObject {
         for dateKey in result.successfulDateKeys where dateKey != "all" {
             datePartitionFailures[Self.datePartitionStateKey(leagueSlug: leagueSlug, utcDateKey: dateKey)] = nil
         }
-        for dateKey in result.failedDateKeys where dateKey != "all" {
+        let failedDateKeysToRecord: Set<String>
+        if result.failedDateKeys.contains("all") || (!result.isComplete && result.failedDateKeys.isEmpty) {
+            failedDateKeysToRecord = Set(
+                date.map { ESPNFootballProvider.utcDaysCovering(localDate: $0).map { Self.utcDatePartitionKey(for: $0) } } ?? []
+            )
+        } else {
+            failedDateKeysToRecord = result.failedDateKeys
+        }
+        for dateKey in failedDateKeysToRecord where dateKey != "all" {
             let stateKey = Self.datePartitionStateKey(leagueSlug: leagueSlug, utcDateKey: dateKey)
             let streak = (datePartitionFailures[stateKey]?.failureStreak ?? 0) + 1
             datePartitionFailures[stateKey] = DatePartitionFailureState(
