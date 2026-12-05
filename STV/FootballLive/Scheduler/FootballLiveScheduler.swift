@@ -133,19 +133,41 @@ final class FootballLiveScheduler {
                 var dueSlugs = Set<String>()
                 for key in dueKeys {
                     let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
+                    if parts.count == 2 { dueSlugs.insert(parts[0]) }
+                }
+
+                // Keep the date-level work parallelism aligned with the ESPN Service's
+                // existing three-request budget instead of serializing every league.
+                var nextDueIndex = 0
+                while nextDueIndex < dueKeys.count, !Task.isCancelled {
+                    let batchEnd = min(nextDueIndex + 3, dueKeys.count)
+                    let batchKeys = Array(dueKeys[nextDueIndex..<batchEnd])
+                    nextDueIndex = batchEnd
+                    await withTaskGroup(of: Void.self) { group in
+                        for key in batchKeys {
+                            let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
+                            guard parts.count == 2 else { continue }
+                            let slug = parts[0], utcDateKey = parts[1]
+                            group.addTask {
+                                await store.refreshDatePartition(
+                                    leagueSlug: slug, utcDateKey: utcDateKey,
+                                    selectedLeagueSlugs: slugs, date: selectedDate
+                                )
+                            }
+                        }
+                        await group.waitForAll()
+                    }
+                }
+                guard !Task.isCancelled else { break }
+
+                for key in dueKeys {
+                    let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
                     guard parts.count == 2 else { continue }
                     let slug = parts[0], utcDateKey = parts[1]
-                    dueSlugs.insert(slug)
-                    await store.refreshDatePartition(
-                        leagueSlug: slug, utcDateKey: utcDateKey,
-                        selectedLeagueSlugs: slugs, date: selectedDate
-                    )
-                    guard !Task.isCancelled else { break }
                     let partitionMatches = store.matches.filter {
-                        $0.leagueSlug == slug && $0.kickoffAt.map(FootballLiveStore.utcDatePartitionKey(for:)) == utcDateKey
+                        $0.leagueSlug == slug && $0.kickoffAt.map { FootballLiveStore.utcDatePartitionKey(for: $0) } == utcDateKey
                     }
-                    let stateKey = key
-                    var state = states[stateKey] ?? LeagueScheduleState(
+                    var state = states[key] ?? LeagueScheduleState(
                         nextDueAt: now, lastSuccessAt: nil, lastContentChangedAt: nil,
                         failureStreak: 0, contentFingerprint: Self.contentFingerprint(for: partitionMatches)
                     )
@@ -169,7 +191,7 @@ final class FootballLiveScheduler {
                             state.nextDueAt = .distantFuture
                         }
                     }
-                    states[stateKey] = state
+                    states[key] = state
                 }
                 if !dueSlugs.isEmpty {
                     await store.refreshLiveMatches(leagueSlugs: Array(dueSlugs))
