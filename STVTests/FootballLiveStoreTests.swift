@@ -1631,10 +1631,10 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertEqual(sharedWaiterCount, 2)
 
         first.cancel()
-        for _ in 0..<100 {
-            if await coalescer.waiterCount(for: "shared-request") == 1 { break }
-            await Task.yield()
-        }
+        // A cancelled waiter must return before the shared operation is released.
+        let firstOutcome = await first.value
+        XCTAssertEqual(firstOutcome.1, "cancelled")
+
         let remainingWaiterCount = await coalescer.waiterCount(for: "shared-request")
         let cancelledAfterFirstWaiter = await probe.wasCancelled()
         XCTAssertEqual(remainingWaiterCount, 1)
@@ -1642,7 +1642,6 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
 
         await gate.release()
         _ = await second.value
-        _ = await first.value
         let cancelledAfterSharedCompletion = await probe.wasCancelled()
         XCTAssertFalse(cancelledAfterSharedCompletion)
     }
@@ -1673,6 +1672,10 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         let lastWaiterCount = await coalescer.waiterCount(for: "last-waiter")
         XCTAssertEqual(lastWaiterCount, 1)
         task.cancel()
+        // The last waiter also returns immediately; the underlying task is cancelled
+        // independently and may acknowledge cancellation on its own executor turn.
+        let waiterOutcome = await task.value
+        XCTAssertEqual(waiterOutcome.1, "cancelled")
         for _ in 0..<100 {
             let wasCancelled = await probe.wasCancelled()
             if wasCancelled { break }
@@ -1680,7 +1683,6 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         }
         let underlyingWasCancelled = await probe.wasCancelled()
         XCTAssertTrue(underlyingWasCancelled)
-        _ = await task.value
     }
 
     @MainActor
