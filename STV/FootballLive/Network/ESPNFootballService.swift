@@ -192,10 +192,6 @@ final class ESPNFootballService: Sendable {
         }
 
         try Task.checkCancellation()
-        for (index, result, failure) in results {
-            await onLeagueResult?(slugs[index], result, failure)
-        }
-
         var matchesByID: [String: FootballLiveMatch] = [:]
         var successful = Set<String>()
         var failed: Set<String> = []
@@ -236,6 +232,10 @@ final class ESPNFootballService: Sendable {
                 .map { "\($0.key): \($0.value)" }.joined(separator: "; ")
             throw NSError(domain: "FootballLive.ESPN", code: -1,
                           userInfo: [NSLocalizedDescriptionKey: detail.isEmpty ? "All league scoreboards failed" : detail])
+        }
+
+        for (index, result, failure) in results {
+            await onLeagueResult?(slugs[index], result, failure)
         }
 
         return FootballLiveScoreboardBatch(
