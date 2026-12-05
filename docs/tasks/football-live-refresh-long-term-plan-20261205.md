@@ -829,3 +829,12 @@
 - `8a1c160a4284195b855930217d4fe87159bba316` — 修正缓存恢复边界：如果磁盘赛程缓存整体已过期，即使其中已有某些 UTC 日期的失败记录，也必须将当前本地日覆盖的其他日期分区标记为需要刷新；原有失败日期保留自己的 failure streak/retry deadline，不再因只存在一条失败记录而误认为其他过期分区仍新鲜。
 - `b74f293c42f3ca0bf5e70dc4cd9846b395c40ce5`、`7668c050eab24d45353c2c4aa9c6f2e10bd06c6a` — 批量回调后以当前选中本地日范围内的日期失败状态重新汇总联赛 stale 状态与错误提示；旧日期的失败不会污染当前日期。
 - 当前仍未执行 XCTest/编译；本轮变更仅完成源码和方案文档更新。
+
+### 第十六轮：按 UTC 日期分区统计响应诊断
+
+- `17adfa84381ecbe13d5d717821925baaa5936b80` — ESPN 响应元数据增加 `requestLabel`，在响应完成后保留 endpoint 标签；scoreboard 标签包含 league slug 和实际请求 UTC 日期。详情与单场 snapshot 使用独立标签，不会误归到比分日期分区。
+- `b449a529d8eeda72bc582b8da5903f7081136455` — Store 新增 `responseMetadataByDatePartition`，按 `leagueSlug|UTC dateKey` 分别保留最近 50 条响应，并输出日期分区 P50/P95、cache-backed 样本数和 refreshID；原联赛聚合统计保留兼容。
+- `bb52dbe3ce0a0b3188ab8fbf55eb538968fb80a2`、`417966df6d9629223976b552df1e567f6f80b02c` — 增加日期诊断 key 映射测试源码，并更新响应元数据测试构造。
+- `8b634efd2f1dbf49ee35ec2f9fcf0d64f52880ab` — 仅整理 Service worker 代码缩进。
+  
+**诊断剩余项：** 成功响应的日期级 P50/P95、响应大小、HTTP 状态和缓存处理现在可由每条元数据追溯；非 2xx 失败仍主要通过 Provider 结构化日志输出，尚未统一进入可持久化的失败响应元数据样本。
