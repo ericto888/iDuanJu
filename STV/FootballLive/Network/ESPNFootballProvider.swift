@@ -642,7 +642,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
         var values: [(Int, Data?, String?, Date?, ESPNResponseMetadata?)] = []
         for index in indices {
             if Task.isCancelled { break }
-                let dateKey = Self.scoreboardDateKey(queryDates[index])
+            let dateKey = Self.scoreboardDateKey(queryDates[index])
             do {
                 let fetched = try await fetchData(
                     refreshID: refreshID,
