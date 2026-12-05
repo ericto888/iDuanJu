@@ -99,6 +99,7 @@ struct DramaDetailView: View {
 
     private var pinned: Bool { detailPinned }
     private var title: String { detail?.title ?? series.title }
+    private var isFootballLive: Bool { series.source.pluginID == "com.eric.idj.footballlive" }
 
     private var useTwoPane: Bool { layout.tier == .expanded && layout.isLandscape && detail != nil }
     private var usePortraitEditorial: Bool { !useTwoPane && !layout.isLandscape && layout.tier != .compact && detail != nil }
@@ -248,24 +249,15 @@ struct DramaDetailView: View {
     private var navBar: some View {
         LiquidGlassGroup(spacing: 12) {
             ZStack {
-                Text(title).dsFont(17, .semibold, relativeTo: .headline).foregroundStyle(STVTheme.text).lineLimit(1)
+                Text(title).dsFont(17, .semibold, relativeTo: .headline)
+                    .foregroundStyle(overArt ? .white : STVTheme.text).lineLimit(1)
                     .padding(.horizontal, 68)
-                    .opacity(pinned ? 1 : 0).offset(y: pinned ? 0 : 6)
-                    .accessibilityHidden(!pinned)
+                    .opacity((pinned || isFootballLive) ? 1 : 0)
+                    .offset(y: (pinned || isFootballLive) ? 0 : 6)
+                    .accessibilityHidden(!(pinned || isFootballLive))
                 HStack(spacing: 0) {
                     DSBackButton(tone: overArt ? .overlay : .glass) { dismiss() }
                     Spacer(minLength: 0)
-                    ShareLink(item: shareText) {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 16.5, weight: .semibold))
-                            .foregroundStyle(overArt ? .white : STVTheme.text)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                    }
-                    .liquidGlass(Circle(), tone: overArt ? .clear : .regular, interactive: true, onMedia: overArt)
-                    .buttonStyle(GlassPress())
-                    .accessibilityLabel("分享")
-                    .accessibilityIdentifier("detail.share")
                 }
             }
         }
@@ -277,11 +269,6 @@ struct DramaDetailView: View {
 
     /// Bars sit on the artwork (phone layout, before it scrolls away).
     private var overArt: Bool { !pinned && !isTabletLayout }
-
-    private var shareText: String {
-        let page = series.page.flatMap { $0.hasPrefix("http") ? "\n" + $0 : nil } ?? ""
-        return "《\(title)》 · \(series.source.label)\(page)"
-    }
 
     /// Sticky glass actions: play capsule + coral heart once the inline action row scrolls off-screen.
     private var playBar: some View {
