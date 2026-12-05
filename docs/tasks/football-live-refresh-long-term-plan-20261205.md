@@ -589,3 +589,22 @@
 **验证边界仍不变：** 只做源码静态检查，未运行新增 XCTest。
 
 **静态复核补充：** `2ac8f197c3c5d66cb24d0d5120f6fd1b7cb6d6a3` 修正了日期分区合并代码中的 Swift KeyPath 转义；`831e73c3c61f7abc295d4255a5e3ba8cae00a191` 为新增 Store 分区测试显式标注 MainActor。仍未编译，后续必须以 XCTest/编译结果确认。
+
+### 第九轮：按当前设备时区确定本地日，ESPN 查询仍使用 UTC 分区
+
+**用户确认的时区规则：** 赛事日期、今日边界和本地日历行为跟随 iPhone 当前系统时区；不得固定使用东京、北京时间或 UTC。ESPN 请求仍使用 UTC YYYYMMDD 参数，这是上游接口分区，不等于把用户的“今天”定义为 UTC 日。
+
+**提交：**
+- `8d1220081ced82546cedee296b2d5dd0a0c3bf79` — 将本地日到 UTC 查询日期的展开 helper 改为可注入时区，默认 `TimeZone.autoupdatingCurrent`；按本地午夜到次日本地午夜的真实区间枚举 UTC 日期，不用固定 24 小时。
+- `636fbe7451a414688202eb6845a4041e4bcfaa05` — Store 内存/持久化快照 cache key 增加时区标识，防止同一日期标签在时区切换后复用另一时区的赛程快照。
+- `bdb6beb3dcbc1ee4246861849aee8aa640cba796` — 增加 UTC、东京、洛杉矶及纽约 DST 春/秋切换的日期展开测试。
+- `5ec5ece509782a21e345e2a6f58b81db942dc171`、`576da2b01dbd80855e6d5252284980e0da473fb2` — 增加时区隔离 cache key 测试并更新原有缓存键断言。
+
+**静态复核：**
+- 首页已有 `TimeZone.autoupdatingCurrent.identifier` 监测；检测到时区变化或“今天”跨日时，会重新计算本地日期、重配 Scheduler 并强制刷新。
+- Provider 的日期展开默认读取当前设备时区；日期分区键继续保持 UTC，与 ESPN API 的查询语义一致。
+- 未运行 XCTest/编译，DST 与时区用例目前只是新增测试源码，不能宣称通过。
+
+**仍待完成：**
+- Scheduler 的失败退避仍以联赛为单位；需要把失败 UTC 日期集合、每个日期的 retry deadline 与单日期补拉接口打通。这里的 UTC 是 ESPN 请求分区；本地日跨越哪些 UTC 分区必须在当前设备时区下动态计算。
+- refreshID 与结构化耗时/错误诊断尚未完成。
