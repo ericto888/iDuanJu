@@ -213,11 +213,13 @@ final class ESPNFootballService: Sendable {
             guard let result = $0.1 else { return false }
             return !result.isComplete && !result.successfulDateKeys.isEmpty
         }
-        if successful.isEmpty && !hasUsablePartialResults && onLeagueResult == nil {
-            let detail = failureMessages.sorted { $0.key < $1.key }
-                .map { "\($0.key): \($0.value)" }.joined(separator: "; ")
-            throw NSError(domain: "FootballLive.ESPN", code: -1,
-                          userInfo: [NSLocalizedDescriptionKey: detail.isEmpty ? "All league scoreboards failed" : detail])
+        if successful.isEmpty && !hasUsablePartialResults {
+            if case nil = onLeagueResult {
+                let detail = failureMessages.sorted { $0.key < $1.key }
+                    .map { "\($0.key): \($0.value)" }.joined(separator: "; ")
+                throw NSError(domain: "FootballLive.ESPN", code: -1,
+                              userInfo: [NSLocalizedDescriptionKey: detail.isEmpty ? "All league scoreboards failed" : detail])
+            }
         }
 
         return FootballLiveScoreboardBatch(
