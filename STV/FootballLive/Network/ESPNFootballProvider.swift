@@ -609,12 +609,13 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
             }
             throw error
         }
-        guard let snapshot = ESPNFootballMapper.snapshot(from: event, receivedAt: receivedAt) else {
+        guard var snapshot = ESPNFootballMapper.snapshot(from: event, receivedAt: receivedAt) else {
             await invalidateConditionalResponse(host: fetched.metadata.host) { host in
                 try Self.makeSnapshotRequest(host: host, leagueSlug: leagueSlug, eventID: eventID)
             }
             throw ESPNFootballProviderError.invalidResponse
         }
+        snapshot.sourceUpdatedAt = fetched.metadata.lastModified
         return snapshot
     }
 
