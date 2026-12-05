@@ -1407,7 +1407,7 @@ struct FootballMatchCard: View {
 
     private func scoreStatusText(_ match: FootballLiveMatch) -> String {
         if isAwaitingData { return "已开球 · 等待数据" }
-        switch displayState {
+        return switch displayState {
         case .live: "直播中"
         case .halftime: "中场休息"
         case .extraTime: "加时赛"
@@ -1536,7 +1536,7 @@ private struct FootballMatchScoreHero: View {
 
     private var topStatus: String {
         if isAwaitingData { return "已开球 · 等待数据" }
-        switch displayState {
+        return switch displayState {
         case .live: "直播中"
         case .halftime: "中场"
         case .extraTime: "加时"
