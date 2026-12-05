@@ -81,7 +81,7 @@ final class FootballLiveScheduler {
                 let serverDeadline = store.retryNotBefore(for: slug)
                 let nextDue: Date
                 if failed {
-                    nextDue = max(initialNow.addingTimeInterval(Self.backoffDelay(for: 1)), serverDeadline ?? .distantPast)
+                    nextDue = max(initialNow.addingTimeInterval(Self.jitteredDelay(Self.backoffDelay(for: 1), leagueSlug: slug)), serverDeadline ?? .distantPast)
                 } else if Self.hasDisplayedLiveMatch(leagueMatches, now: initialNow) {
                     nextDue = initialNow.addingTimeInterval(Self.jitteredDelay(
                         Self.refreshInterval(for: leagueMatches, now: initialNow),
@@ -204,20 +204,20 @@ final class FootballLiveScheduler {
 
     /// Stable per-league jitter spreads otherwise synchronized polling without changing kickoff deadlines.
     static func jitteredDelay(_ delay: TimeInterval, leagueSlug: String) -> TimeInterval {
-        guard delay >= 30 else { return delay }
+        guard delay >= 35 else { return delay }
         var hash: UInt64 = 1_469_598_103_934_665_603
         for byte in leagueSlug.utf8 {
             hash = (hash ^ UInt64(byte)) &* 1_099_511_628_211
         }
         let jitter = Double(hash % 5_001) / 1_000
-        return max(1, delay - jitter)
+        return max(30, delay - jitter)
     }
 
     static func refreshInterval(for matches: [FootballLiveMatch], now: Date = Date()) -> TimeInterval {
-        // 轮询节奏按展示态判定：接口停在“未开始”但开球时间已过的比赛按进行中频率刷新，
+        // 轮询节奏按展示态判定：普通直播保持 45s，加时/点球 35s，避免 20s 高频请求。
         // 避免被固定 180s 间隔拖住，比分卡迟迟切不到直播态。
         let states = matches.map { $0.displayState(now: now) }
-        if states.contains(where: { [.extraTime, .penalties].contains($0) }) { return 30 }
+        if states.contains(where: { [.extraTime, .penalties].contains($0) }) { return 35 }
         if states.contains(.live) { return 45 }
         if states.contains(.halftime) { return 60 }
         if states.contains(.scheduled) { return 1_800 }
