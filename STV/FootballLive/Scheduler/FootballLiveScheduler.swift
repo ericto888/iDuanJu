@@ -236,28 +236,12 @@ final class FootballLiveScheduler {
         return utcCalendar.date(from: components) ?? date
     }
 
-    /// UTC partitions intersecting one device-local calendar day. Calendar arithmetic,
-    /// rather than adding 86,400 seconds, preserves 23/25-hour DST days.
+    /// Use the Provider's single source of truth for expanding a local calendar day
+    /// into UTC scoreboard partitions. This keeps Scheduler, Store and network requests
+    /// aligned across timezone changes and 23/25-hour DST days.
     static func utcDateKeysCoveringLocalDate(_ date: Date, timeZone: TimeZone = .autoupdatingCurrent) -> [String] {
-        var localCalendar = Calendar(identifier: .gregorian)
-        localCalendar.timeZone = timeZone
-        var utcCalendar = Calendar(identifier: .gregorian)
-        utcCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        // The home view passes its selected local calendar date encoded at UTC midnight.
-        // Decode those Y/M/D components in the device timezone, matching the Provider.
-        let localDateComponents = utcCalendar.dateComponents([.year, .month, .day], from: date)
-        guard let start = localCalendar.date(from: localDateComponents),
-              let end = localCalendar.date(byAdding: .day, value: 1, to: start) else { return [] }
-        var cursor = utcCalendar.startOfDay(for: start)
-        var keys: [String] = []
-        while cursor < end {
-            let parts = utcCalendar.dateComponents([.year, .month, .day], from: cursor)
-            let key = String(format: "%04d%02d%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
-            if keys.last != key { keys.append(key) }
-            guard let next = utcCalendar.date(byAdding: .day, value: 1, to: cursor) else { break }
-            cursor = next
-        }
-        return keys
+        ESPNFootballProvider.utcDaysCovering(localDate: date, timeZone: timeZone)
+            .map { FootballLiveStore.utcDatePartitionKey(for: $0) }
     }
 
     private static func hasDisplayedLiveMatch(_ matches: [FootballLiveMatch], now: Date) -> Bool {
