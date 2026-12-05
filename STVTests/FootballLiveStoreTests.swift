@@ -1232,6 +1232,41 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
 
 
     @MainActor
+    func testDatePartitionBackoffGrowsAndCaps() {
+        XCTAssertEqual(FootballLiveStore.datePartitionBackoff(for: 1), 30)
+        XCTAssertEqual(FootballLiveStore.datePartitionBackoff(for: 2), 60)
+        XCTAssertEqual(FootballLiveStore.datePartitionBackoff(for: 3), 120)
+        XCTAssertEqual(FootballLiveStore.datePartitionBackoff(for: 4), 240)
+        XCTAssertEqual(FootballLiveStore.datePartitionBackoff(for: 9), 300)
+    }
+
+    func testSchedulerExpandsDeviceLocalDaysIntoUTCPartitionsIncludingDST() throws {
+        func instant(_ value: String) throws -> Date {
+            try XCTUnwrap(ISO8601DateFormatter().date(from: value))
+        }
+        let tokyo = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        let losAngeles = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let newYork = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+
+        XCTAssertEqual(
+            FootballLiveScheduler.utcDateKeysCoveringLocalDate(try instant("2026-12-05T03:00:00Z"), timeZone: tokyo),
+            ["20261204", "20261205"]
+        )
+        XCTAssertEqual(
+            FootballLiveScheduler.utcDateKeysCoveringLocalDate(try instant("2026-12-05T20:00:00Z"), timeZone: losAngeles),
+            ["20261205", "20261206"]
+        )
+        XCTAssertEqual(
+            FootballLiveScheduler.utcDateKeysCoveringLocalDate(try instant("2026-03-08T16:00:00Z"), timeZone: newYork),
+            ["20260308", "20260309"]
+        )
+        XCTAssertEqual(
+            FootballLiveScheduler.utcDateKeysCoveringLocalDate(try instant("2026-11-01T16:00:00Z"), timeZone: newYork),
+            ["20261101", "20261102"]
+        )
+    }
+
+    @MainActor
     func testScheduleCacheKeyIsScopedToDeviceTimezone() throws {
         let date = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-05T00:00:00Z"))
         let tokyo = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
