@@ -695,13 +695,14 @@ final class FootballLiveStore: ObservableObject {
         failedDateKeys: Set<String>,
         successfulDateKeys: Set<String>,
         isComplete: Bool,
-        localDate: Date?
+        localDate: Date?,
+        timeZone: TimeZone = .autoupdatingCurrent
     ) -> Set<String> {
         guard !isComplete, !successfulDateKeys.contains("all") else { return [] }
         if failedDateKeys.contains("all") || failedDateKeys.isEmpty {
             guard let localDate else { return [] }
             let localDateKeys = Set(
-                ESPNFootballProvider.utcDaysCovering(localDate: localDate).map {
+                ESPNFootballProvider.utcDaysCovering(localDate: localDate, timeZone: timeZone).map {
                     Self.utcDatePartitionKey(for: $0)
                 }
             )
