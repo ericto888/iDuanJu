@@ -472,3 +472,21 @@
 - “已到开球、上游尚未确认”与“上游确认直播”的展示态彻底分离。
 
 验收限制不变：本轮仅进行源码静态审查，未运行任何测试、编译、模拟器、IPA 或 GitHub Actions。上述测试只表示源码已补充，不代表执行通过。
+
+
+### 第三轮：Phase 1 新鲜度与 Service 去重基础
+
+1. `EventRefreshState` 增加 `lastObservedAt`、`lastChangedAt`、`lastSource`；Scoreboard 内容不变时只推进观测时间，只有状态/比分/period/clock 有意义变化时才推进变更时间。Snapshot 成功也单独记录观测来源与时间。
+2. Scoreboard 映射使用 HTTP 响应接收时间作为 `receivedAt`，仅将 `Last-Modified` 写入 `sourceUpdatedAt`；HTTP `Date` 保留在响应元数据中，不误当成上游内容更新时间。
+3. Provider 增加 ETag / Last-Modified 条件请求；收到 304 时复用对应 URL 的最近成功响应体，并刷新观测元数据。当前条件响应体缓存为进程内、有 128 项上限；尚未持久化原始响应体，冷启动首次请求仍走 200。
+4. Service 增加按 service 实例、联赛和日期键控的 in-flight 请求合并，重叠请求共享同一结果；各调用方仍分别收到自己的联赛回调。
+5. 新增 Service 重叠请求合并回归测试源码。
+
+本轮实现边界：
+
+- 条件请求的响应体缓存目前仅驻留内存，后续可结合现有磁盘赛程缓存评估是否值得持久化原始 JSON；不为追求 304 而额外增加大体积 UserDefaults 存储。
+- `sourceUpdatedAt` 当前只使用可信的 `Last-Modified`，没有该响应头时保持 nil；HTTP `Date` 仅作为响应时间元数据。
+- Service in-flight 合并按 service 实例隔离，避免不同测试 Provider 或不同配置实例误共享响应。
+- 尚未完成的内容仍以本方案第 18 节前两轮清单及第 14 节验收矩阵为准，尤其是完整错误分类、refreshID、日志指标、UI ticker、分级赛程缓存和延迟开球展示态。
+
+验证状态：仅静态检查源码和调用关系；没有运行测试、编译、模拟器、IPA 或 GitHub Actions。新增测试均未执行。
