@@ -516,10 +516,24 @@ final class FootballLiveStore: ObservableObject {
                 revisionsNow: matchUpdateRevisions
             )
             let previous = matches
+            let previousPartition = previous.filter {
+                $0.leagueSlug == leagueSlug && $0.kickoffAt.map { Self.utcDatePartitionKey(for: $0) } == utcDateKey
+            }
+            let previousByID = Dictionary(uniqueKeysWithValues: previousPartition.map { ($0.id, $0) })
+            let acceptedIDs = Set(accepted.map(\\.id))
+            let addedCount = accepted.filter { previousByID[$0.id] == nil }.count
+            let updatedCount = accepted.filter { old in
+                guard let prior = previousByID[old.id] else { return false }
+                return prior.homeScore != old.homeScore || prior.awayScore != old.awayScore ||
+                    prior.state != old.state || prior.periodNumber != old.periodNumber ||
+                    prior.elapsedSeconds != old.elapsedSeconds || prior.displayClock != old.displayClock
+            }.count
+            let removedCount = previousPartition.filter { !acceptedIDs.contains($0.id) }.count
             let merged = Self.mergingLeagueDatePartitions(
                 accepted: accepted, current: matches, leagueSlug: leagueSlug,
                 successfulDateKeys: [utcDateKey], replaceWholeLeague: false
             )
+            print("[FootballLive][Store] refreshID=\\(refreshID) league=\\(leagueSlug) utcDate=\\(utcDateKey) added=\\(addedCount) updated=\\(updatedCount) removed=\\(removedCount) total=\\(accepted.count)")
             matches = Self.recordingFinishObservation(merged, previous: previous, known: finishObservations)
                 .sorted(by: Self.isOrderedBefore)
             recordLiveProgressObservations(incoming: accepted, previous: previous)
