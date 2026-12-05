@@ -730,7 +730,7 @@ final class FootballLiveStore: ObservableObject {
                 failureStreak: streak, message: String(describing: error), retryNotBefore: retryAt
             )
             failedLeagueSlugs.insert(leagueSlug)
-            let leagueFailures = datePartitionFailures.filter { $0.key.hasPrefix("\(leagueSlug)|") }
+            let leagueFailures = datePartitionFailures(for: leagueSlug, localDate: date)
             leagueFailureMessages[leagueSlug] = leagueFailures.values.map(\.message).sorted().joined(separator: "; ")
             leagueRetryNotBefore[leagueSlug] = leagueFailures.values.map(\.retryNotBefore).max()
             updateFreshnessState()
@@ -937,10 +937,9 @@ final class FootballLiveStore: ObservableObject {
                 (state.lastAttemptAt.map { Date().timeIntervalSince($0) < 4 * 3600 } ?? true)
         }
 
-        let remainingDateFailures = datePartitionFailures.filter {
-            $0.key.hasPrefix("\(leagueSlug)|")
-        }
-        if remainingDateFailures.isEmpty {
+        let remainingDateFailures = datePartitionFailures(for: leagueSlug, localDate: date)
+        let hasUnpartitionedFailure = date == nil && result.failedDateKeys.contains("all")
+        if remainingDateFailures.isEmpty && !hasUnpartitionedFailure {
             failedLeagueSlugs.remove(leagueSlug)
             leagueFailureMessages[leagueSlug] = nil
             leagueRetryNotBefore[leagueSlug] = nil
@@ -948,8 +947,9 @@ final class FootballLiveStore: ObservableObject {
             failedLeagueSlugs.insert(leagueSlug)
             leagueFailureMessages[leagueSlug] = remainingDateFailures.values
                 .map(\.message).sorted().joined(separator: "; ")
+                .nilIfEmpty ?? result.failureMessage ?? "部分 UTC 日期赛程刷新失败"
             leagueRetryNotBefore[leagueSlug] = remainingDateFailures.values
-                .map(\.retryNotBefore).max()
+                .map(\.retryNotBefore).max() ?? result.retryNotBefore
         }
         clearSnapshotFailures(
             forLeagueSlug: leagueSlug,
