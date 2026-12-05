@@ -1559,6 +1559,39 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
     }
 
     @MainActor
+    func testUnpartitionedFailuresExpandToLocalUTCDateKeysWithoutOverridingSuccesses() throws {
+        let localDate = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-05T00:00:00Z"))
+        let tokyo = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+
+        let expanded = FootballLiveStore.expandedFailedDateKeys(
+            failedDateKeys: ["all"],
+            successfulDateKeys: ["20261204"],
+            isComplete: false,
+            localDate: localDate,
+            timeZone: tokyo
+        )
+        XCTAssertEqual(expanded, ["20261205"])
+
+        let specific = FootballLiveStore.expandedFailedDateKeys(
+            failedDateKeys: ["20261205"],
+            successfulDateKeys: ["20261204"],
+            isComplete: false,
+            localDate: localDate,
+            timeZone: tokyo
+        )
+        XCTAssertEqual(specific, ["20261205"])
+
+        let complete = FootballLiveStore.expandedFailedDateKeys(
+            failedDateKeys: ["all"],
+            successfulDateKeys: ["all"],
+            isComplete: true,
+            localDate: localDate,
+            timeZone: tokyo
+        )
+        XCTAssertTrue(complete.isEmpty)
+    }
+
+    @MainActor
     func testDatePartitionBackoffGrowsAndCaps() {
         XCTAssertEqual(FootballLiveStore.datePartitionBackoff(for: 1), 30)
         XCTAssertEqual(FootballLiveStore.datePartitionBackoff(for: 2), 60)
