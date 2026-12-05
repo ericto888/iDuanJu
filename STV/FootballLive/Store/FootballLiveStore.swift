@@ -691,6 +691,25 @@ final class FootballLiveStore: ObservableObject {
         }
     }
 
+    static func expandedFailedDateKeys(
+        failedDateKeys: Set<String>,
+        successfulDateKeys: Set<String>,
+        isComplete: Bool,
+        localDate: Date?
+    ) -> Set<String> {
+        guard !isComplete, !successfulDateKeys.contains("all") else { return [] }
+        if failedDateKeys.contains("all") || failedDateKeys.isEmpty {
+            guard let localDate else { return [] }
+            let localDateKeys = Set(
+                ESPNFootballProvider.utcDaysCovering(localDate: localDate).map {
+                    Self.utcDatePartitionKey(for: $0)
+                }
+            )
+            return localDateKeys.subtracting(successfulDateKeys)
+        }
+        return failedDateKeys.subtracting(successfulDateKeys)
+    }
+
     static func datePartitionBackoff(for failureStreak: Int) -> TimeInterval {
         switch max(1, failureStreak) {
         case 1: return 30
@@ -768,14 +787,12 @@ final class FootballLiveStore: ObservableObject {
         for dateKey in result.successfulDateKeys where dateKey != "all" {
             datePartitionFailures[Self.datePartitionStateKey(leagueSlug: leagueSlug, utcDateKey: dateKey)] = nil
         }
-        let failedDateKeysToRecord: Set<String>
-        if result.failedDateKeys.contains("all") || (!result.isComplete && result.failedDateKeys.isEmpty) {
-            failedDateKeysToRecord = Set(
-                date.map { ESPNFootballProvider.utcDaysCovering(localDate: $0).map { Self.utcDatePartitionKey(for: $0) } } ?? []
-            ).subtracting(result.successfulDateKeys)
-        } else {
-            failedDateKeysToRecord = result.failedDateKeys
-        }
+        let failedDateKeysToRecord = Self.expandedFailedDateKeys(
+            failedDateKeys: result.failedDateKeys,
+            successfulDateKeys: result.successfulDateKeys,
+            isComplete: result.isComplete,
+            localDate: date
+        )
         for dateKey in failedDateKeysToRecord where dateKey != "all" {
             let stateKey = Self.datePartitionStateKey(leagueSlug: leagueSlug, utcDateKey: dateKey)
             let streak = (datePartitionFailures[stateKey]?.failureStreak ?? 0) + 1
