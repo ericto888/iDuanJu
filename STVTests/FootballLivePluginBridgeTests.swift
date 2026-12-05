@@ -104,19 +104,20 @@ final class FootballLivePluginBridgeTests: XCTestCase {
         XCTAssertEqual(liveMatch?.away.abbreviation, "COV")
     }
 
-    func testPluginChineseNameOverridesAppFallbackAndKeepsEnglishSubtitle() {
+    func testPluginChineseNameIsUsedAndUnknownTeamFallsBackToESPNEnglish() {
         let team = FootballLiveTeam(
             id: "espn-home-123", name: "Manchester United", shortName: "Man Utd",
             abbreviation: "MUN", logoURL: nil, pluginChineseName: "曼彻斯特联"
         )
         XCTAssertEqual(team.displayName, "曼彻斯特联")
-        XCTAssertEqual(team.displayEnglishName, "Man Utd")
+        XCTAssertNil(team.displayEnglishName)
 
         let fallback = FootballLiveTeam(
             id: "espn-home-456", name: "Manchester United", shortName: "Man Utd",
             abbreviation: "MUN", logoURL: nil
         )
-        XCTAssertEqual(fallback.displayName, "曼联")
+        XCTAssertEqual(fallback.displayName, "Man Utd")
+        XCTAssertNil(fallback.displayEnglishName)
     }
 
     func testRequestPolicyKeepsAutomaticLeadTimeAndPostMatchGrace() {
