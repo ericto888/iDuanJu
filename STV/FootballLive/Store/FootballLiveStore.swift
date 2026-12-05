@@ -641,7 +641,7 @@ final class FootballLiveStore: ObservableObject {
             lastError = leagueFailureMessages[leagueSlug]
             let failedAt = Date()
             storeMemorySnapshot(matches, key: key, savedAt: failedAt, failedLeagueSlugs: failedLeagueSlugs, retryNotBeforeByLeague: leagueRetryNotBefore)
-            await cache.write(matches: matches, providerID: providerID, cacheKey: key, ttl: 0, now: failedAt)
+            await writeCacheSnapshot(matches: matches, cacheKey: key, ttl: 0, now: failedAt)
         }
     }
 
