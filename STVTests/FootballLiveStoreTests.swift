@@ -1183,4 +1183,46 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertEqual(Set(batch.matches.map(\.id)), Set(["first-date-event", "second-date-event"]))
     }
 
+
+    func testRetryIsNotSuppressedByPermanentFailureOnAnotherUTCDate() async throws {
+        actor AttemptCounter {
+            private var count = 0
+            func next() -> Int {
+                count += 1
+                return count
+            }
+        }
+        struct Stub: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding {
+            let counter: AttemptCounter
+            let recoveredMatch: FootballLiveMatch
+
+            func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] {
+                let result = try await fetchScoreboardResult(leagueSlug: leagueSlug, date: date)
+                return result.matches
+            }
+
+            func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult {
+                if await counter.next() == 1 {
+                    return .incomplete(
+                        [],
+                        reason: "httpStatus(400): first UTC date; temporary network failure: second UTC date",
+                        failedDateKeys: ["20261204", "20261205"]
+                    )
+                }
+                return .success(
+                    [recoveredMatch],
+                    successfulDateKeys: ["20261204", "20261205"]
+                )
+            }
+        }
+
+        let recovered = makeMatch("recovered-event", leagueSlug: "eng.1")
+        let service = ESPNFootballService(provider: Stub(counter: AttemptCounter(), recoveredMatch: recovered))
+        let batch = try await service.fetchScoreboards(leagueSlugs: ["eng.1"])
+
+        XCTAssertTrue(batch.isComplete)
+        XCTAssertEqual(batch.successfulLeagueSlugs, ["eng.1"])
+        XCTAssertEqual(batch.matches.map(\.id), ["recovered-event"])
+    }
+
 }
