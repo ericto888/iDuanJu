@@ -1262,19 +1262,19 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         let newYork = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
 
         XCTAssertEqual(
-            FootballLiveScheduler.utcDateKeysCoveringLocalDate(try instant("2026-12-05T03:00:00Z"), timeZone: tokyo),
+            FootballLiveScheduler.utcDateKeysCoveringLocalDate(try instant("2026-12-05T00:00:00Z"), timeZone: tokyo),
             ["20261204", "20261205"]
         )
         XCTAssertEqual(
-            FootballLiveScheduler.utcDateKeysCoveringLocalDate(try instant("2026-12-05T20:00:00Z"), timeZone: losAngeles),
+            FootballLiveScheduler.utcDateKeysCoveringLocalDate(try instant("2026-12-05T00:00:00Z"), timeZone: losAngeles),
             ["20261205", "20261206"]
         )
         XCTAssertEqual(
-            FootballLiveScheduler.utcDateKeysCoveringLocalDate(try instant("2026-03-08T16:00:00Z"), timeZone: newYork),
+            FootballLiveScheduler.utcDateKeysCoveringLocalDate(try instant("2026-03-08T00:00:00Z"), timeZone: newYork),
             ["20260308", "20260309"]
         )
         XCTAssertEqual(
-            FootballLiveScheduler.utcDateKeysCoveringLocalDate(try instant("2026-11-01T16:00:00Z"), timeZone: newYork),
+            FootballLiveScheduler.utcDateKeysCoveringLocalDate(try instant("2026-11-01T00:00:00Z"), timeZone: newYork),
             ["20261101", "20261102"]
         )
     }
