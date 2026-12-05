@@ -1779,26 +1779,36 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
 
         let coalescer = ESPNScoreboardRequestCoalescer()
         let probe = CancellationProbe()
-        let task = Task {
-            await coalescer.fetch(key: "last-waiter", operation: {
-                await withTaskCancellationHandler {
-                    try? await Task.sleep(nanoseconds: 10_000_000_000)
-                    return (nil, nil)
-                } onCancel: {
-                    Task { await probe.markCancelled() }
-                }
-            })
+        let operation: @Sendable () async -> ESPNScoreboardRequestCoalescer.Outcome = {
+            await withTaskCancellationHandler {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                return (nil, nil)
+            } onCancel: {
+                Task { await probe.markCancelled() }
+            }
         }
+        let first = Task { await coalescer.fetch(key: "last-waiter", operation: operation) }
         for _ in 0..<100 {
             if await coalescer.waiterCount(for: "last-waiter") == 1 { break }
             try await Task.sleep(nanoseconds: 5_000_000)
         }
-        let lastWaiterCount = await coalescer.waiterCount(for: "last-waiter")
-        XCTAssertEqual(lastWaiterCount, 1)
-        task.cancel()
-        // The last waiter also returns immediately; the underlying task is cancelled
-        // independently and may acknowledge cancellation on its own executor turn.
-        let waiterOutcome = await task.value
+        let second = Task { await coalescer.fetch(key: "last-waiter", operation: operation) }
+        for _ in 0..<100 {
+            if await coalescer.waiterCount(for: "last-waiter") == 2 { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let twoWaiters = await coalescer.waiterCount(for: "last-waiter")
+        XCTAssertEqual(twoWaiters, 2)
+
+        first.cancel()
+        let firstOutcome = await first.value
+        XCTAssertEqual(firstOutcome.1, "cancelled")
+        let cancelledWithOneWaiterRemaining = await probe.wasCancelled()
+        XCTAssertFalse(cancelledWithOneWaiterRemaining, "The shared request must survive while one waiter remains")
+
+        second.cancel()
+        // The final waiter returns immediately and causes the shared operation to cancel.
+        let waiterOutcome = await second.value
         XCTAssertEqual(waiterOutcome.1, "cancelled")
         for _ in 0..<100 {
             let wasCancelled = await probe.wasCancelled()
