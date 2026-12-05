@@ -157,7 +157,7 @@ final class ESPNFootballService: Sendable {
             return FootballLiveScoreboardBatch(matches: [], successfulLeagueSlugs: [], failedLeagueSlugs: [], failureMessages: [:], retryNotBefore: nil)
         }
 
-        var results = await fetchLeagues(indices: Array(slugs.indices), slugs: slugs, date: date, refreshID: refreshID, onLeagueResult: onLeagueResult)
+        var results = await fetchLeagues(indices: Array(slugs.indices), slugs: slugs, date: date, refreshID: refreshID)
         let retryIndices: [Int] = results.compactMap { item -> Int? in
             let resultFailure = item.1?.failureMessage ?? item.2
             guard item.1?.isComplete != true,
@@ -167,7 +167,7 @@ final class ESPNFootballService: Sendable {
         if !retryIndices.isEmpty, !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 700_000_000)
             try Task.checkCancellation()
-            let retried = await fetchLeagues(indices: retryIndices, slugs: slugs, date: date, refreshID: refreshID, onLeagueResult: onLeagueResult)
+            let retried = await fetchLeagues(indices: retryIndices, slugs: slugs, date: date, refreshID: refreshID)
             var byIndex = Dictionary(uniqueKeysWithValues: results.map { ($0.0, $0) })
             for item in retried {
                 if let previous = byIndex[item.0] {
@@ -251,8 +251,7 @@ final class ESPNFootballService: Sendable {
         indices: [Int],
         slugs: [String],
         date: Date?,
-        refreshID: String,
-        onLeagueResult: (@Sendable (String, FootballLeagueScoreboardResult?, String?) async -> Void)?
+        refreshID: String
     ) async -> [(Int, FootballLeagueScoreboardResult?, String?)] {
         let provider = self.provider
         let coalescer = self.inFlightScoreboards
