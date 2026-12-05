@@ -284,7 +284,13 @@ final class ESPNFootballService: Sendable {
         _ second: FootballLeagueScoreboardResult
     ) -> FootballLeagueScoreboardResult {
         let successfulDateKeys = first.successfulDateKeys.union(second.successfulDateKeys)
-        let failedDateKeys = first.failedDateKeys.intersection(second.failedDateKeys)
+        let failedDateKeys: Set<String>
+        if first.failedDateKeys.contains("all") || second.failedDateKeys.contains("all") {
+            // An unpartitioned failure cannot be narrowed safely by a date-aware retry.
+            failedDateKeys = ["all"]
+        } else {
+            failedDateKeys = first.failedDateKeys.intersection(second.failedDateKeys)
+        }
         var matchesByID: [String: FootballLiveMatch] = [:]
         for match in first.matches + second.matches {
             if let current = matchesByID[match.id] {
