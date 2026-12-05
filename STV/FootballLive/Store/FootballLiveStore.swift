@@ -460,12 +460,32 @@ final class FootballLiveStore: ObservableObject {
                 // Superseded request.
             } catch {
                 guard let self, self.generation == requestGeneration else { return }
-                if self.lastError == nil { self.lastError = String(describing: error) }
+                let failureMessage = String(describing: error)
+                if self.lastError == nil { self.lastError = failureMessage }
                 self.failedLeagueSlugs.formUnion(slugs)
+                let failedDateKeys = Self.expandedFailedDateKeys(
+                    failedDateKeys: ["all"], successfulDateKeys: [],
+                    isComplete: false, localDate: date
+                )
+                let failedAt = Date()
+                for slug in slugs {
+                    self.leagueFailureMessages[slug] = failureMessage
+                    for dateKey in failedDateKeys {
+                        let stateKey = Self.datePartitionStateKey(leagueSlug: slug, utcDateKey: dateKey)
+                        let streak = (self.datePartitionFailures[stateKey]?.failureStreak ?? 0) + 1
+                        self.datePartitionFailures[stateKey] = DatePartitionFailureState(
+                            failureStreak: streak,
+                            message: failureMessage,
+                            retryNotBefore: failedAt.addingTimeInterval(Self.datePartitionBackoff(for: streak))
+                        )
+                    }
+                    let failures = self.datePartitionFailures.filter { $0.key.hasPrefix("\\(slug)|") }
+                    self.leagueRetryNotBefore[slug] = failures.values.map(\\.retryNotBefore).max()
+                }
                 self.updateFreshnessState()
                 self.isLoading = false; self.refreshTask = nil
-                self.storeMemorySnapshot(self.matches, key: key, savedAt: Date(), failedLeagueSlugs: self.failedLeagueSlugs, retryNotBeforeByLeague: self.leagueRetryNotBefore)
-                await self.writeCacheSnapshot(matches: self.matches, cacheKey: key, ttl: Self.cacheTTL(for: self.matches), now: Date())
+                self.storeMemorySnapshot(self.matches, key: key, savedAt: failedAt, failedLeagueSlugs: self.failedLeagueSlugs, retryNotBeforeByLeague: self.leagueRetryNotBefore)
+                await self.writeCacheSnapshot(matches: self.matches, cacheKey: key, ttl: Self.cacheTTL(for: self.matches), now: failedAt)
             }
         }
         refreshTask = task
