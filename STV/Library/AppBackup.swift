@@ -1764,36 +1764,73 @@ enum AppBackup {
                         locked: $0.locked ?? false
                     )
                 }
-                if let encoded = try? JSONEncoder().encode(mapped) {
-                    d.set(encoded, forKey: "stv.home.folders")
-                }
+                writeJSONDefaultIfChanged(mapped, current: gate.homeFolders, key: "stv.home.folders", into: d)
             }
             if let incAliases = hp.homeAliases {
                 var aliases: [String: String] = [:]
                 for (k, v) in incAliases where !v.isEmpty {
                     aliases[SourceGate.normalizeHomeKey(k)] = v
                 }
-                d.set(aliases, forKey: "stv.home.sourceAliases")
+                writeFoundationDefaultIfChanged(aliases, current: gate.homeAliases, key: "stv.home.sourceAliases", into: d)
             }
             if let incPinned = hp.pinnedSearchSources {
-                d.set(incPinned, forKey: "stv.search.pinnedSources")
+                writeFoundationDefaultIfChanged(incPinned, current: gate.pinnedSearchSources, key: "stv.search.pinnedSources", into: d)
             }
-            if let v = hp.showChannelsTab { d.set(v, forKey: "stv.home.showChannels") }
-            if let v = hp.showMangaTab { d.set(v, forKey: "stv.home.showManga") }
-            if let v = hp.showNovelTab { d.set(v, forKey: "stv.home.showNovel") }
-            if let v = hp.showMusicTab { d.set(v, forKey: "stv.home.showMusic") }
-            if let v = hp.showTVBoxTab { d.set(v, forKey: "stv.home.showTVBox") }
-            if let v = hp.showFootballLiveTab { d.set(v, forKey: "stv.home.showFootballLive") }
-            if let v = hp.enableCMS { d.set(v, forKey: "stv.sources.enableCMS") }
-            if let v = hp.adultChannels { d.set(v, forKey: "stv.sources.adultChannels") }
-            if let v = hp.adultManga { d.set(v, forKey: "stv.sources.adultManga") }
+            if let v = hp.showChannelsTab { writeBoolDefaultIfChanged(v, current: gate.showChannelsTab, key: "stv.home.showChannels", into: d) }
+            if let v = hp.showMangaTab { writeBoolDefaultIfChanged(v, current: gate.showMangaTab, key: "stv.home.showManga", into: d) }
+            if let v = hp.showNovelTab { writeBoolDefaultIfChanged(v, current: gate.showNovelTab, key: "stv.home.showNovel", into: d) }
+            if let v = hp.showMusicTab { writeBoolDefaultIfChanged(v, current: gate.showMusicTab, key: "stv.home.showMusic", into: d) }
+            if let v = hp.showTVBoxTab { writeBoolDefaultIfChanged(v, current: gate.showTVBoxTab, key: "stv.home.showTVBox", into: d) }
+            if let v = hp.showFootballLiveTab { writeBoolDefaultIfChanged(v, current: gate.showFootballLiveTab, key: "stv.home.showFootballLive", into: d) }
+            if let v = hp.enableCMS { writeBoolDefaultIfChanged(v, current: gate.enableCMS, key: "stv.sources.enableCMS", into: d) }
+            if let v = hp.adultChannels { writeBoolDefaultIfChanged(v, current: gate.adultChannels, key: "stv.sources.adultChannels", into: d) }
+            if let v = hp.adultManga { writeBoolDefaultIfChanged(v, current: gate.adultManga, key: "stv.sources.adultManga", into: d) }
         }
 
         if let v = portable.adultUnlocked {
-            d.set(v, forKey: "stv.sources.huangguo")
+            writeBoolDefaultIfChanged(v, current: gate.huangguo, key: "stv.sources.huangguo", into: d)
         }
-        if let adStrip = portable.adStripEnabled {
+        if let adStrip = portable.adStripEnabled, HLSAdFilter.enabled != adStrip {
             HLSAdFilter.enabled = adStrip
         }
+    }
+
+    private static func writeJSONDefaultIfChanged<T: Encodable>(_ value: T, current: T, key: String, into d: UserDefaults) {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys]
+        guard let nextData = try? enc.encode(value) else { return }
+        if let existingData = d.data(forKey: key) {
+            if let a = SyncValue(jsonData: existingData), let b = SyncValue(jsonData: nextData), SyncValue.same(a, b) {
+                return
+            }
+            d.set(nextData, forKey: key)
+            return
+        }
+        if let curData = try? enc.encode(current),
+           let a = SyncValue(jsonData: curData),
+           let b = SyncValue(jsonData: nextData),
+           SyncValue.same(a, b) {
+            return
+        }
+        d.set(nextData, forKey: key)
+    }
+
+    private static func writeFoundationDefaultIfChanged(_ value: Any, current: Any, key: String, into d: UserDefaults) {
+        let nextVal = SyncValue(foundation: value)
+        if let existing = d.object(forKey: key) {
+            if SyncValue.same(SyncValue(foundation: existing), nextVal) { return }
+            d.set(value, forKey: key)
+            return
+        }
+        if SyncValue.same(SyncValue(foundation: current), nextVal) { return }
+        d.set(value, forKey: key)
+    }
+
+    private static func writeBoolDefaultIfChanged(_ value: Bool, current: Bool, key: String, into d: UserDefaults) {
+        if d.object(forKey: key) != nil {
+            if d.bool(forKey: key) != value { d.set(value, forKey: key) }
+            return
+        }
+        if value != current { d.set(value, forKey: key) }
     }
 }

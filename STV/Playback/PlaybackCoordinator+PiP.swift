@@ -67,6 +67,7 @@ extension PlaybackCoordinator {
         restoringPiP = false
         pipRestoreGraceUntil = .distantPast
         pipActive = true
+        onPiPWillStart?()
         engine.setPiPActive(true)
         if pausedByBackground {
             pausedByBackground = false
@@ -80,6 +81,8 @@ extension PlaybackCoordinator {
         restoringPiP = false
         engine.setPiPActive(false)
         continuePiP = false
+        onPiPDidStop?()
+        waitsForPiPRestoreCompletion = false
         if !backgrounded { pipError = error.localizedDescription }
     }
 
@@ -97,6 +100,10 @@ extension PlaybackCoordinator {
     func handlePiPRestoreUI(matchesController: Bool = true) -> Bool {
         restoringPiP = true
         pipActive = false
+        if let onPiPRestoreUI {
+            guard matchesController else { return false }
+            return onPiPRestoreUI()
+        }
         return matchesController && observer != nil
     }
 
@@ -109,6 +116,8 @@ extension PlaybackCoordinator {
         let wasRestoring = restoringPiP
         pipActive = false
         restoringPiP = false
+        onPiPDidStop?()
+        waitsForPiPRestoreCompletion = false
         clockAnchor = nil
         // A software source or fallback can replace the PiP content during an episode load.
         // That stop belongs to the handover, not to the user pressing the close button.
@@ -178,7 +187,9 @@ extension PlaybackCoordinator {
         }
         // Keep `restoringPiP` intact if `willEnterForeground` / `restoreUserInterface` already started
         // stopping PiP; `pictureInPictureControllerDidStopPictureInPicture` will consume and clear it.
-        resumeIfRequested()
+        let deferForOwnedPiPRestore = waitsForPiPRestoreCompletion && restoringPiP
+        if !deferForOwnedPiPRestore { resumeIfRequested() }
+        guard !deferForOwnedPiPRestore else { return }
         // Engine foreground restoration may itself be asynchronous. Reconcile once afterwards,
         // re-reading intent so a pause pressed in the meantime always wins.
         let token = activation
