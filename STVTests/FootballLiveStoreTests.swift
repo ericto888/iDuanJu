@@ -1279,6 +1279,40 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
     }
 
     @MainActor
+    func testUnpartitionedIncompleteResultExpandsOnlyUnconfirmedUTCDateKeys() throws {
+        let localDate = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-05T00:00:00Z"))
+        let allKeys = Set(
+            ESPNFootballProvider.utcDaysCovering(localDate: localDate)
+                .map { FootballLiveStore.utcDatePartitionKey(for: $0) }
+        )
+        let confirmedKey = try XCTUnwrap(allKeys.sorted().first)
+
+        let expanded = FootballLiveStore.expandedFailedDateKeys(
+            failedDateKeys: ["all"],
+            successfulDateKeys: [confirmedKey],
+            isComplete: false,
+            localDate: localDate
+        )
+        XCTAssertEqual(expanded, allKeys.subtracting([confirmedKey]))
+
+        let emptyFailureKeys = FootballLiveStore.expandedFailedDateKeys(
+            failedDateKeys: [],
+            successfulDateKeys: [],
+            isComplete: false,
+            localDate: localDate
+        )
+        XCTAssertEqual(emptyFailureKeys, allKeys)
+
+        let complete = FootballLiveStore.expandedFailedDateKeys(
+            failedDateKeys: ["all"],
+            successfulDateKeys: ["all"],
+            isComplete: true,
+            localDate: localDate
+        )
+        XCTAssertTrue(complete.isEmpty)
+    }
+
+    @MainActor
     func testInitialProviderFailureIsAttributedToEveryUTCPartitionForSelectedLocalDate() async throws {
         struct FailingProvider: FootballLiveScoreboardProviding {
             func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] {
