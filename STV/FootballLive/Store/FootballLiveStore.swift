@@ -218,7 +218,7 @@ final class FootballLiveStore: ObservableObject {
         }
     }
 
-    private func datePartitionFailures(
+    private func datePartitionFailureStates(
         for leagueSlug: String,
         localDate: Date?
     ) -> [String: DatePartitionFailureState] {
@@ -241,7 +241,7 @@ final class FootballLiveStore: ObservableObject {
         date: Date?
     ) {
         for slug in leagueSlugs {
-            let failures = datePartitionFailures(for: slug, localDate: date)
+            let failures = datePartitionFailureStates(for: slug, localDate: date)
             if failures.isEmpty {
                 if !fetchedFailedLeagueSlugs.contains(slug) {
                     failedLeagueSlugs.remove(slug)
