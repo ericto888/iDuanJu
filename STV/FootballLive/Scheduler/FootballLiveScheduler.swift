@@ -66,23 +66,18 @@ final class FootballLiveScheduler {
                 // that prevents configure() from restarting polling later.
                 if !Task.isCancelled { self?.loopTask = nil }
             }
-            await store.load(leagueSlugs: slugs, date: selectedDate)
-            let initiallyRefreshableSlugs = slugs.filter { slug in
-                Self.hasRefreshableMatch(store.matches.filter { $0.leagueSlug == slug }, now: Date())
-            }
-            if !initiallyRefreshableSlugs.isEmpty {
-                // Refresh persisted live fixtures and matches reaching kickoff immediately on activation.
-                await store.refreshLiveMatches(leagueSlugs: initiallyRefreshableSlugs)
-            }
+            // Activation always refreshes the complete selected league scoreboards.
+            // A cached daily schedule is useful for instant display, not a replacement
+            // for the authoritative live scoreboard refresh.
+            await store.load(leagueSlugs: slugs, date: selectedDate, forceRefresh: true)
+            // Snapshot requests are now correction-only and self-select anomalous fixtures.
+            await store.refreshLiveMatches(leagueSlugs: slugs)
             var states: [String: LeagueScheduleState] = [:]
             let initialNow = Date()
             for slug in slugs {
                 let leagueMatches = store.matches.filter { $0.leagueSlug == slug }
                 let fingerprint = Self.contentFingerprint(for: leagueMatches)
-                let hasDynamicMatches = Self.hasRefreshableMatch(leagueMatches, now: initialNow)
-                let failed = hasDynamicMatches
-                    ? store.failedLiveSnapshotLeagueSlugs.contains(slug)
-                    : store.failedLeagueSlugsForScheduling.contains(slug)
+                let failed = store.failedLeagueSlugsForScheduling.contains(slug)
                 let serverDeadline = store.retryNotBefore(for: slug)
                 let nextDue: Date
                 if failed {
@@ -121,25 +116,17 @@ final class FootballLiveScheduler {
                 let now = Date()
                 let dueSlugs = slugs.filter { (states[$0]?.nextDueAt ?? .distantFuture) <= now }
                 guard !dueSlugs.isEmpty else { continue }
-                // Daily fixtures are effectively static after the first scoreboard load.
-                // For leagues with displayed-live or kickoff-window matches, refresh each event through
-                // its lightweight snapshot endpoint instead of re-downloading the whole league schedule.
-                let dynamicDueSlugs = dueSlugs.filter { slug in
-                    Self.hasRefreshableMatch(store.matches.filter { $0.leagueSlug == slug }, now: now)
-                }
-                let scoreboardDueSlugs = dueSlugs.filter { !dynamicDueSlugs.contains($0) }
-                if !scoreboardDueSlugs.isEmpty {
-                    await store.refreshLeaguePartitions(
-                        scoreboardDueSlugs,
-                        selectedLeagueSlugs: slugs,
-                        date: selectedDate
-                    )
-                }
-                if !dynamicDueSlugs.isEmpty {
-                    // This includes scheduled fixtures entering kickoff, not only matches
-                    // already classified as live by the display-state threshold.
-                    await store.refreshLiveMatches(leagueSlugs: dynamicDueSlugs)
-                }
+                // Every due league refreshes its complete scoreboard partition first.
+                // This discovers new, postponed, rescheduled and missing fixtures while
+                // keeping successful league partitions independent from failed ones.
+                await store.refreshLeaguePartitions(
+                    dueSlugs,
+                    selectedLeagueSlugs: slugs,
+                    date: selectedDate
+                )
+                // Only after the authoritative scoreboard merge do we probe anomalous
+                // kickoff/live fixtures through the lightweight single-event endpoint.
+                await store.refreshLiveMatches(leagueSlugs: dueSlugs)
                 guard !Task.isCancelled else { break }
 
                 let refreshedAt = Date()
@@ -152,17 +139,7 @@ final class FootballLiveScheduler {
                         contentFingerprint: fingerprint
                     )
                     let hasDisplayedLive = Self.hasDisplayedLiveMatch(leagueMatches, now: refreshedAt)
-                    let hasLiveSnapshotFailure = dynamicDueSlugs.contains(slug)
-                        && store.failedLiveSnapshotLeagueSlugs.contains(slug)
-                    if hasLiveSnapshotFailure {
-                        state.failureStreak += 1
-                        let backoff = Self.backoffDelay(for: state.failureStreak)
-                        let serverDeadline = store.retryNotBefore(for: slug) ?? .distantPast
-                        state.nextDueAt = max(
-                            refreshedAt.addingTimeInterval(backoff),
-                            serverDeadline.addingTimeInterval(1)
-                        )
-                    } else if hasDisplayedLive {
+                    if store.failedLeagueSlugsForScheduling.contains(slug) {
                         // Single-event snapshot polling is independent of scoreboard failures.
                         // Keep every displayed-live fixture on the short refresh cadence.
                         state.lastSuccessAt = refreshedAt
@@ -173,14 +150,6 @@ final class FootballLiveScheduler {
                         state.failureStreak = 0
                         state.nextDueAt = refreshedAt.addingTimeInterval(
                             Self.refreshInterval(for: leagueMatches, now: refreshedAt)
-                        )
-                    } else if store.failedLeagueSlugsForScheduling.contains(slug) {
-                        state.failureStreak += 1
-                        let backoff = Self.backoffDelay(for: state.failureStreak)
-                        let serverDeadline = store.retryNotBefore(for: slug) ?? .distantPast
-                        state.nextDueAt = max(
-                            refreshedAt.addingTimeInterval(backoff),
-                            serverDeadline.addingTimeInterval(1)
                         )
                     } else {
                         state.lastSuccessAt = refreshedAt
