@@ -502,6 +502,86 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         return .success(matches, responseMetadata: responseMetadata, successfulDateKeys: successfulDateKeys)
     }
 
+    /// Fetch exactly one ESPN UTC YYYYMMDD partition. This deliberately bypasses
+    /// local-day expansion so the scheduler can retry a failed partition without
+    /// re-requesting the neighboring UTC date.
+    func fetchScoreboardResult(leagueSlug: String, utcDateKey: String) async throws -> FootballLeagueScoreboardResult {
+        guard Self.isValidLeagueSlug(leagueSlug),
+              let utcDate = Self.utcDate(from: utcDateKey),
+              !hosts.isEmpty else {
+            throw ESPNFootballProviderError.invalidResponse
+        }
+
+        let batches = await fetchBatches(indices: [0], queryDates: [utcDate], leagueSlug: leagueSlug)
+        try Task.checkCancellation()
+        guard let batch = batches.first else {
+            return .incomplete([], reason: "UTC date response missing", failedDateKeys: [utcDateKey])
+        }
+        let (_, data, failure, retryAt, metadata) = batch
+        if let failure {
+            return .incomplete(
+                [], reason: "UTC date \(utcDateKey): \(failure)",
+                retryNotBefore: retryAt, responseMetadata: metadata.map { [$0] } ?? [],
+                failedDateKeys: [utcDateKey]
+            )
+        }
+        guard let data else {
+            return .incomplete(
+                [], reason: "UTC date \(utcDateKey): response missing",
+                responseMetadata: metadata.map { [$0] } ?? [],
+                failedDateKeys: [utcDateKey]
+            )
+        }
+
+        do {
+            let payload = try JSONDecoder().decode(ESPNFootballScoreboardDTO.self, from: data)
+            let diagnostics = ESPNFootballMapper.diagnose(payload, leagueSlug: leagueSlug)
+            let receivedAt = metadata?.receivedAt ?? Date()
+            let mapped = diagnostics.matches.map { source -> FootballLiveMatch in
+                var match = source
+                match.receivedAt = receivedAt
+                match.sourceUpdatedAt = metadata?.lastModified
+                return match
+            }
+            if !diagnostics.incompleteEventIDs.isEmpty {
+                await invalidateConditionalResponse(host: metadata?.host) { host in
+                    try Self.makeRequest(host: host, leagueSlug: leagueSlug, date: utcDate)
+                }
+                return .incomplete(
+                    mapped,
+                    reason: "UTC date \(utcDateKey): \(diagnostics.incompleteEventIDs.count) fixture-shaped events incomplete",
+                    responseMetadata: metadata.map { [$0] } ?? [],
+                    failedDateKeys: [utcDateKey]
+                )
+            }
+            return .success(
+                mapped,
+                responseMetadata: metadata.map { [$0] } ?? [],
+                successfulDateKeys: [utcDateKey]
+            )
+        } catch {
+            await invalidateConditionalResponse(host: metadata?.host) { host in
+                try Self.makeRequest(host: host, leagueSlug: leagueSlug, date: utcDate)
+            }
+            return .incomplete(
+                [], reason: "UTC date \(utcDateKey): JSON decode failed: \(error)",
+                responseMetadata: metadata.map { [$0] } ?? [],
+                failedDateKeys: [utcDateKey]
+            )
+        }
+    }
+
+    private static func utcDate(from key: String) -> Date? {
+        guard key.count == 8, key.allSatisfy(\.isNumber) else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd"
+        guard let date = formatter.date(from: key), formatter.string(from: date) == key else { return nil }
+        return date
+    }
+
     private static func scoreboardDateKey(_ date: Date?) -> String {
         guard let date else { return "all" }
         var calendar = Calendar(identifier: .gregorian)
