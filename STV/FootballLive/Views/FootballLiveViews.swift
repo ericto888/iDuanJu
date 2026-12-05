@@ -347,7 +347,13 @@ struct FootballLiveHomeView: View {
     /// SwiftUI 只能按位置复用旧视图，就会出现“已开球仍显示未开始”。
     private var matchSections: [FootballMatchSection] {
         [
-            FootballMatchSection(id: "live", title: "正在直播", isLive: true, matches: liveMatches),
+            FootballMatchSection(
+                id: "live",
+                title: liveMatches.contains(where: { $0.isAwaitingUpstreamConfirmation(now: displayNow) })
+                    ? "直播中 / 等待数据" : "正在直播",
+                isLive: true,
+                matches: liveMatches
+            ),
             FootballMatchSection(id: "upcoming", title: "即将开始", isLive: false, matches: upcomingMatches),
             FootballMatchSection(id: "finished", title: "已结束", isLive: false, matches: finishedMatches),
             FootballMatchSection(id: "other", title: "其他赛事", isLive: false, matches: otherMatches),
@@ -539,16 +545,25 @@ struct FootballLiveHomeView: View {
                             Text("当前筛选 \(visibleMatches.count) 场")
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(STVTheme.tertiary)
+                            let awaitingCount = visibleMatches.filter {
+                                $0.isAwaitingUpstreamConfirmation(now: displayNow)
+                            }.count
                             let liveCount = visibleMatches.filter {
-                                [.live, .halftime, .extraTime, .penalties].contains($0.displayState(now: displayNow))
+                                [.live, .halftime, .extraTime, .penalties].contains($0.displayState(now: displayNow)) &&
+                                    !$0.isAwaitingUpstreamConfirmation(now: displayNow)
                             }.count
                             if liveCount > 0 {
                                 HStack(spacing: 4) {
                                     Circle().fill(Color.red).frame(width: 6, height: 6)
-                                    Text("\(liveCount) 场进行中")
+                                    Text("\(liveCount) 场直播中")
                                         .font(.caption.weight(.semibold).monospacedDigit())
                                         .foregroundStyle(.red)
                                 }
+                            }
+                            if awaitingCount > 0 {
+                                Text("\(awaitingCount) 场已开球待确认")
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(.orange)
                             }
                         }
                         .padding(.top, 12)
@@ -1175,7 +1190,12 @@ struct FootballMatchCard: View {
         [.live, .halftime, .extraTime, .penalties].contains(displayState)
     }
 
+    private var isAwaitingData: Bool {
+        match.isAwaitingUpstreamConfirmation(now: now)
+    }
+
     private var statusColor: Color {
+        if isAwaitingData { return .orange }
         if isLive { return .red }
         switch displayState {
         case .finished: return STVTheme.secondary
@@ -1206,6 +1226,10 @@ struct FootballMatchCard: View {
                             .foregroundStyle(STVTheme.secondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
+                    } else if isAwaitingData {
+                        Text("等待数据")
+                            .font(.system(size: 17, weight: .semibold, design: .rounded))
+                            .foregroundStyle(STVTheme.secondary)
                     } else {
                         HStack(spacing: 8) {
                             Text(match.homeScore.map(String.init) ?? "–")
@@ -1276,7 +1300,7 @@ struct FootballMatchCard: View {
             }
             Spacer(minLength: 4)
             HStack(spacing: 5) {
-                if isLive {
+                if isLive && !isAwaitingData {
                     // 统一脉冲红点：闪烁只在出现时触发一次，日期横滑回来后布局稳定，
                     // 不会被 repeatForever 捕获导致红点左右漂移。
                     FootballLivePulseDot(size: 6)
@@ -1374,6 +1398,7 @@ struct FootballMatchCard: View {
     }
 
     private func scoreStatusText(_ match: FootballLiveMatch) -> String {
+        if isAwaitingData { return "已开球 · 等待数据" }
         switch displayState {
         case .live: "直播中"
         case .halftime: "中场休息"
