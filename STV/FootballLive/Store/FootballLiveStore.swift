@@ -123,7 +123,7 @@ final class FootballLiveStore: ObservableObject {
             let key = Self.liveSnapshotFailureKey(leagueSlug: slug, eventID: match.providerEventID)
             guard liveSnapshotFailures.contains(key),
                   let failedAt = liveSnapshotFailureAt[key],
-                  now.timeIntervalSince(failedAt) < snapshotFailureVisibilityLifetime else { return nil }
+                  Self.isSnapshotFailureVisible(failedAt: failedAt, now: now, lifetime: snapshotFailureVisibilityLifetime) else { return nil }
             return slug
         })
     }
@@ -148,6 +148,14 @@ final class FootballLiveStore: ObservableObject {
         liveSnapshotFailureAt = liveSnapshotFailureAt.filter { !$0.key.hasPrefix(prefix) }
     }
 
+    static func isSnapshotFailureVisible(
+        failedAt: Date,
+        now: Date,
+        lifetime: TimeInterval = 15 * 60
+    ) -> Bool {
+        now.timeIntervalSince(failedAt) < lifetime
+    }
+
     static func snapshotFailureBackoff(for failureStreak: Int) -> TimeInterval {
         switch max(1, failureStreak) {
         case 1: return 120
@@ -161,7 +169,7 @@ final class FootballLiveStore: ObservableObject {
     private func updateFreshnessState() {
         let now = Date()
         let expiredFailureKeys = liveSnapshotFailureAt.compactMap { key, failedAt in
-            now.timeIntervalSince(failedAt) >= snapshotFailureVisibilityLifetime ? key : nil
+            !Self.isSnapshotFailureVisible(failedAt: failedAt, now: now, lifetime: snapshotFailureVisibilityLifetime) ? key : nil
         }
         for key in expiredFailureKeys {
             liveSnapshotFailureAt[key] = nil
