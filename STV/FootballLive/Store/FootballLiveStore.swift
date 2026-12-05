@@ -79,6 +79,8 @@ final class FootballLiveStore: ObservableObject {
     private var detailTaskTokens: [String: UUID] = [:]
     /// 同一场比赛的并发刷新合并成一个请求，避免下拉刷新与定时刷新重复请求。
     private var matchRefreshTasks: [String: Task<Void, Never>] = [:]
+    /// Event snapshots that most recently failed; keyed by league + event.
+    private var liveSnapshotFailures: Set<String> = []
     private var lastScheduledCorrectionAt: [String: Date] = [:]
     private var lastMeaningfulChangeAt: [String: Date] = [:]
     private var lastLiveSnapshotAttemptAt: [String: Date] = [:]
@@ -99,6 +101,16 @@ final class FootballLiveStore: ObservableObject {
     private var leagueRetryNotBefore: [String: Date] = [:]
     var retryNotBefore: Date? { leagueRetryNotBefore.values.max() }
     var failedLeagueSlugsForScheduling: Set<String> { failedLeagueSlugs }
+    var failedLiveSnapshotLeagueSlugs: Set<String> {
+        Set(matches.compactMap { match in
+            guard let slug = match.leagueSlug,
+                  liveSnapshotFailures.contains(Self.liveSnapshotFailureKey(leagueSlug: slug, eventID: match.providerEventID)) else { return nil }
+            return slug
+        })
+    }
+    private static func liveSnapshotFailureKey(leagueSlug: String, eventID: String) -> String {
+        "\(leagueSlug)#\(eventID)"
+    }
     func retryNotBefore(for leagueSlug: String) -> Date? { leagueRetryNotBefore[leagueSlug] }
     init(service: ESPNFootballService = ESPNFootballService(), cache: FootballLiveCache = FootballLiveCache()) {
         self.service = service
@@ -114,7 +126,7 @@ final class FootballLiveStore: ObservableObject {
             refreshTask = nil
             refreshFollowUpRequested = false
             matches = []; matchUpdateRevisions.removeAll(); activeCacheKey = nil; lastReceivedAt = nil
-            failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; lastError = nil; isStale = false; isLoading = false
+            failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; liveSnapshotFailures.removeAll(); lastError = nil; isStale = false; isLoading = false
             return
         }
         let key = Self.makeCacheKey(slugs: slugs, date: date)
@@ -156,7 +168,7 @@ final class FootballLiveStore: ObservableObject {
                 failedLeagueSlugs = snapshot.failedLeagueSlugs
                 leagueFailureMessages = [:]
                 leagueRetryNotBefore = snapshot.retryNotBeforeByLeague
-                isStale = !snapshot.failedLeagueSlugs.isEmpty
+                isStale = !snapshot.failedLeagueSlugs.isEmpty || !failedLiveSnapshotLeagueSlugs.isEmpty
             } else {
                 matches = []; lastReceivedAt = nil; failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; isStale = false
             }
@@ -178,7 +190,7 @@ final class FootballLiveStore: ObservableObject {
             guard requestGeneration == generation else { return }
             matches = cached.matches
             lastReceivedAt = cached.savedAt
-            isStale = cached.isStale
+            isStale = cached.isStale || !failedLiveSnapshotLeagueSlugs.isEmpty
             failedLeagueSlugs = cached.isStale ? Set(slugs) : []
             if !cached.isStale, !cached.matches.isEmpty {
                 // A fresh daily schedule can be reused after an app restart as well.
@@ -225,7 +237,7 @@ final class FootballLiveStore: ObservableObject {
                 self.failedLeagueSlugs = fetched.failedLeagueSlugs
                 self.leagueFailureMessages = fetched.failureMessages
                 self.leagueRetryNotBefore = self.leagueRetryNotBefore.filter { fetched.failedLeagueSlugs.contains($0.key) }
-                self.isStale = !fetched.failedLeagueSlugs.isEmpty
+                self.isStale = !fetched.failedLeagueSlugs.isEmpty || !self.failedLiveSnapshotLeagueSlugs.isEmpty
                 self.lastError = fetched.failureMessages.isEmpty ? nil : fetched.failureMessages
                     .sorted { $0.key < $1.key }
                     .map { "\($0.key): \($0.value)" }
@@ -291,7 +303,7 @@ final class FootballLiveStore: ObservableObject {
             failedLeagueSlugs = failedLeagueSlugs.subtracting(due).union(fetched.failedLeagueSlugs)
             leagueFailureMessages = leagueFailureMessages.filter { !due.contains($0.key) }
             leagueFailureMessages.merge(fetched.failureMessages) { _, new in new }
-            isStale = !failedLeagueSlugs.isEmpty
+            isStale = !failedLeagueSlugs.isEmpty || !failedLiveSnapshotLeagueSlugs.isEmpty
             lastError = leagueFailureMessages.isEmpty ? nil : leagueFailureMessages
                 .sorted { $0.key < $1.key }
                 .map { "\($0.key): \($0.value)" }
@@ -319,7 +331,7 @@ final class FootballLiveStore: ObservableObject {
                 failedLeagueSlugs.insert(slug)
                 leagueFailureMessages[slug] = String(describing: error)
             }
-            isStale = !failedLeagueSlugs.isEmpty
+            isStale = !failedLeagueSlugs.isEmpty || !failedLiveSnapshotLeagueSlugs.isEmpty
             lastError = leagueFailureMessages.values.sorted().joined(separator: "; ")
             isLoading = false
             // Keep the last confirmed data available across view changes and app
@@ -381,6 +393,7 @@ final class FootballLiveStore: ObservableObject {
             guard let current = match(id: candidate.id) else { return candidate }
             guard !Self.isStale(
                 state: candidate.state,
+                    periodNumber: candidate.periodNumber,
                 elapsedSeconds: candidate.elapsedSeconds,
                 receivedAt: candidate.receivedAt,
                 against: current
@@ -409,7 +422,7 @@ final class FootballLiveStore: ObservableObject {
         failedLeagueSlugs.remove(leagueSlug)
         leagueFailureMessages[leagueSlug] = nil
         leagueRetryNotBefore[leagueSlug] = nil
-        isStale = !failedLeagueSlugs.isEmpty
+        isStale = !failedLeagueSlugs.isEmpty || !failedLiveSnapshotLeagueSlugs.isEmpty
         lastError = leagueFailureMessages.isEmpty ? nil : leagueFailureMessages
             .sorted { $0.key < $1.key }
             .map { "\($0.key): \($0.value)" }
@@ -614,10 +627,14 @@ final class FootballLiveStore: ObservableObject {
     }
 
     private func performRefreshMatch(leagueSlug: String, eventID: String) async {
+        let failureKey = Self.liveSnapshotFailureKey(leagueSlug: leagueSlug, eventID: eventID)
         do {
             // 真正的单场接口：只拉这一场的轻量载荷（实测 ~7KB），不再整联赛 scoreboard 假装单场刷新。
             let snapshot = try await service.fetchMatchSnapshot(leagueSlug: leagueSlug, eventID: eventID)
             guard !Task.isCancelled else { return }
+            liveSnapshotFailures.remove(failureKey)
+            isStale = !failedLeagueSlugs.isEmpty || !failedLiveSnapshotLeagueSlugs.isEmpty
+            if !isStale { lastError = nil }
             // 只更新当前查询里正在展示的比赛，避免把其他日期/联赛的数据写进活动快照。
             // 旧响应保护在 applySnapshot 内统一处理，不在这里丢弃合法的详情页刷新。
             let previousMatch = matches.first { $0.leagueSlug == leagueSlug && $0.providerEventID == snapshot.providerEventID }
@@ -632,7 +649,7 @@ final class FootballLiveStore: ObservableObject {
             // boundary after a single-fixture refresh. Persist the merged snapshot for the active query.
             let now = Date()
             lastReceivedAt = now
-            isStale = !failedLeagueSlugs.isEmpty
+            isStale = !failedLeagueSlugs.isEmpty || !failedLiveSnapshotLeagueSlugs.isEmpty
             if let requestCacheKey = activeCacheKey {
                 storeMemorySnapshot(matches, key: requestCacheKey, savedAt: now, failedLeagueSlugs: failedLeagueSlugs, retryNotBeforeByLeague: leagueRetryNotBefore)
                 await cache.write(
@@ -646,7 +663,10 @@ final class FootballLiveStore: ObservableObject {
         } catch is CancellationError {
             // Leave the last confirmed ESPN snapshot visible.
         } catch {
-            // A transient refresh failure must not erase valid match data.
+            // Keep the last confirmed data, but report this event failure to the scheduler/UI.
+            liveSnapshotFailures.insert(failureKey)
+            isStale = true
+            lastError = "部分直播比赛数据刷新失败，暂时保留上次有效数据。"
         }
     }
 
@@ -691,6 +711,7 @@ final class FootballLiveStore: ObservableObject {
                 guard let current = match(id: candidate.id) else { return candidate }
                 guard !Self.isStale(
                     state: candidate.state,
+                    periodNumber: candidate.periodNumber,
                     elapsedSeconds: candidate.elapsedSeconds,
                     receivedAt: candidate.receivedAt,
                     against: current
@@ -718,6 +739,13 @@ final class FootballLiveStore: ObservableObject {
             let previousMatches = matches
             let merged = Self.recordingFinishObservation(Array(mergedByID.values), previous: previousMatches, known: finishObservations)
             matches = merged.sorted(by: Self.isOrderedBefore)
+            if !successfulLeagueSlugs.isEmpty {
+                let recoveredKeys = Set(matches.compactMap { match -> String? in
+                    guard let slug = match.leagueSlug, successfulLeagueSlugs.contains(slug) else { return nil }
+                    return Self.liveSnapshotFailureKey(leagueSlug: slug, eventID: match.providerEventID)
+                })
+                liveSnapshotFailures.subtract(recoveredKeys)
+            }
             recordLiveProgressObservations(incoming: accepted, previous: previousMatches, now: Date())
             let activeLiveIDs = Set(matches.filter(\.isLiveLike).map(\.id))
             lastMeaningfulChangeAt = lastMeaningfulChangeAt.filter { activeLiveIDs.contains($0.key) }
@@ -732,6 +760,7 @@ final class FootballLiveStore: ObservableObject {
                 guard let current = match(id: candidate.id),
                       !Self.isStale(
                           state: candidate.state,
+                    periodNumber: candidate.periodNumber,
                           elapsedSeconds: candidate.elapsedSeconds,
                           receivedAt: candidate.receivedAt,
                           against: current
@@ -768,6 +797,7 @@ final class FootballLiveStore: ObservableObject {
     /// 整批 scoreboard 与单场接口共用同一判定，防止详情页刚写入的新比分被滞后响应覆盖。
     static func isStale(
         state incomingState: FootballLiveMatchState,
+        periodNumber incomingPeriodNumber: Int?,
         elapsedSeconds incomingClock: Int?,
         receivedAt: Date,
         against current: FootballLiveMatch
@@ -785,7 +815,7 @@ final class FootballLiveStore: ObservableObject {
         // 因为 halftime -> live 是正常的下半场开球。
         if current.isLiveLike, incomingIsLiveLike,
            let currentPeriod = current.periodNumber,
-           let incomingPeriod = current.periodNumber,
+           let incomingPeriod = incomingPeriodNumber,
            incomingPeriod < currentPeriod {
             return true
         }
