@@ -672,35 +672,40 @@ struct FootballLiveHomeView: View {
         }
         .task {
             while !Task.isCancelled {
-                let now = Date()
-                displayNow = now
+                if scenePhase == .active {
+                    let now = Date()
+                    displayNow = now
 
-                let currentTimeZoneIdentifier = TimeZone.autoupdatingCurrent.identifier
-                let timeZoneChanged = currentTimeZoneIdentifier != observedTimeZoneIdentifier
-                let localDayChanged = selectedDateFollowsToday && !Calendar.current.isDate(selectedDate, inSameDayAs: now)
-                if timeZoneChanged || localDayChanged {
-                    observedTimeZoneIdentifier = currentTimeZoneIdentifier
-                    if selectedDateFollowsToday {
-                        let today = Calendar.current.startOfDay(for: now)
-                        selectedDate = today
-                        dateStripAnchor = today
-                    }
-                    // A timezone change alters which UTC scoreboard dates cover the
-                    // selected local day, even if its YYYYMMDD label happens to match.
-                    let slugs = selectedSlugs
-                    let date = queryDate
-                    scheduler.configure(leagueSlugs: slugs, date: date)
-                    Task {
-                        await store.load(
-                            leagueSlugs: slugs,
-                            date: date,
-                            forceRefresh: true
-                        )
+                    let currentTimeZoneIdentifier = TimeZone.autoupdatingCurrent.identifier
+                    let timeZoneChanged = currentTimeZoneIdentifier != observedTimeZoneIdentifier
+                    let localDayChanged = selectedDateFollowsToday && !Calendar.current.isDate(selectedDate, inSameDayAs: now)
+                    if timeZoneChanged || localDayChanged {
+                        observedTimeZoneIdentifier = currentTimeZoneIdentifier
+                        if selectedDateFollowsToday {
+                            let today = Calendar.current.startOfDay(for: now)
+                            selectedDate = today
+                            dateStripAnchor = today
+                        }
+                        // A timezone change alters which UTC scoreboard dates cover the
+                        // selected local day, even if its YYYYMMDD label happens to match.
+                        let slugs = selectedSlugs
+                        let date = queryDate
+                        scheduler.configure(leagueSlugs: slugs, date: date)
+                        Task {
+                            await store.load(
+                                leagueSlugs: slugs,
+                                date: date,
+                                forceRefresh: true
+                            )
+                        }
                     }
                 }
 
                 do {
-                    try await Task.sleep(nanoseconds: 5_000_000_000)
+                    // Keep the display clock quiet while the app is backgrounded.
+                    // Foreground activation updates it immediately in onChange below.
+                    let interval: UInt64 = scenePhase == .active ? 5_000_000_000 : 30_000_000_000
+                    try await Task.sleep(nanoseconds: interval)
                 } catch {
                     break
                 }
@@ -791,7 +796,10 @@ struct FootballLiveHomeView: View {
                 reloadSelection()
             }
         }
-        .onChange(of: scenePhase) { scheduler.setForeground($0 == .active) }
+        .onChange(of: scenePhase) {
+            scheduler.setForeground($0 == .active)
+            if $0 == .active { displayNow = Date() }
+        }
     }
 
     private func leagueChip(_ title: String, value: String) -> some View {
