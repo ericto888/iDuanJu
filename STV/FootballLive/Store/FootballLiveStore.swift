@@ -393,7 +393,7 @@ final class FootballLiveStore: ObservableObject {
             guard let current = match(id: candidate.id) else { return candidate }
             guard !Self.isStale(
                 state: candidate.state,
-                    periodNumber: candidate.periodNumber,
+                periodNumber: candidate.periodNumber,
                 elapsedSeconds: candidate.elapsedSeconds,
                 receivedAt: candidate.receivedAt,
                 against: current
@@ -760,7 +760,7 @@ final class FootballLiveStore: ObservableObject {
                 guard let current = match(id: candidate.id),
                       !Self.isStale(
                           state: candidate.state,
-                    periodNumber: candidate.periodNumber,
+                          periodNumber: candidate.periodNumber,
                           elapsedSeconds: candidate.elapsedSeconds,
                           receivedAt: candidate.receivedAt,
                           against: current
