@@ -560,10 +560,10 @@ final class FootballLiveStore: ObservableObject {
         matchRefreshTasks[key] = nil
     }
 
-    /// Refresh every displayed-live fixture and every fixture entering its kickoff window using the lightweight event snapshot endpoint.
-    /// Daily fixture lists are stable after the initial scoreboard load; live polling must not
-    /// repeatedly download and replace the whole day's schedule.
-    /// All candidates are enqueued together; the shared ESPN transport limiter caps actual HTTP concurrency at three.
+    /// Scoreboard is the primary live-data path. This method is only a correction layer:
+    /// probe kickoff fixtures that remain scheduled after the display grace window, and
+    /// live fixtures whose scoreboard clock/score has stopped making meaningful progress.
+    /// The shared ESPN transport limiter still caps all requests at three.
     func refreshLiveMatches(
         leagueSlugs: [String]? = nil,
         force: Bool = false,
@@ -579,25 +579,33 @@ final class FootballLiveStore: ObservableObject {
                 if userLoadingCount == 0 { isUserLoading = false }
             }
         }
+
         let now = Date()
         let selectedSlugs = leagueSlugs.map { Set($0) }
-        let cooldown: TimeInterval = 8
-        let liveStates: Set<FootballLiveMatchState> = [.live, .halftime, .extraTime, .penalties]
+        let correctionCooldown: TimeInterval = 120
         let candidates = matches.filter { match in
             if let selectedSlugs, !selectedSlugs.contains(match.leagueSlug ?? "") { return false }
-            let displayState = match.displayState(now: now)
-            let isDisplayedLive = liveStates.contains(displayState)
-            // Trigger an event snapshot around kickoff even before displayState flips to live.
-            // This closes the first-minute gap where ESPN's league scoreboard may still say scheduled.
-            let isKickoffWindow: Bool
+
+            let isKickoffMismatch: Bool
             if match.state == .scheduled, let kickoff = match.kickoffAt {
                 let elapsed = now.timeIntervalSince(kickoff)
-                isKickoffWindow = elapsed >= -10 && elapsed <= 4 * 3600
+                // The home card switches to live at +30s. Only then probe a lagging
+                // scoreboard fixture; do not snapshot every scheduled match in advance.
+                isKickoffMismatch = elapsed >= 30 && elapsed <= 4 * 3600
             } else {
-                isKickoffWindow = false
+                isKickoffMismatch = false
             }
-            guard isDisplayedLive || isKickoffWindow else { return false }
-            return force || now.timeIntervalSince(lastLiveSnapshotAttemptAt[match.id] ?? .distantPast) >= cooldown
+
+            let isStagnantLive: Bool
+            if [.live, .halftime, .extraTime, .penalties].contains(match.state) {
+                let lastProgress = lastMeaningfulChangeAt[match.id] ?? match.receivedAt
+                isStagnantLive = now.timeIntervalSince(lastProgress) >= correctionCooldown
+            } else {
+                isStagnantLive = false
+            }
+
+            guard isKickoffMismatch || isStagnantLive else { return false }
+            return force || now.timeIntervalSince(lastLiveSnapshotAttemptAt[match.id] ?? .distantPast) >= correctionCooldown
         }.sorted {
             (lastLiveSnapshotAttemptAt[$0.id] ?? .distantPast) < (lastLiveSnapshotAttemptAt[$1.id] ?? .distantPast)
         }
