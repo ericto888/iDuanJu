@@ -1710,6 +1710,55 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertEqual(calls, ["detail|detail-refresh", "snapshot|snapshot-refresh"])
     }
 
+    func testESPNRequestLimiterRemovesCancelledQueuedWaiterWithoutLeakingPermit() async throws {
+        let suffix = UUID().uuidString
+        let retryKey = "football.test.retry.\\(suffix)"
+        let rateKey = "football.test.rate.\\(suffix)"
+        let limitedAtKey = "football.test.limitedAt.\\(suffix)"
+        defer {
+            UserDefaults.standard.removeObject(forKey: retryKey)
+            UserDefaults.standard.removeObject(forKey: rateKey)
+            UserDefaults.standard.removeObject(forKey: limitedAtKey)
+        }
+
+        let limiter = ESPNRequestLimiter(
+            limit: 1,
+            retryDeadlineKey: retryKey,
+            requestRateKey: rateKey,
+            lastRateLimitKey: limitedAtKey
+        )
+        try await limiter.acquire()
+
+        let queued = Task {
+            try await limiter.acquire()
+            await limiter.release()
+        }
+        for _ in 0..<100 {
+            if await limiter.queuedRequestCount() == 1 { break }
+            await Task.yield()
+        }
+        let queuedBeforeCancellation = await limiter.queuedRequestCount()
+        XCTAssertEqual(queuedBeforeCancellation, 1)
+
+        queued.cancel()
+        do {
+            try await queued.value
+            XCTFail("A cancelled permit waiter must return without waiting for a release")
+        } catch is CancellationError {
+            // Expected: cancellation removes the waiter before it owns a permit.
+        } catch {
+            XCTFail("Unexpected permit waiter error: \\(error)")
+        }
+
+        let queuedAfterCancellation = await limiter.queuedRequestCount()
+        XCTAssertEqual(queuedAfterCancellation, 0)
+        await limiter.release()
+
+        // The permit released by the original owner remains available.
+        try await limiter.acquire()
+        await limiter.release()
+    }
+
     func testScoreboardCoalescerKeepsSharedRequestWhenOneWaiterCancels() async throws {
         actor CancellationProbe {
             private var cancelled = false
