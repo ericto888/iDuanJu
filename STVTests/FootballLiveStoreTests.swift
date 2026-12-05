@@ -1593,6 +1593,18 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
     }
 
     @MainActor
+    func testCompleteLocalDayResponseDoesNotReplaceWholeLeague() {
+        XCTAssertFalse(
+            FootballLiveStore.shouldReplaceWholeLeague(
+                successfulDateKeys: ["20261204", "20261205"]
+            )
+        )
+        XCTAssertTrue(
+            FootballLiveStore.shouldReplaceWholeLeague(successfulDateKeys: ["all"])
+        )
+    }
+
+    @MainActor
     func testUnpartitionedFailuresExpandToLocalUTCDateKeysWithoutOverridingSuccesses() throws {
         let localDate = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-05T00:00:00Z"))
         let tokyo = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
