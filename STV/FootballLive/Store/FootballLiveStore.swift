@@ -458,7 +458,7 @@ final class FootballLiveStore: ObservableObject {
             previous: previous,
             known: finishObservations
         ).sorted(by: Self.isOrderedBefore)
-        recordLiveProgressObservations(incoming: accepted, previous: previous, now: Date())
+        recordLiveProgressObservations(incoming: incoming, previous: previous)
         for updated in matches { recordFinishObservation(updated) }
         let retainedIDs = Set(matches.map(\\.id))
         matchUpdateRevisions = matchUpdateRevisions.filter { retainedIDs.contains($0.key) }
@@ -828,7 +828,7 @@ final class FootballLiveStore: ObservableObject {
                 })
                 liveSnapshotFailures.subtract(recoveredKeys)
             }
-            recordLiveProgressObservations(incoming: accepted, previous: previousMatches, now: Date())
+            recordLiveProgressObservations(incoming: incoming, previous: previousMatches)
             // Keep event-level cooldown state for retained fixtures, including delayed kickoff fixtures.
             let retainedMatchIDs = Set(matches.map(\.id))
             eventRefreshStates = eventRefreshStates.filter { id, state in
@@ -1022,17 +1022,23 @@ final class FootballLiveStore: ObservableObject {
 
     private func recordLiveProgressObservations(
         incoming: [FootballLiveMatch],
-        previous: [FootballLiveMatch],
-        now: Date
+        previous: [FootballLiveMatch]
     ) {
         let previousByID = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         for candidate in incoming {
             var state = eventRefreshStates[candidate.id] ?? EventRefreshState()
-            state.lastObservedAt = candidate.receivedAt
+            state.lastObservedAt = max(state.lastObservedAt ?? .distantPast, candidate.receivedAt)
             state.lastSource = .scoreboard
             if let old = previousByID[candidate.id] {
-                if Self.hasMeaningfulProgress(from: old, to: candidate) {
-                    state.lastChangedAt = now
+                let responseIsAcceptable = !Self.isStale(
+                    state: candidate.state,
+                    periodNumber: candidate.periodNumber,
+                    elapsedSeconds: candidate.elapsedSeconds,
+                    receivedAt: candidate.receivedAt,
+                    against: old
+                )
+                if responseIsAcceptable, Self.hasMeaningfulProgress(from: old, to: candidate) {
+                    state.lastChangedAt = candidate.receivedAt
                     state.failureStreak = 0
                     state.nextDueAt = nil
                 } else if state.lastChangedAt == nil {
