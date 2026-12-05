@@ -3,8 +3,9 @@
 - 日期：2026-12-05
 - 仓库：`ericto888/iDuanJu`
 - 基准分支：`fix/espn-live-refresh-partial-results`
-- 基准提交：`b7217a3`（文档定稿时远端最新）
-- 性质：设计文档，只做分析与规划，不包含业务代码修改
+- 当前工作分支：`fix/espn-live-refresh-partial-results`
+- 性质：长期设计基准 + 实现进度 + 验收记录；后续代码修改必须继续满足本文的目标与非目标
+- 验证原则：不自动触发 XCTest、编译或 IPA；仅在用户明确授权后手动执行
 - 关联文档：`docs/tasks/football-live-data-refresh-audit-20261204.md`
 
 ## 1. 结论
