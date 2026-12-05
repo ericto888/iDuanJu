@@ -12,21 +12,34 @@ struct FootballLeagueScoreboardResult: Sendable {
     let failureMessage: String?
     let retryNotBefore: Date?
     let responseMetadata: [ESPNResponseMetadata]
+    /// UTC YYYYMMDD partitions whose scoreboard responses were fully decoded and mapped.
+    /// "all" represents an unpartitioned request (date == nil).
+    let successfulDateKeys: Set<String>
+    let failedDateKeys: Set<String>
 
     static func success(
         _ matches: [FootballLiveMatch],
-        responseMetadata: [ESPNResponseMetadata] = []
+        responseMetadata: [ESPNResponseMetadata] = [],
+        successfulDateKeys: Set<String> = ["all"]
     ) -> Self {
-        Self(matches: matches, isComplete: true, failureMessage: nil, retryNotBefore: nil, responseMetadata: responseMetadata)
+        Self(
+            matches: matches, isComplete: true, failureMessage: nil, retryNotBefore: nil,
+            responseMetadata: responseMetadata, successfulDateKeys: successfulDateKeys, failedDateKeys: []
+        )
     }
 
     static func incomplete(
         _ matches: [FootballLiveMatch],
         reason: String,
         retryNotBefore: Date? = nil,
-        responseMetadata: [ESPNResponseMetadata] = []
+        responseMetadata: [ESPNResponseMetadata] = [],
+        successfulDateKeys: Set<String> = [],
+        failedDateKeys: Set<String> = ["all"]
     ) -> Self {
-        Self(matches: matches, isComplete: false, failureMessage: reason, retryNotBefore: retryNotBefore, responseMetadata: responseMetadata)
+        Self(
+            matches: matches, isComplete: false, failureMessage: reason, retryNotBefore: retryNotBefore,
+            responseMetadata: responseMetadata, successfulDateKeys: successfulDateKeys, failedDateKeys: failedDateKeys
+        )
     }
 }
 
@@ -129,12 +142,21 @@ final class ESPNFootballService: Sendable {
 
         for (index, result, failure) in results {
             let slug = slugs[index]
-            guard let result, result.isComplete else {
+            guard let result else {
                 failed.insert(slug)
-                failureMessages[slug] = result?.failureMessage ?? failure ?? "Scoreboard response incomplete"
+                failureMessages[slug] = failure ?? "Scoreboard response incomplete"
                 continue
             }
-            successful.insert(slug)
+            if result.isComplete {
+                successful.insert(slug)
+            } else {
+                failed.insert(slug)
+                failureMessages[slug] = result.failureMessage ?? "Scoreboard response incomplete"
+            }
+
+            // A partially successful league still contributes its complete UTC-date
+            // partitions. The Store will replace only those dates and retain failed dates.
+            guard result.isComplete || !result.successfulDateKeys.isEmpty else { continue }
             for match in result.matches {
                 if let current = matchesByID[match.id] {
                     matchesByID[match.id] = Self.preferredSnapshot(current, match)
@@ -144,7 +166,11 @@ final class ESPNFootballService: Sendable {
             }
         }
 
-        if successful.isEmpty {
+        let hasUsablePartialResults = results.contains {
+            guard let result = $0.1 else { return false }
+            return !result.isComplete && !result.successfulDateKeys.isEmpty
+        }
+        if successful.isEmpty && !hasUsablePartialResults {
             let detail = failureMessages.sorted { $0.key < $1.key }
                 .map { "\($0.key): \($0.value)" }.joined(separator: "; ")
             throw NSError(domain: "FootballLive.ESPN", code: -1,
