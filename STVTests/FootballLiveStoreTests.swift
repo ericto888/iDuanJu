@@ -32,6 +32,17 @@ final class FootballLiveStoreTests: XCTestCase {
         ))
     }
 
+    func testSnapshotFailureCleanupIsScopedToSuccessfulLeague() {
+        let failures: Set<String> = ["eng.1#event-a", "eng.1#event-b", "esp.1#event-c"]
+
+        let remaining = FootballLiveStore.clearingSnapshotFailures(
+            forLeagueSlug: "eng.1",
+            from: failures
+        )
+
+        XCTAssertEqual(remaining, ["esp.1#event-c"])
+    }
+
     func testForwardPeriodSnapshotIsNotRejectedAsStale() {
         var current = makeMatch("period-forward", state: .live)
         current.periodNumber = 1
