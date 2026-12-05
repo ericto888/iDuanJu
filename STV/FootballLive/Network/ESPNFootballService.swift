@@ -47,6 +47,11 @@ protocol FootballLiveDatePartitionProviding: Sendable {
     func fetchScoreboardResult(leagueSlug: String, utcDateKey: String) async throws -> FootballLeagueScoreboardResult
 }
 
+protocol FootballLiveTraceableScoreboardProviding: FootballLiveDetailedScoreboardProviding, FootballLiveDatePartitionProviding {
+    func fetchScoreboardResult(leagueSlug: String, date: Date?, refreshID: String) async throws -> FootballLeagueScoreboardResult
+    func fetchScoreboardResult(leagueSlug: String, utcDateKey: String, refreshID: String) async throws -> FootballLeagueScoreboardResult
+}
+
 protocol FootballLiveDetailedScoreboardProviding: Sendable {
     func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult
 }
@@ -133,6 +138,7 @@ final class ESPNFootballService: Sendable {
     func fetchScoreboards(
         leagueSlugs: [String],
         date: Date? = nil,
+        refreshID: String = UUID().uuidString,
         onLeagueResult: (@Sendable (String, FootballLeagueScoreboardResult?, String?) async -> Void)? = nil
     ) async throws -> FootballLiveScoreboardBatch {
         var seenSlugs = Set<String>()
@@ -141,7 +147,7 @@ final class ESPNFootballService: Sendable {
             return FootballLiveScoreboardBatch(matches: [], successfulLeagueSlugs: [], failedLeagueSlugs: [], failureMessages: [:], retryNotBefore: nil)
         }
 
-        var results = await fetchLeagues(indices: Array(slugs.indices), slugs: slugs, date: date, onLeagueResult: onLeagueResult)
+        var results = await fetchLeagues(indices: Array(slugs.indices), slugs: slugs, date: date, refreshID: refreshID, onLeagueResult: onLeagueResult)
         let retryIndices: [Int] = results.compactMap { item -> Int? in
             let resultFailure = item.1?.failureMessage ?? item.2
             guard item.1?.isComplete != true,
@@ -151,7 +157,7 @@ final class ESPNFootballService: Sendable {
         if !retryIndices.isEmpty, !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 700_000_000)
             try Task.checkCancellation()
-            let retried = await fetchLeagues(indices: retryIndices, slugs: slugs, date: date, onLeagueResult: onLeagueResult)
+            let retried = await fetchLeagues(indices: retryIndices, slugs: slugs, date: date, refreshID: refreshID, onLeagueResult: onLeagueResult)
             var byIndex = Dictionary(uniqueKeysWithValues: results.map { ($0.0, $0) })
             for item in retried {
                 if let previous = byIndex[item.0] {
@@ -231,6 +237,7 @@ final class ESPNFootballService: Sendable {
         indices: [Int],
         slugs: [String],
         date: Date?,
+        refreshID: String,
         onLeagueResult: (@Sendable (String, FootballLeagueScoreboardResult?, String?) async -> Void)?
     ) async -> [(Int, FootballLeagueScoreboardResult?, String?)] {
         let provider = self.provider
@@ -250,7 +257,7 @@ final class ESPNFootballService: Sendable {
                     let slug = slugs[slugIndex]
                     let key = "\(scopeID)|\(slug)|\(dateKey)"
                     let outcome = await coalescer.fetch(key: key) {
-                        let item = await Self.fetchLeague(provider: provider, index: slugIndex, slug: slug, date: date)
+                        let item = await Self.fetchLeague(provider: provider, index: slugIndex, slug: slug, date: date, refreshID: refreshID)
                         return (item.1, item.2)
                     }
                     guard !Task.isCancelled else { return (slugIndex, nil, "cancelled") }
@@ -294,9 +301,13 @@ final class ESPNFootballService: Sendable {
         provider: FootballLiveScoreboardProviding,
         index: Int,
         slug: String,
-        date: Date?
+        date: Date?,
+        refreshID: String
     ) async -> (Int, FootballLeagueScoreboardResult?, String?) {
         do {
+            if let traceable = provider as? FootballLiveTraceableScoreboardProviding {
+                return (index, try await traceable.fetchScoreboardResult(leagueSlug: slug, date: date, refreshID: refreshID), nil)
+            }
             if let detailed = provider as? FootballLiveDetailedScoreboardProviding {
                 return (index, try await detailed.fetchScoreboardResult(leagueSlug: slug, date: date), nil)
             }
@@ -390,7 +401,7 @@ final class ESPNFootballService: Sendable {
     }
 
     /// Refresh one UTC date partition independently from its neighboring dates.
-    func fetchScoreboardPartition(leagueSlug: String, utcDateKey: String) async throws -> FootballLeagueScoreboardResult {
+    func fetchScoreboardPartition(leagueSlug: String, utcDateKey: String, refreshID: String = UUID().uuidString) async throws -> FootballLeagueScoreboardResult {
         guard ESPNFootballProvider.isValidLeagueSlug(leagueSlug),
               utcDateKey.count == 8,
               utcDateKey.allSatisfy({ $0.isNumber }) else {
@@ -406,6 +417,9 @@ final class ESPNFootballService: Sendable {
         let key = "\(requestScopeID)|\(leagueSlug)|utc:\(utcDateKey)"
         let outcome = await inFlightScoreboards.fetch(key: key) {
             do {
+                if let traceable = partitionProvider as? FootballLiveTraceableScoreboardProviding {
+                    return (try await traceable.fetchScoreboardResult(leagueSlug: leagueSlug, utcDateKey: utcDateKey, refreshID: refreshID), nil)
+                }
                 return (try await partitionProvider.fetchScoreboardResult(leagueSlug: leagueSlug, utcDateKey: utcDateKey), nil)
             } catch is CancellationError {
                 return (nil, "cancelled")
