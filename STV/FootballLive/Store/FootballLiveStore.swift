@@ -547,10 +547,10 @@ final class FootballLiveStore: ObservableObject {
         matchRefreshTasks[key] = nil
     }
 
-    /// Refresh every fixture currently presented as live using the lightweight event snapshot endpoint.
+    /// Refresh every displayed-live fixture and every fixture entering its kickoff window using the lightweight event snapshot endpoint.
     /// Daily fixture lists are stable after the initial scoreboard load; live polling must not
     /// repeatedly download and replace the whole day's schedule.
-    /// Requests are launched in groups of three, matching the shared ESPN transport limit.
+    /// All candidates are enqueued together; the shared ESPN transport limiter caps actual HTTP concurrency at three.
     func refreshLiveMatches(
         leagueSlugs: [String]? = nil,
         force: Bool = false,
@@ -572,33 +572,41 @@ final class FootballLiveStore: ObservableObject {
         let liveStates: Set<FootballLiveMatchState> = [.live, .halftime, .extraTime, .penalties]
         let candidates = matches.filter { match in
             if let selectedSlugs, !selectedSlugs.contains(match.leagueSlug ?? "") { return false }
-            guard liveStates.contains(match.displayState(now: now)) else { return false }
+            let displayState = match.displayState(now: now)
+            let isDisplayedLive = liveStates.contains(displayState)
+            // Trigger an event snapshot around kickoff even before displayState flips to live.
+            // This closes the first-minute gap where ESPN's league scoreboard may still say scheduled.
+            let isKickoffWindow: Bool
+            if match.state == .scheduled, let kickoff = match.kickoffAt {
+                let elapsed = now.timeIntervalSince(kickoff)
+                isKickoffWindow = elapsed >= -10 && elapsed <= 4 * 3600
+            } else {
+                isKickoffWindow = false
+            }
+            guard isDisplayedLive || isKickoffWindow else { return false }
             return force || now.timeIntervalSince(lastLiveSnapshotAttemptAt[match.id] ?? .distantPast) >= cooldown
         }.sorted {
             (lastLiveSnapshotAttemptAt[$0.id] ?? .distantPast) < (lastLiveSnapshotAttemptAt[$1.id] ?? .distantPast)
         }
 
         guard !candidates.isEmpty else { return }
-        for start in stride(from: 0, to: candidates.count, by: 3) {
-            let batch = Array(candidates[start..<min(start + 3, candidates.count)])
-            await withTaskGroup(of: Void.self) { group in
-                for match in batch {
-                    guard let slug = match.leagueSlug else { continue }
-                    lastLiveSnapshotAttemptAt[match.id] = Date()
-                    group.addTask { [weak self] in
-                        guard let self else { return }
-                        await self.refreshMatch(
-                            leagueSlug: slug,
-                            eventID: match.providerEventID,
-                            date: match.kickoffAt,
-                            force: true
-                        )
-                    }
+        await withTaskGroup(of: Void.self) { group in
+            for match in candidates {
+                guard let slug = match.leagueSlug else { continue }
+                lastLiveSnapshotAttemptAt[match.id] = Date()
+                group.addTask { [weak self] in
+                    guard let self else { return }
+                    await self.refreshMatch(
+                        leagueSlug: slug,
+                        eventID: match.providerEventID,
+                        date: match.kickoffAt,
+                        force: true
+                    )
                 }
-                await group.waitForAll()
             }
-            guard !Task.isCancelled else { return }
+            await group.waitForAll()
         }
+        guard !Task.isCancelled else { return }
 
         lastLiveSnapshotAttemptAt = lastLiveSnapshotAttemptAt.filter {
             now.timeIntervalSince($0.value) < 4 * 3600
