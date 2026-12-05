@@ -1165,6 +1165,7 @@ HTTP 200 和收到新响应不等于内容更新；比分没有变化也不一�
    - 仅对开球超过展示切换宽限、但 ESPN Scoreboard 仍显示 Scheduled 的比赛进行纠偏。
    - 对已进入 Live / Halftime / Extra Time / Penalties 的比赛，只有比分、阶段或比赛时钟连续 120 秒没有有效进展时才进行 Snapshot 纠偏。
    - 同一场纠偏请求增加 120 秒冷却；手动全量刷新完成 Scoreboard 后也会检查异常候选，但仍遵守冷却，避免用户连续下拉造成 Snapshot 请求风暴。
+   - Scoreboard 合并后保留仍在当前赛程中的开球异常比赛的 Snapshot 尝试时间，避免 Scheduled 状态导致纠偏冷却被清理、进而每 20 秒重复请求。
    - 所有请求仍共用 ESPN 全局并发上限 3 和 Retry-After 限流。
 
 3. **全量手动刷新**
