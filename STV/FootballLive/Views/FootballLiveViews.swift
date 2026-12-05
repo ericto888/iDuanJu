@@ -278,6 +278,8 @@ struct FootballLiveHomeView: View {
     /// insert/remove/reorder rows or move a match between lifecycle sections.
     @State private var visibleMatchAnchorID: String?
     @State private var selectedDate = Calendar.current.startOfDay(for: Date())
+    /// Debounces date/league chips so rapid scrubbing only applies the final query.
+    @State private var selectionTask: Task<Void, Never>?
     /// Keep the home date pinned to "today" across local midnight and device timezone changes.
     @State private var selectedDateFollowsToday = true
     @State private var observedTimeZoneIdentifier = TimeZone.autoupdatingCurrent.identifier
@@ -886,6 +888,8 @@ struct FootballLiveHomeView: View {
             // 进入详情/播放器等二级页面时保持首页轮询，返回时不再重新加载整份赛程；
             // 只有离开赛事 Tab（导航栈为空）才停止。
             if appNavigationPath.wrappedValue.isEmpty {
+                selectionTask?.cancel()
+                selectionTask = nil
                 scheduler.stop()
             }
         }
@@ -1077,12 +1081,23 @@ struct FootballLiveHomeView: View {
 
     private func reloadSelection() {
         let slugs = selectedSlugs
-        // 切换日期/联赛时先同步换上已请求过的内存快照，避免出现“暂无赛事”的空档。
-        store.activate(leagueSlugs: slugs, date: queryDate)
-        scheduler.configure(leagueSlugs: slugs, date: queryDate)
-        if slugs.isEmpty {
-            // Clearing every league must also clear the previous query's visible snapshot.
-            Task { await store.load(leagueSlugs: [], date: queryDate) }
+        let date = queryDate
+        // Rapid league/date scrubbing keeps the previous list visible for at most
+        // 250ms; only the final selection is activated and handed to the scheduler.
+        selectionTask?.cancel()
+        selectionTask = Task { @MainActor in
+            do {
+                try await Task.sleep(nanoseconds: 250_000_000)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            store.activate(leagueSlugs: slugs, date: date)
+            scheduler.configure(leagueSlugs: slugs, date: date)
+            if slugs.isEmpty {
+                // Clearing every league must also clear the previous query's visible snapshot.
+                await store.load(leagueSlugs: [], date: date)
+            }
         }
     }
 
@@ -1110,7 +1125,9 @@ struct FootballLiveHomeView: View {
                 .joined(separator: ",")
 
             if selectedLeague != "all", !known.contains(selectedLeague) { selectedLeague = "all" }
-            scheduler.configure(leagueSlugs: selectedSlugs, date: queryDate)
+            // Catalog updates can change the effective "all leagues" set; debounce this
+            // transition instead of restarting the scheduler in the middle of the first load.
+            reloadSelection()
         } catch {
             // 允许下次出现时重试（例如 .task 因切页被取消）。
             hasLoadedLeagueCatalog = false

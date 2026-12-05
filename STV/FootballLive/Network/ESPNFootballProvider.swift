@@ -31,9 +31,12 @@ actor ESPNRequestLimiter {
     private let lastRateLimitKey: String
     private let maximumRequestsPerMinute = 24.0
     private let minimumRequestsPerMinute = 6.0
-    private let burstCapacity = 4.0
+    /// A bounded cold-start burst above the sustained 24/min rate. This is not a
+    /// concurrency increase: the limiter still allows at most three in-flight requests,
+    /// and the burst empties into the normal refill bucket afterwards.
+    private let burstCapacity = 8.0
     private var requestsPerMinute = 24.0
-    private var budgetTokens = 4.0
+    private var budgetTokens = 8.0
     private var lastBudgetRefillAt = Date()
     private var lastRateLimitAt: Date?
     private var blockedUntil: Date?
@@ -83,8 +86,8 @@ actor ESPNRequestLimiter {
     }
 
     /// A process-wide token bucket bounds all ESPN endpoints, not only scoreboard tasks.
-    /// The small burst accommodates a cold-start league batch; sustained traffic is capped
-    /// at 24 requests/minute and automatically reduced after HTTP 429.
+    /// The bounded burst accommodates a cold-start league batch; sustained traffic is
+    /// capped at 24 requests/minute and automatically reduced after HTTP 429.
     func waitForRequestBudget(priority: ESPNRequestPriority = .background) async throws {
         let waiterID = UUID()
         budgetWaiters[waiterID] = priority
