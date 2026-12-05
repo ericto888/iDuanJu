@@ -1071,4 +1071,62 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertEqual(Set(merged.map(\.id)), Set(["fresh-english", "old-spanish"]))
     }
 
+
+    func testPartialUTCDateRefreshReplacesOnlySuccessfulDatePartition() {
+        let formatter = ISO8601DateFormatter()
+        let successfulDate = formatter.date(from: "2026-12-04T23:00:00Z")!
+        let failedDate = formatter.date(from: "2026-12-05T01:00:00Z")!
+
+        var oldSuccessful = makeMatch("old-successful-date", leagueSlug: "eng.1")
+        oldSuccessful.kickoffAt = successfulDate
+        var oldFailed = makeMatch("old-failed-date", leagueSlug: "eng.1")
+        oldFailed.kickoffAt = failedDate
+        let oldUndated = makeMatch("old-undated", leagueSlug: "eng.1")
+        let otherLeague = makeMatch("other-league", leagueSlug: "esp.1")
+        var newSuccessful = makeMatch("new-successful-date", leagueSlug: "eng.1")
+        newSuccessful.kickoffAt = successfulDate
+
+        XCTAssertEqual(FootballLiveStore.utcDatePartitionKey(for: successfulDate), "20261204")
+
+        let merged = FootballLiveStore.mergingLeagueDatePartitions(
+            accepted: [newSuccessful],
+            current: [oldSuccessful, oldFailed, oldUndated, otherLeague],
+            leagueSlug: "eng.1",
+            successfulDateKeys: ["20261204"],
+            replaceWholeLeague: false
+        )
+
+        XCTAssertEqual(
+            Set(merged.map(\.id)),
+            Set(["new-successful-date", "old-failed-date", "old-undated", "other-league"])
+        )
+    }
+
+    func testPartialUTCDateResultStillPublishesItsSuccessfulDateMatches() async throws {
+        struct Stub: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding {
+            let partialMatch: FootballLiveMatch
+
+            func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] {
+                try await fetchScoreboardResult(leagueSlug: leagueSlug, date: date).matches
+            }
+
+            func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult {
+                .incomplete(
+                    [partialMatch],
+                    reason: "httpStatus(400): second UTC date unavailable",
+                    successfulDateKeys: ["20261204"],
+                    failedDateKeys: ["20261205"]
+                )
+            }
+        }
+
+        let partialMatch = makeMatch("successful-utc-date", leagueSlug: "eng.1")
+        let service = ESPNFootballService(provider: Stub(partialMatch: partialMatch))
+        let batch = try await service.fetchScoreboards(leagueSlugs: ["eng.1"])
+
+        XCTAssertEqual(batch.failedLeagueSlugs, ["eng.1"])
+        XCTAssertEqual(batch.matches.map(\.id), ["successful-utc-date"])
+        XCTAssertFalse(batch.isComplete)
+    }
+
 }
