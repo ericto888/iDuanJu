@@ -1516,7 +1516,8 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
 
         await store.load(leagueSlugs: ["eng.1"], date: date, forceRefresh: true)
 
-        XCTAssertEqual(await counter.value(), 2)
+        let attemptCount = await counter.value()
+        XCTAssertEqual(attemptCount, 2)
         XCTAssertTrue(store.failedDatePartitionsForScheduling(leagueSlugs: ["eng.1"]).isEmpty)
         for key in dateKeys {
             XCTAssertEqual(store.datePartitionFailureStreak(leagueSlug: "eng.1", utcDateKey: key), 0)
