@@ -345,9 +345,9 @@ final class FootballLiveStoreTests: XCTestCase {
         )
         XCTAssertEqual(FootballLiveStore.cacheTTL(for: [makeMatch("live")]), 86_400)
         XCTAssertEqual(FootballLiveStore.cacheTTL(for: [makeMatch("scheduled", state: .scheduled)]), 86_400)
-        XCTAssertEqual(FootballLiveScheduler.refreshInterval(for: [makeMatch("extra", state: .extraTime)]), 10)
-        XCTAssertEqual(FootballLiveScheduler.refreshInterval(for: [makeMatch("live")]), 20)
-        XCTAssertEqual(FootballLiveScheduler.refreshInterval(for: [makeMatch("half", state: .halftime)]), 45)
+        XCTAssertEqual(FootballLiveScheduler.refreshInterval(for: [makeMatch("extra", state: .extraTime)]), 35)
+        XCTAssertEqual(FootballLiveScheduler.refreshInterval(for: [makeMatch("live")]), 45)
+        XCTAssertEqual(FootballLiveScheduler.refreshInterval(for: [makeMatch("half", state: .halftime)]), 60)
         XCTAssertEqual(FootballLiveScheduler.refreshInterval(for: [makeMatch("done", state: .finished)]), 600)
         XCTAssertEqual(FootballLiveScheduler.detailRefreshInterval(for: .live), 60)
         XCTAssertEqual(FootballLiveScheduler.detailRefreshInterval(for: .halftime), 120)
@@ -373,7 +373,7 @@ final class FootballLiveStoreTests: XCTestCase {
         var overdue = makeMatch("overdue", state: .scheduled)
         overdue.kickoffAt = now.addingTimeInterval(-15 * 60)
         // 开球已过、接口仍停在“未开始”：按展示态以进行中的频率轮询。
-        XCTAssertEqual(FootballLiveScheduler.refreshInterval(for: [overdue], now: now), 20)
+        XCTAssertEqual(FootballLiveScheduler.refreshInterval(for: [overdue], now: now), 45)
 
         var upcoming = makeMatch("upcoming", state: .scheduled)
         upcoming.kickoffAt = now.addingTimeInterval(2 * 60 * 60)
