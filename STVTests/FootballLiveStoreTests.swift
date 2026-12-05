@@ -806,7 +806,7 @@ final class FootballLiveStoreTests: XCTestCase {
         await store.load(leagueSlugs: ["eng.1", "esp.1"], forceRefresh: true)
         await store.load(leagueSlugs: ["eng.1", "esp.1"], forceRefresh: true)
 
-        let snapshot = await MainActor.run { (Set(store.matches.map(\\.id)), store.isStale, store.lastError) }
+        let snapshot = await MainActor.run { (Set(store.matches.map(\.id)), store.isStale, store.lastError) }
         XCTAssertEqual(snapshot.0, ["eng-old", "esp-new"])
         XCTAssertTrue(snapshot.1)
         XCTAssertNotNil(snapshot.2)
@@ -1052,7 +1052,7 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
 
         XCTAssertEqual(batch.successfulLeagueSlugs, ["eng.1"])
         XCTAssertEqual(batch.failedLeagueSlugs, ["esp.1"])
-        XCTAssertEqual(batch.matches.map(\\.id), ["complete-event"])
+        XCTAssertEqual(batch.matches.map(\.id), ["complete-event"])
         XCTAssertEqual(batch.failureMessages["esp.1"], "httpStatus(400): incomplete test response")
         XCTAssertFalse(batch.isComplete)
     }
@@ -1068,7 +1068,7 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
             failedLeagueSlugs: ["esp.1"]
         )
 
-        XCTAssertEqual(Set(merged.map(\\.id)), Set(["fresh-english", "old-spanish"]))
+        XCTAssertEqual(Set(merged.map(\.id)), Set(["fresh-english", "old-spanish"]))
     }
 
 }
