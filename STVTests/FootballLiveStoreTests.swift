@@ -264,7 +264,7 @@ final class FootballLiveStoreTests: XCTestCase {
             value.kickoffAt = now.addingTimeInterval(seconds)
             return value
         }
-        // 开球还远：沿用基础间隔（未开始最长 180s），不提前拉快轮询。
+        // 开球还远：沿用 30 分钟赛程兜底间隔，不提前拉快轮询。
         XCTAssertEqual(
             FootballLiveScheduler.delayCappedToNextKickoff(
                 in: [scheduledIn(2 * 60 * 60)], baseDelay: 1_800, now: now
@@ -276,13 +276,13 @@ final class FootballLiveStoreTests: XCTestCase {
                 in: [scheduledIn(70)], baseDelay: 1_800, now: now
             ), 80
         )
-        // 开球就在眼前：至少再睡 10s，醒来时 ESPN 通常已给出直播状态。
+        // 开球就在眼前：在开球后约 10s 唤醒，优先请求单场 Snapshot。
         XCTAssertEqual(
             FootballLiveScheduler.delayCappedToNextKickoff(
                 in: [scheduledIn(3)], baseDelay: 1_800, now: now
             ), 13
         )
-        // 刚过开球、展示态仍未切换：在开球 +2 分钟（切换点）醒来一次（+5s 余量）。
+        // 开球后 10s、尚未达到 30s 展示阈值：在开球 +35s 的切换点附近再次唤醒。
         XCTAssertEqual(
             FootballLiveScheduler.delayCappedToNextKickoff(
                 in: [scheduledIn(-10)], baseDelay: 1_800, now: now
