@@ -428,10 +428,10 @@ final class FootballLiveStore: ObservableObject {
                 failedLeagueSlugs = snapshot.failedLeagueSlugs
                 leagueFailureMessages = [:]
                 leagueRetryNotBefore = snapshot.retryNotBeforeByLeague
-                datePartitionSuccessAt.merge(snapshot.datePartitionSuccessAt) { current, restored in max(current, restored) }
+                datePartitionSuccessAt = snapshot.datePartitionSuccessAt
                 updateFreshnessState()
             } else {
-                matches = []; lastReceivedAt = nil; failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; updateFreshnessState()
+                matches = []; lastReceivedAt = nil; failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; datePartitionSuccessAt = [:]; updateFreshnessState()
             }
         }
 
@@ -456,7 +456,7 @@ final class FootballLiveStore: ObservableObject {
             if restoredSuccessAt.isEmpty {
                 for slug in slugs { for dateKey in cachePartitionKeys { restoredSuccessAt[Self.datePartitionStateKey(leagueSlug: slug, utcDateKey: dateKey)] = cached.savedAt } }
             }
-            datePartitionSuccessAt.merge(restoredSuccessAt) { current, restored in max(current, restored) }
+            datePartitionSuccessAt = restoredSuccessAt
             failedLeagueSlugs = cached.isStale ? Set(slugs) : []
             restoreDatePartitionFailures(cached.datePartitionFailures, leagueSlugs: slugs, date: date, isStale: cached.isStale)
             updateFreshnessState()
@@ -1105,7 +1105,7 @@ final class FootballLiveStore: ObservableObject {
         failedLeagueSlugs = snapshot.failedLeagueSlugs
         leagueFailureMessages = [:]
         leagueRetryNotBefore = snapshot.retryNotBeforeByLeague
-        datePartitionSuccessAt.merge(snapshot.datePartitionSuccessAt) { current, restored in max(current, restored) }
+        datePartitionSuccessAt = snapshot.datePartitionSuccessAt
         updateFreshnessState()
         isLoading = false
         lastError = !failedLeagueSlugs.isEmpty ? "部分联赛上次刷新失败" : (liveSnapshotStale ? "个别比赛单场纠偏失败，仍保留联赛 Scoreboard 数据" : nil)
