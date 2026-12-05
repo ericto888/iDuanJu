@@ -446,6 +446,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
                 continue
             }
             guard let data else {
+                failedDateKeys.insert(dateKey)
                 failures.append("UTC date response missing")
                 continue
             }
