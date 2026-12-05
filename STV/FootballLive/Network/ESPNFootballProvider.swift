@@ -862,11 +862,17 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
     }
 
     private func fetchData(refreshID: String? = nil, makeRequest: (URL) throws -> URLRequest) async throws -> ESPNFetchedResponse {
+        let overallStartedAt = ProcessInfo.processInfo.systemUptime
         var lastError: Error?
         for (index, host) in hosts.enumerated() {
             try Task.checkCancellation()
             do {
-                return try await fetchData(from: host, makeRequest: makeRequest, refreshID: refreshID)
+                let fetched = try await fetchData(from: host, makeRequest: makeRequest, refreshID: refreshID)
+                let totalDuration = Int(max(0, (ProcessInfo.processInfo.systemUptime - overallStartedAt) * 1_000))
+                return ESPNFetchedResponse(
+                    data: fetched.data,
+                    metadata: Self.replacingDuration(fetched.metadata, durationMilliseconds: totalDuration)
+                )
             } catch {
                 if Task.isCancelled { throw CancellationError() }
                 // A malformed request (400) is identical on both hosts, and a 429
@@ -972,6 +978,27 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
         return formatter.string(from: date)
+    }
+
+    private static func replacingDuration(
+        _ metadata: ESPNResponseMetadata,
+        durationMilliseconds: Int
+    ) -> ESPNResponseMetadata {
+        ESPNResponseMetadata(
+            host: metadata.host,
+            receivedAt: metadata.receivedAt,
+            serverDate: metadata.serverDate,
+            lastModified: metadata.lastModified,
+            ageSeconds: metadata.ageSeconds,
+            entityTag: metadata.entityTag,
+            cacheControl: metadata.cacheControl,
+            cacheStatus: metadata.cacheStatus,
+            refreshID: metadata.refreshID,
+            durationMilliseconds: durationMilliseconds,
+            statusCode: metadata.statusCode,
+            responseBytes: metadata.responseBytes,
+            cacheDisposition: metadata.cacheDisposition
+        )
     }
 
     private static func mergingResponseMetadata(
