@@ -363,61 +363,84 @@ struct FootballLiveHomeView: View {
             .min()
     }
 
-    private var visibleMatches: [FootballLiveMatch] {
+    /// Build filtered, sorted and grouped fixture presentation once per body update.
+    private var matchPresentation: (
+        visibleMatches: [FootballLiveMatch],
+        sections: [FootballMatchSection],
+        awaitingCount: Int,
+        confirmedLiveCount: Int,
+        dayMatchCount: Int,
+        dayLiveCount: Int,
+        dayUpcomingCount: Int,
+        dayFinishedCount: Int
+    ) {
         let leagueOrder = Dictionary(uniqueKeysWithValues: leagues.enumerated().map { ($1.slug, $0) })
         let liveStates: Set<FootballLiveMatchState> = [.live, .halftime, .extraTime, .penalties]
-        return dayMatches
-            .filter { selectedMatchFilter.includes($0.displayState(now: displayNow)) }
-            .sorted { lhs, rhs in
-                let liveA = liveStates.contains(lhs.displayState(now: displayNow))
-                let liveB = liveStates.contains(rhs.displayState(now: displayNow))
-                if liveA != liveB { return liveA }
-
-                if let a = lhs.kickoffAt, let b = rhs.kickoffAt, a != b { return a < b }
-                if lhs.kickoffAt != nil && rhs.kickoffAt == nil { return true }
-                if lhs.kickoffAt == nil && rhs.kickoffAt != nil { return false }
-
-                let orderA = leagueOrder[lhs.leagueSlug] ?? Int.max
-                let orderB = leagueOrder[rhs.leagueSlug] ?? Int.max
-                if orderA != orderB { return orderA < orderB }
-                return lhs.id < rhs.id
+        let day = dayMatches
+        var dayLiveCount = 0
+        var dayUpcomingCount = 0
+        var dayFinishedCount = 0
+        var decoratedDay: [(match: FootballLiveMatch, state: FootballLiveMatchState, awaiting: Bool)] = []
+        decoratedDay.reserveCapacity(day.count)
+        for match in day {
+            let state = match.displayState(now: displayNow)
+            let awaiting = match.isAwaitingUpstreamConfirmation(now: displayNow)
+            decoratedDay.append((match, state, awaiting))
+            switch state {
+            case .live, .halftime, .extraTime, .penalties: dayLiveCount += 1
+            case .scheduled: dayUpcomingCount += 1
+            case .finished: dayFinishedCount += 1
+            default: break
             }
-    }
-
-    private var liveMatches: [FootballLiveMatch] {
-        visibleMatches.filter { [.live, .halftime, .extraTime, .penalties].contains($0.displayState(now: displayNow)) }
-    }
-
-    private var upcomingMatches: [FootballLiveMatch] {
-        visibleMatches.filter { $0.displayState(now: displayNow) == .scheduled }
-    }
-
-    private var finishedMatches: [FootballLiveMatch] {
-        visibleMatches.filter { $0.displayState(now: displayNow) == .finished }
-    }
-
-    private var otherMatches: [FootballLiveMatch] {
-        visibleMatches.filter {
-            ![.live, .halftime, .extraTime, .penalties, .scheduled, .finished].contains($0.displayState(now: displayNow))
         }
-    }
+        let visible = decoratedDay
+            .filter { selectedMatchFilter.includes($0.state) }
+            .sorted { lhs, rhs in
+            let liveA = liveStates.contains(lhs.state)
+            let liveB = liveStates.contains(rhs.state)
+            if liveA != liveB { return liveA }
+            if let a = lhs.match.kickoffAt, let b = rhs.match.kickoffAt, a != b { return a < b }
+            if lhs.match.kickoffAt != nil && rhs.match.kickoffAt == nil { return true }
+            if lhs.match.kickoffAt == nil && rhs.match.kickoffAt != nil { return false }
+            let orderA = leagueOrder[lhs.match.leagueSlug] ?? Int.max
+            let orderB = leagueOrder[rhs.match.leagueSlug] ?? Int.max
+            if orderA != orderB { return orderA < orderB }
+            return lhs.match.id < rhs.match.id
+        }
 
-    /// 分组是数据，不是视图条件：每组的身份是常量 id，比赛换组等于从某个列表移入另一个列表，
-    /// 永远以新数据重建卡片。若把分组写成 `if !xxx.isEmpty { ... }`，条件块一消失一出现，
-    /// SwiftUI 只能按位置复用旧视图，就会出现“已开球仍显示未开始”。
-    private var matchSections: [FootballMatchSection] {
-        [
-            FootballMatchSection(
-                id: "live",
-                title: liveMatches.contains(where: { $0.isAwaitingUpstreamConfirmation(now: displayNow) })
-                    ? "直播中 / 等待数据" : "正在直播",
-                isLive: liveMatches.contains { !$0.isAwaitingUpstreamConfirmation(now: displayNow) },
-                matches: liveMatches
-            ),
-            FootballMatchSection(id: "upcoming", title: "即将开始", isLive: false, matches: upcomingMatches),
-            FootballMatchSection(id: "finished", title: "已结束", isLive: false, matches: finishedMatches),
-            FootballMatchSection(id: "other", title: "其他赛事", isLive: false, matches: otherMatches),
+        var live: [FootballLiveMatch] = []
+        var upcoming: [FootballLiveMatch] = []
+        var finished: [FootballLiveMatch] = []
+        var other: [FootballLiveMatch] = []
+        var awaitingCount = 0
+        var confirmedLiveCount = 0
+
+        for item in visible {
+            let match = item.match
+            let state = item.state
+            let awaiting = item.awaiting
+            if awaiting { awaitingCount += 1 }
+            switch state {
+            case .live, .halftime, .extraTime, .penalties:
+                live.append(match)
+                if !awaiting { confirmedLiveCount += 1 }
+            case .scheduled:
+                upcoming.append(match)
+            case .finished:
+                finished.append(match)
+            default:
+                other.append(match)
+            }
+        }
+
+        let sections = [
+            FootballMatchSection(id: "live", title: awaitingCount > 0 ? "直播中 / 等待数据" : "正在直播", isLive: confirmedLiveCount > 0, matches: live),
+            FootballMatchSection(id: "upcoming", title: "即将开始", isLive: false, matches: upcoming),
+            FootballMatchSection(id: "finished", title: "已结束", isLive: false, matches: finished),
+            FootballMatchSection(id: "other", title: "其他赛事", isLive: false, matches: other)
         ].filter { !$0.matches.isEmpty }
+
+        return (visible.map { $0.match }, sections, awaitingCount, confirmedLiveCount, day.count, dayLiveCount, dayUpcomingCount, dayFinishedCount)
     }
 
     @ViewBuilder
@@ -449,6 +472,7 @@ struct FootballLiveHomeView: View {
             appNavigationPath.wrappedValue.append(match)
         } label: {
             FootballMatchCard(match: match, now: displayNow)
+                .equatable()
         }
         .buttonStyle(.plain)
         .allowsHitTesting(!isSwipingList)
@@ -520,6 +544,7 @@ struct FootballLiveHomeView: View {
     }
 
     var body: some View {
+        let presentation = matchPresentation
         // 只固定「赛事中心」标题行；联赛分类、比赛分类与日期条随内容正常滚动，
         // 与比赛卡片保持同一滚动节奏，无收起/展开的状态切换。
         ZStack(alignment: .top) {
@@ -549,12 +574,10 @@ struct FootballLiveHomeView: View {
                         HStack(alignment: .center, spacing: 8) {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 8) {
-                                    matchFilterChip(.all, count: dayMatches.count)
-                                    matchFilterChip(.live, count: dayMatches.filter {
-                                        [.live, .halftime, .extraTime, .penalties].contains($0.displayState(now: displayNow))
-                                    }.count)
-                                    matchFilterChip(.upcoming, count: dayMatches.filter { $0.displayState(now: displayNow) == .scheduled }.count)
-                                    matchFilterChip(.finished, count: dayMatches.filter { $0.displayState(now: displayNow) == .finished }.count)
+                                    matchFilterChip(.all, count: presentation.dayMatchCount)
+                                    matchFilterChip(.live, count: presentation.dayLiveCount)
+                                    matchFilterChip(.upcoming, count: presentation.dayUpcomingCount)
+                                    matchFilterChip(.finished, count: presentation.dayFinishedCount)
                                 }
                             }
                             .accessibilityIdentifier("football.home.statusFilters")
@@ -602,16 +625,11 @@ struct FootballLiveHomeView: View {
                         HStack(alignment: .firstTextBaseline) {
                             Text("赛事列表").font(.system(size: 18, weight: .bold)).foregroundStyle(STVTheme.text)
                             Spacer()
-                            Text("当前筛选 \(visibleMatches.count) 场")
+                            Text("当前筛选 \(presentation.visibleMatches.count) 场")
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(STVTheme.tertiary)
-                            let awaitingCount = visibleMatches.filter {
-                                $0.isAwaitingUpstreamConfirmation(now: displayNow)
-                            }.count
-                            let liveCount = visibleMatches.filter {
-                                [.live, .halftime, .extraTime, .penalties].contains($0.displayState(now: displayNow)) &&
-                                    !$0.isAwaitingUpstreamConfirmation(now: displayNow)
-                            }.count
+                            let awaitingCount = presentation.awaitingCount
+                            let liveCount = presentation.confirmedLiveCount
                             if liveCount > 0 {
                                 HStack(spacing: 4) {
                                     Circle().fill(Color.red).frame(width: 6, height: 6)
@@ -661,7 +679,7 @@ struct FootballLiveHomeView: View {
 
                         if store.isLoading && store.matches.isEmpty {
                             ProgressView("正在加载赛事…").frame(maxWidth: .infinity).padding(.vertical, 48)
-                        } else if visibleMatches.isEmpty {
+                        } else if presentation.visibleMatches.isEmpty {
                             VStack(spacing: 10) {
                                 Image(systemName: "sportscourt.fill").font(.system(size: 36)).foregroundStyle(STVTheme.tertiary)
                                 Text(selectedMatchFilter == .all ? "当天暂无赛事数据" : "当前筛选下暂无比赛")
@@ -679,7 +697,7 @@ struct FootballLiveHomeView: View {
                             }
                         } else {
                             LazyVStack(spacing: 12) {
-                                ForEach(matchSections) { section in
+                                ForEach(presentation.sections) { section in
                                     matchSectionTitle(section.title, count: section.matches.count, live: section.isLive)
                                     ForEach(section.matches) { match in
                                         matchLink(match).id("match:\(match.id)")
@@ -1269,13 +1287,49 @@ private enum FootballMatchListFilter: String, CaseIterable {
     }
 }
 
-struct FootballMatchCard: View {
+struct FootballMatchCard: View, Equatable {
     let match: FootballLiveMatch
     let now: Date
+    private let timeZoneIdentifier: String
+
+    static func == (lhs: FootballMatchCard, rhs: FootballMatchCard) -> Bool {
+        let calendar = Calendar.current
+        let lhsState = lhs.match.displayState(now: lhs.now)
+        let rhsState = rhs.match.displayState(now: rhs.now)
+        let lhsAwaiting = lhs.match.isAwaitingUpstreamConfirmation(now: lhs.now)
+        let rhsAwaiting = rhs.match.isAwaitingUpstreamConfirmation(now: rhs.now)
+        let lhsIsToday = lhs.match.kickoffAt.map { calendar.isDate($0, inSameDayAs: lhs.now) } ?? false
+        let rhsIsToday = rhs.match.kickoffAt.map { calendar.isDate($0, inSameDayAs: rhs.now) } ?? false
+        let lhsTomorrow = calendar.date(byAdding: .day, value: 1, to: lhs.now) ?? lhs.now
+        let rhsTomorrow = calendar.date(byAdding: .day, value: 1, to: rhs.now) ?? rhs.now
+        let lhsIsTomorrow = lhs.match.kickoffAt.map { calendar.isDate($0, inSameDayAs: lhsTomorrow) } ?? false
+        let rhsIsTomorrow = rhs.match.kickoffAt.map { calendar.isDate($0, inSameDayAs: rhsTomorrow) } ?? false
+
+        return lhs.timeZoneIdentifier == rhs.timeZoneIdentifier &&
+        lhsState == rhsState &&
+        lhsAwaiting == rhsAwaiting &&
+        lhsIsToday == rhsIsToday &&
+        lhsIsTomorrow == rhsIsTomorrow &&
+        lhs.match.id == rhs.match.id &&
+        lhs.match.leagueSlug == rhs.match.leagueSlug &&
+        lhs.match.competition == rhs.match.competition &&
+        lhs.match.competitionDisplayName == rhs.match.competitionDisplayName &&
+        lhs.match.seasonLabel == rhs.match.seasonLabel &&
+        lhs.match.kickoffAt == rhs.match.kickoffAt &&
+        lhs.match.homeTeam == rhs.match.homeTeam &&
+        lhs.match.awayTeam == rhs.match.awayTeam &&
+        lhs.match.homeScore == rhs.match.homeScore &&
+        lhs.match.awayScore == rhs.match.awayScore &&
+        lhs.match.state == rhs.match.state &&
+        lhs.match.displayClock == rhs.match.displayClock &&
+        lhs.match.rawStatus == rhs.match.rawStatus &&
+        lhs.match.events == rhs.match.events
+    }
 
     init(match: FootballLiveMatch, now: Date = Date()) {
         self.match = match
         self.now = now
+        self.timeZoneIdentifier = TimeZone.autoupdatingCurrent.identifier
     }
 
     /// 展示态：开球已过但接口仍是“未开始”时按进行中展示，与分组/计数保持同一判定。
@@ -1316,7 +1370,7 @@ struct FootballMatchCard: View {
                         Text("VS")
                             .font(.system(size: 22, weight: .bold, design: .rounded))
                             .foregroundStyle(STVTheme.tertiary)
-                        Text(kickoffDisplayText(match))
+                        Text(kickoffDisplayText(match, now: now))
                             .font(.caption2.weight(.medium).monospacedDigit())
                             .foregroundStyle(STVTheme.secondary)
                             .lineLimit(1)
@@ -1333,13 +1387,13 @@ struct FootballMatchCard: View {
                         }
                         .font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit())
                         .foregroundStyle(STVTheme.text)
-                        if let clock = footballLiveClockText(match) {
+                        if let clock = footballLiveClockText(match, now: now) {
                             Text(clock)
                                 .font(.caption.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(statusColor)
                         }
                         // 无进行中时钟时（中场休息/中断/已完赛等）回显比赛日期与时间，保持卡片视觉平衡。
-                        if footballLiveClockText(match) == nil, let dateText = matchDateText(match) {
+                        if footballLiveClockText(match, now: now) == nil, let dateText = matchDateText(match) {
                             Text(dateText)
                                 .font(.caption2.weight(.medium).monospacedDigit())
                                 .foregroundStyle(STVTheme.tertiary)
@@ -1465,7 +1519,7 @@ struct FootballMatchCard: View {
     }
 
     /// 未开始比赛的开球时间，显示在 VS 下方。
-    private func kickoffDisplayText(_ match: FootballLiveMatch) -> String {
+    private func kickoffDisplayText(_ match: FootballLiveMatch, now: Date) -> String {
         guard let kickoff = match.kickoffAt else { return "时间待定" }
         let calendar = Calendar.current
         let time = FootballLiveDateFormatter.string(
@@ -1473,8 +1527,9 @@ struct FootballMatchCard: View {
             pattern: "HH:mm",
             timeZone: .autoupdatingCurrent
         ) ?? ""
-        if calendar.isDateInToday(kickoff) { return "今天 \(time)" }
-        if calendar.isDateInTomorrow(kickoff) { return "明天 \(time)" }
+        if calendar.isDate(kickoff, inSameDayAs: now) { return "今天 \(time)" }
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: now) ?? now
+        if calendar.isDate(kickoff, inSameDayAs: tomorrow) { return "明天 \(time)" }
         let day = FootballLiveDateFormatter.string(
             from: kickoff,
             pattern: "MM-dd",
@@ -1528,8 +1583,8 @@ private struct FootballLiveLineSelectionRoute: Hashable {
 
 /// 比分下方只显示进行中的比赛时钟；状态统一放在右上角徽标里，
 /// 避免「中场休息」「完场」等在同一张比分卡上重复出现。
-private func footballLiveClockText(_ match: FootballLiveMatch) -> String? {
-    switch match.displayState() {
+private func footballLiveClockText(_ match: FootballLiveMatch, now: Date = Date()) -> String? {
+    switch match.displayState(now: now) {
     case .live, .extraTime, .penalties:
         return match.displayClock
     default:
@@ -2156,7 +2211,9 @@ private struct FootballDetailHeaderHeightKey: PreferenceKey {
 @MainActor
 struct FootballMatchDetailView: View {
     let match: FootballLiveMatch
-    @ObservedObject var store: FootballLiveStore
+    let store: FootballLiveStore
+    @ObservedObject private var matchObservation: FootballLiveMatchObservation
+    @ObservedObject private var detailState: FootballLiveDetailState
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var pluginStore = PluginStore.shared
     @State private var liveProviderSources: [FootballLivePluginBridge.Source] = []
@@ -2202,6 +2259,8 @@ struct FootballMatchDetailView: View {
     init(match: FootballLiveMatch, store: FootballLiveStore) {
         self.match = match
         self.store = store
+        _matchObservation = ObservedObject(wrappedValue: store.matchObservation(for: match))
+        _detailState = ObservedObject(wrappedValue: store.detailState)
         let restored = FootballPiPSessionOwner.shared.selection(for: match.id)
         _inlineLine = State(initialValue: restored?.line)
         _inlineSource = State(initialValue: restored?.source)
@@ -2209,8 +2268,8 @@ struct FootballMatchDetailView: View {
         _headerLayoutCollapsed = State(initialValue: restored?.line != nil)
     }
 
-    private var currentMatch: FootballLiveMatch { store.match(id: match.id) ?? match }
-    private var detail: FootballLiveMatchDetail? { store.matchDetails[currentMatch.providerEventID] }
+    private var currentMatch: FootballLiveMatch { matchObservation.match }
+    private var detail: FootballLiveMatchDetail? { detailState.matchDetails[currentMatch.providerEventID] }
     private var isLiveMatch: Bool {
         [.live, .halftime, .extraTime, .penalties].contains(currentMatch.displayState())
     }
@@ -2382,6 +2441,7 @@ struct FootballMatchDetailView: View {
         .onChange(of: scenePhase) {
             if $0 != .active {
                 cancelLiveSourceRequest()
+                store.cancelDetail(eventID: currentMatch.providerEventID)
             } else if inlineLine == nil,
                       let restored = FootballPiPSessionOwner.shared.selection(for: match.id) {
                 // If the same detail view survived backgrounding, refresh its presentation
@@ -2909,11 +2969,11 @@ struct FootballMatchDetailView: View {
 
     @ViewBuilder
     private var detailFallbackContent: some View {
-        if store.detailLoadingIDs.contains(currentMatch.providerEventID) {
+        if detailState.detailLoadingIDs.contains(currentMatch.providerEventID) {
             ProgressView("正在加载比赛详情…")
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
-        } else if let error = store.detailErrors[currentMatch.providerEventID] {
+        } else if let error = detailState.detailErrors[currentMatch.providerEventID] {
             VStack(spacing: 10) {
                 Label("详情暂不可用", systemImage: "exclamationmark.triangle")
                     .font(.headline)

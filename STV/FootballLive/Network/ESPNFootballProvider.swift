@@ -1,5 +1,29 @@
 import Foundation
 
+enum ESPNRequestPriority: Int, Sendable {
+    /// Complete date partitions establish the authoritative match list and take precedence.
+    case scoreboard = 0
+    /// Live fixture snapshots correct stale scoreboard states after the partition pass.
+    case liveCorrection = 1
+    /// Match detail payloads are supplementary and must not delay scoreboards.
+    case matchDetail = 2
+    /// Directory and diagnostic requests are lowest priority.
+    case background = 3
+
+    /// Select the first request in the best priority tier, preserving FIFO order for ties.
+    static func nextWaiterIndex(priorities: [ESPNRequestPriority]) -> Int? {
+        priorities.indices.min { lhs, rhs in
+            priorities[lhs].rawValue == priorities[rhs].rawValue
+                ? lhs < rhs
+                : priorities[lhs].rawValue < priorities[rhs].rawValue
+        }
+    }
+
+    static func maximumConcurrentNonScoreboardRequests(limit: Int) -> Int {
+        max(1, limit - 1)
+    }
+}
+
 actor ESPNRequestLimiter {
     private let limit: Int
     private let retryDeadlineKey: String
@@ -14,12 +38,17 @@ actor ESPNRequestLimiter {
     private var lastRateLimitAt: Date?
     private var blockedUntil: Date?
     private struct PermitWaiter {
+        let priority: ESPNRequestPriority
         let continuation: CheckedContinuation<Bool, Never>
     }
 
     private var activeRequests = 0
+    /// Keep one permit available for scoreboard work; corrections/details share the other two.
+    private var activeNonScoreboardRequests = 0
     private var waiters: [UUID: PermitWaiter] = [:]
     private var waiterOrder: [UUID] = []
+    private var budgetWaiters: [UUID: ESPNRequestPriority] = [:]
+    private var budgetWaiterOrder: [UUID] = []
 
     init(
         limit: Int,
@@ -56,7 +85,15 @@ actor ESPNRequestLimiter {
     /// A process-wide token bucket bounds all ESPN endpoints, not only scoreboard tasks.
     /// The small burst accommodates a cold-start league batch; sustained traffic is capped
     /// at 24 requests/minute and automatically reduced after HTTP 429.
-    func waitForRequestBudget() async throws {
+    func waitForRequestBudget(priority: ESPNRequestPriority = .background) async throws {
+        let waiterID = UUID()
+        budgetWaiters[waiterID] = priority
+        budgetWaiterOrder.append(waiterID)
+        defer {
+            budgetWaiters[waiterID] = nil
+            budgetWaiterOrder.removeAll { $0 == waiterID }
+        }
+
         while true {
             try Task.checkCancellation()
             let now = Date()
@@ -86,14 +123,25 @@ actor ESPNRequestLimiter {
             lastBudgetRefillAt = now
 
             if budgetTokens >= 1 {
-                budgetTokens -= 1
-                return
+                let priorities = budgetWaiterOrder.map { budgetWaiters[$0] ?? .background }
+                if ESPNRequestPriority.nextWaiterIndex(priorities: priorities).map({ budgetWaiterOrder[$0] }) == waiterID {
+                    budgetTokens -= 1
+                    return
+                }
             }
 
-            let secondsUntilToken = (1 - budgetTokens) / max(0.01, requestsPerMinute / 60)
-            let safeDelay = min(max(0.05, secondsUntilToken), Double(UInt64.max / 1_000_000_000))
+            // Keep budget waiting independent from concurrency permits. Short bounded
+            // sleeps let newly-arrived scoreboard work jump ahead without burning tokens.
+            let secondsUntilToken = max(0, (1 - budgetTokens) / max(0.01, requestsPerMinute / 60))
+            let safeDelay = min(max(0.05, secondsUntilToken), 0.25)
             try await Task.sleep(nanoseconds: UInt64(safeDelay * 1_000_000_000))
         }
+    }
+
+    /// Return a token when cancellation happens after budget admission but before
+    /// an HTTP attempt starts (for example while waiting for a concurrency permit).
+    func refundRequestBudget() {
+        budgetTokens = min(burstCapacity, budgetTokens + 1)
     }
 
     func waitForRateLimit() async throws {
@@ -110,17 +158,25 @@ actor ESPNRequestLimiter {
         }
     }
 
-    func acquire() async throws {
+    func acquire(priority: ESPNRequestPriority = .matchDetail) async throws {
         let waiterID = UUID()
         let receivedPermit = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 if Task.isCancelled {
                     continuation.resume(returning: false)
-                } else if activeRequests < limit {
+                } else if activeRequests < limit
+                    && !waiterOrder.contains(where: { queuedID in
+                        (waiters[queuedID]?.priority ?? .background).rawValue <= priority.rawValue
+                    })
+                    && (priority == .scoreboard || activeNonScoreboardRequests < ESPNRequestPriority.maximumConcurrentNonScoreboardRequests(limit: limit)) {
+                    // A newly-arrived higher-priority request may use a free/reserved
+                    // permit ahead of already-queued lower-priority work. Equal-tier
+                    // waiters remain FIFO and cannot be overtaken.
                     activeRequests += 1
+                    if priority != .scoreboard { activeNonScoreboardRequests += 1 }
                     continuation.resume(returning: true)
                 } else {
-                    waiters[waiterID] = PermitWaiter(continuation: continuation)
+                    waiters[waiterID] = PermitWaiter(priority: priority, continuation: continuation)
                     waiterOrder.append(waiterID)
                 }
             }
@@ -131,14 +187,17 @@ actor ESPNRequestLimiter {
         }
         guard receivedPermit else { throw CancellationError() }
 
+        var ownsPermit = true
         do {
             try Task.checkCancellation()
-            // A waiter may have entered the permit queue before another request received
-            // HTTP 429. Re-check the shared deadline after permit hand-off, before HTTP.
+            // Return the permit before waiting for Retry-After, then re-enter the
+            // priority queue after the shared rate-limit deadline expires.
             while let deadline = blockedUntil, deadline > Date() {
-                let maximumSleepSeconds = Double(UInt64.max / 1_000_000_000)
-                let safeDelay = min(max(0, deadline.timeIntervalSinceNow), maximumSleepSeconds)
-                try await Task.sleep(nanoseconds: UInt64(safeDelay * 1_000_000_000))
+                release(priority: priority)
+                ownsPermit = false
+                try await waitForRateLimit()
+                try await acquire(priority: priority)
+                ownsPermit = true
                 try Task.checkCancellation()
             }
             if blockedUntil != nil, (blockedUntil ?? .distantPast) <= Date() {
@@ -146,8 +205,9 @@ actor ESPNRequestLimiter {
                 UserDefaults.standard.removeObject(forKey: retryDeadlineKey)
             }
         } catch {
-            // Once a permit has been granted, cancellation must return it exactly once.
-            release()
+            if ownsPermit {
+                release(priority: priority)
+            }
             throw error
         }
     }
@@ -159,16 +219,35 @@ actor ESPNRequestLimiter {
     }
 
     func queuedRequestCount() -> Int { waiters.count }
+    func availableRequestBudgetTokens() -> Double { budgetTokens }
 
-    func release() {
-        while !waiterOrder.isEmpty {
-            let nextID = waiterOrder.removeFirst()
-            guard let waiter = waiters.removeValue(forKey: nextID) else { continue }
-            // Transfer the occupied permit directly to the next live waiter.
-            waiter.continuation.resume(returning: true)
+    func release(priority: ESPNRequestPriority = .matchDetail) {
+        if priority != .scoreboard {
+            activeNonScoreboardRequests = max(0, activeNonScoreboardRequests - 1)
+        }
+
+        // Scoreboard work may use the reserved slot. Lower-priority work shares at most
+        // limit-1 permits, so detail/correction traffic cannot occupy all three slots.
+        let eligibleIndices = waiterOrder.indices.filter { index in
+            let queuedPriority = waiters[waiterOrder[index]]?.priority ?? .background
+            return queuedPriority == .scoreboard ||
+                activeNonScoreboardRequests < ESPNRequestPriority.maximumConcurrentNonScoreboardRequests(limit: limit)
+        }
+        let eligiblePriorities = eligibleIndices.map {
+            waiters[waiterOrder[$0]]?.priority ?? .background
+        }
+        guard let selectedOffset = ESPNRequestPriority.nextWaiterIndex(priorities: eligiblePriorities) else {
+            activeRequests = max(0, activeRequests - 1)
             return
         }
-        activeRequests = max(0, activeRequests - 1)
+        let nextIndex = eligibleIndices[selectedOffset]
+        let nextID = waiterOrder.remove(at: nextIndex)
+        guard let waiter = waiters.removeValue(forKey: nextID) else {
+            activeRequests = max(0, activeRequests - 1)
+            return
+        }
+        if waiter.priority != .scoreboard { activeNonScoreboardRequests += 1 }
+        waiter.continuation.resume(returning: true)
     }
 }
 
@@ -245,17 +324,30 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
 
     /// All ESPN endpoints share one process-wide request budget, including scoreboard,
     /// single-event snapshots, summaries and league-directory lookups.
-    private func performRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
+    private func performRequest(
+        _ request: URLRequest,
+        priority: ESPNRequestPriority = .background
+    ) async throws -> (Data, URLResponse) {
         // Wait for the global rate budget before occupying one of the three scarce
         // in-flight permits. Otherwise a request can hold a permit while sleeping for
         // its next token and block a ready scoreboard/detail request behind it.
         try await Self.requestLimiter.waitForRateLimit()
-        try await Self.requestLimiter.waitForRequestBudget()
-        try Task.checkCancellation()
-        try await Self.requestLimiter.acquire()
-        if Task.isCancelled {
-            await Self.requestLimiter.release()
-            throw CancellationError()
+        try await Self.requestLimiter.waitForRequestBudget(priority: priority)
+        var acquiredPermit = false
+        do {
+            try Task.checkCancellation()
+            try await Self.requestLimiter.acquire(priority: priority)
+            acquiredPermit = true
+            try Task.checkCancellation()
+        } catch {
+            // Cancellation after permit hand-off must return that permit exactly once.
+            if acquiredPermit {
+                await Self.requestLimiter.release(priority: priority)
+            }
+            // A token is charged for an attempted HTTP request, not for a cancelled
+            // waiter that never reached URLSession.
+            await Self.requestLimiter.refundRequestBudget()
+            throw error
         }
         do {
             let response = try await session.data(for: request)
@@ -267,10 +359,10 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
                     ?? Date().addingTimeInterval(30)
                 await Self.requestLimiter.deferRequests(until: retryAt)
             }
-            await Self.requestLimiter.release()
+            await Self.requestLimiter.release(priority: priority)
             return response
         } catch {
-            await Self.requestLimiter.release()
+            await Self.requestLimiter.release(priority: priority)
             throw error
         }
     }
@@ -704,7 +796,8 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
             do {
                 let fetched = try await fetchData(
                     refreshID: refreshID,
-                    diagnosticLabel: "scoreboard:\(leagueSlug):\(dateKey)"
+                    diagnosticLabel: "scoreboard:\(leagueSlug):\(dateKey)",
+                    priority: .scoreboard
                 ) { host in
                     try Self.makeRequest(host: host, leagueSlug: leagueSlug, date: queryDates[index])
                 }
@@ -762,7 +855,8 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
         guard Self.isValidLeagueSlug(leagueSlug) else { throw ESPNFootballProviderError.invalidLeagueSlug }
         guard Self.isValidEventID(eventID), !hosts.isEmpty else { throw ESPNFootballProviderError.invalidEventID }
         let fetched = try await fetchData(
-            refreshID: refreshID, diagnosticLabel: "detail:\(leagueSlug):\(eventID)"
+            refreshID: refreshID, diagnosticLabel: "detail:\(leagueSlug):\(eventID)",
+            priority: .matchDetail
         ) { host in
             try Self.makeDetailRequest(host: host, leagueSlug: leagueSlug, eventID: eventID)
         }
@@ -793,7 +887,8 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
         guard Self.isValidLeagueSlug(leagueSlug) else { throw ESPNFootballProviderError.invalidLeagueSlug }
         guard Self.isValidEventID(eventID), !hosts.isEmpty else { throw ESPNFootballProviderError.invalidEventID }
         let fetched = try await fetchData(
-            refreshID: refreshID, diagnosticLabel: "snapshot:\(leagueSlug):\(eventID)"
+            refreshID: refreshID, diagnosticLabel: "snapshot:\(leagueSlug):\(eventID)",
+            priority: .liveCorrection
         ) { host in
             try Self.makeSnapshotRequest(host: host, leagueSlug: leagueSlug, eventID: eventID)
         }
@@ -932,6 +1027,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
     private func fetchData(
         refreshID: String? = nil,
         diagnosticLabel: String? = nil,
+        priority: ESPNRequestPriority = .background,
         makeRequest: (URL) throws -> URLRequest
     ) async throws -> ESPNFetchedResponse {
         let overallStartedAt = ProcessInfo.processInfo.systemUptime
@@ -941,7 +1037,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
             do {
                 let fetched = try await fetchData(
                     from: host, makeRequest: makeRequest, refreshID: refreshID,
-                    diagnosticLabel: diagnosticLabel
+                    diagnosticLabel: diagnosticLabel, priority: priority
                 )
                 let totalDuration = Int(max(0, (ProcessInfo.processInfo.systemUptime - overallStartedAt) * 1_000))
                 let metadata = Self.replacingDuration(
@@ -984,7 +1080,8 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
         makeRequest: (URL) throws -> URLRequest,
         isRetry: Bool = false,
         refreshID: String? = nil,
-        diagnosticLabel: String? = nil
+        diagnosticLabel: String? = nil,
+        priority: ESPNRequestPriority = .background
     ) async throws -> ESPNFetchedResponse {
         let requestStartedAt = ProcessInfo.processInfo.systemUptime
         var request = try makeRequest(host)
@@ -1002,7 +1099,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
         if let lastModified = cachedEntry?.metadata.lastModified {
             request.setValue(Self.httpDateString(lastModified), forHTTPHeaderField: "If-Modified-Since")
         }
-        let (data, response) = try await performRequest(request)
+        let (data, response) = try await performRequest(request, priority: priority)
         guard let http = response as? HTTPURLResponse else {
             throw ESPNFootballProviderError.invalidResponse
         }
@@ -1041,7 +1138,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
                         try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                     }
                     try Task.checkCancellation()
-                    return try await fetchData(from: host, makeRequest: makeRequest, isRetry: true, refreshID: refreshID, diagnosticLabel: diagnosticLabel)
+                    return try await fetchData(from: host, makeRequest: makeRequest, isRetry: true, refreshID: refreshID, diagnosticLabel: diagnosticLabel, priority: priority)
                 }
                 throw ESPNFootballProviderError.rateLimited(retryNotBefore: retryAt)
             }

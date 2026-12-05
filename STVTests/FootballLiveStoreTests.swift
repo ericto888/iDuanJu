@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import STV
 
@@ -13,6 +14,83 @@ final class FootballLiveStoreTests: XCTestCase {
             elapsedSeconds: nil, displayClock: nil, events: [], homeStatistics: [], awayStatistics: [],
             venueName: nil, venueCity: nil, rawStatus: nil, sourceUpdatedAt: nil,
             receivedAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+    }
+
+    @MainActor
+    func testStoreReusesTheSameObservationForAnActiveFixture() {
+        let store = FootballLiveStore()
+        let match = makeMatch("shared-observation")
+        let first = store.matchObservation(for: match)
+
+        var updated = match
+        updated.homeScore = 1
+        let second = store.matchObservation(for: updated)
+
+        XCTAssertTrue(first === second)
+        XCTAssertEqual(first.match.homeScore, 1)
+    }
+
+    @MainActor
+    func testMatchObservationPublishesOnlyWhenItsFixtureChanges() {
+        let match = makeMatch("observed-fixture")
+        let observation = FootballLiveMatchObservation(match: match)
+        var publicationCount = 0
+        let cancellable = observation.objectWillChange.sink { publicationCount += 1 }
+
+        observation.update(match)
+        XCTAssertEqual(publicationCount, 0, "相同比分不应触发详情页重绘")
+
+        var metadataOnly = match
+        metadataOnly.receivedAt = match.receivedAt.addingTimeInterval(5)
+        metadataOnly.sourceUpdatedAt = match.receivedAt.addingTimeInterval(5)
+        observation.update(metadataOnly)
+        XCTAssertEqual(publicationCount, 0, "仅网络接收时间变化不应触发详情页重绘")
+
+        var progressOnly = metadataOnly
+        progressOnly.elapsedSeconds = 90
+        progressOnly.periodNumber = 1
+        progressOnly.period = .firstHalf
+        observation.update(progressOnly)
+        XCTAssertEqual(publicationCount, 0, "详情页未展示的原始时钟字段变化不应触发整页重绘")
+
+        var changed = progressOnly
+        changed.homeScore = 2
+        observation.update(changed)
+        XCTAssertEqual(publicationCount, 1, "只有当前比赛实际变化时才发布观察更新")
+        withExtendedLifetime(cancellable) {}
+    }
+
+    func testMatchCardEquatableIgnoresTransportTimestampsButTracksVisibleScore() {
+        let match = makeMatch("card-equatable")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var metadataOnly = match
+        metadataOnly.receivedAt = match.receivedAt.addingTimeInterval(10)
+        metadataOnly.sourceUpdatedAt = match.receivedAt.addingTimeInterval(10)
+
+        XCTAssertEqual(
+            FootballMatchCard(match: match, now: now),
+            FootballMatchCard(match: metadataOnly, now: now)
+        )
+        XCTAssertEqual(
+            FootballMatchCard(match: match, now: now),
+            FootballMatchCard(match: match, now: now.addingTimeInterval(5)),
+            "同一展示状态内的 5 秒 tick 不应重绘整行"
+        )
+
+        var scheduled = makeMatch("card-kickoff-boundary", state: .scheduled)
+        scheduled.kickoffAt = now.addingTimeInterval(-25)
+        XCTAssertNotEqual(
+            FootballMatchCard(match: scheduled, now: now),
+            FootballMatchCard(match: scheduled, now: now.addingTimeInterval(5)),
+            "跨过开球展示阈值时卡片必须更新"
+        )
+
+        var scoreChanged = metadataOnly
+        scoreChanged.homeScore = 1
+        XCTAssertNotEqual(
+            FootballMatchCard(match: match, now: now),
+            FootballMatchCard(match: scoreChanged, now: now)
         )
     }
 
@@ -1757,6 +1835,77 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         // The permit released by the original owner remains available.
         try await limiter.acquire()
         await limiter.release()
+    }
+
+    func testESPNRequestBudgetRefundRestoresPreflightCancellationToken() async throws {
+        let suffix = UUID().uuidString
+        let retryKey = "football.test.budget.retry.\(suffix)"
+        let rateKey = "football.test.budget.rate.\(suffix)"
+        let limitedAtKey = "football.test.budget.limitedAt.\(suffix)"
+        defer {
+            UserDefaults.standard.removeObject(forKey: retryKey)
+            UserDefaults.standard.removeObject(forKey: rateKey)
+            UserDefaults.standard.removeObject(forKey: limitedAtKey)
+        }
+
+        let limiter = ESPNRequestLimiter(
+            limit: 3,
+            retryDeadlineKey: retryKey,
+            requestRateKey: rateKey,
+            lastRateLimitKey: limitedAtKey
+        )
+        let initial = await limiter.availableRequestBudgetTokens()
+        try await limiter.waitForRequestBudget(priority: .matchDetail)
+        let reserved = await limiter.availableRequestBudgetTokens()
+        await limiter.refundRequestBudget()
+        let refunded = await limiter.availableRequestBudgetTokens()
+
+        XCTAssertEqual(reserved, initial - 1, accuracy: 0.01)
+        XCTAssertEqual(refunded, initial, accuracy: 0.01)
+    }
+
+    func testESPNLimiterReservesOnePermitForScoreboardOverDetailTraffic() async throws {
+        let suffix = UUID().uuidString
+        let retryKey = "football.test.priority.retry.\(suffix)"
+        let rateKey = "football.test.priority.rate.\(suffix)"
+        let limitedAtKey = "football.test.priority.limitedAt.\(suffix)"
+        defer {
+            UserDefaults.standard.removeObject(forKey: retryKey)
+            UserDefaults.standard.removeObject(forKey: rateKey)
+            UserDefaults.standard.removeObject(forKey: limitedAtKey)
+        }
+
+        let limiter = ESPNRequestLimiter(
+            limit: 3,
+            retryDeadlineKey: retryKey,
+            requestRateKey: rateKey,
+            lastRateLimitKey: limitedAtKey
+        )
+        try await limiter.acquire(priority: .matchDetail)
+        try await limiter.acquire(priority: .matchDetail)
+
+        let thirdDetail = Task {
+            try await limiter.acquire(priority: .matchDetail)
+            await limiter.release(priority: .matchDetail)
+        }
+        for _ in 0..<100 {
+            if await limiter.queuedRequestCount() == 1 { break }
+            await Task.yield()
+        }
+        let queuedDetailCount = await limiter.queuedRequestCount()
+        XCTAssertEqual(queuedDetailCount, 1,
+                       "详情请求不能占用为完整赛程保留的第三个并发许可")
+
+        // A scoreboard request must still enter immediately while two detail requests run.
+        try await limiter.acquire(priority: .scoreboard)
+        await limiter.release(priority: .scoreboard)
+
+        // Releasing one detail request hands the permit to the queued detail waiter.
+        await limiter.release(priority: .matchDetail)
+        try await thirdDetail.value
+        await limiter.release(priority: .matchDetail)
+        let queuedAfterHandoff = await limiter.queuedRequestCount()
+        XCTAssertEqual(queuedAfterHandoff, 0)
     }
 
     func testScoreboardCoalescerKeepsSharedRequestWhenOneWaiterCancels() async throws {

@@ -741,5 +741,22 @@ final class FootballLiveMapperTests: XCTestCase {
         XCTAssertEqual(fallKeys, ["20261101", "20261102"])
     }
 
+    func testESPNRequestPriorityKeepsScoreboardAheadOfDetailAndPreservesFIFO() {
+        let priorities: [ESPNRequestPriority] = [
+            .matchDetail, .background, .scoreboard, .liveCorrection, .scoreboard
+        ]
+        XCTAssertEqual(ESPNRequestPriority.nextWaiterIndex(priorities: priorities), 2)
+
+        let remaining: [ESPNRequestPriority] = [
+            .matchDetail, .background, .liveCorrection, .scoreboard
+        ]
+        XCTAssertEqual(ESPNRequestPriority.nextWaiterIndex(priorities: remaining), 3)
+
+        let scoreboards: [ESPNRequestPriority] = [.scoreboard, .scoreboard]
+        XCTAssertEqual(ESPNRequestPriority.nextWaiterIndex(priorities: scoreboards), 0)
+        XCTAssertNil(ESPNRequestPriority.nextWaiterIndex(priorities: []))
+        XCTAssertEqual(ESPNRequestPriority.maximumConcurrentNonScoreboardRequests(limit: 3), 2)
+    }
+
 
 }

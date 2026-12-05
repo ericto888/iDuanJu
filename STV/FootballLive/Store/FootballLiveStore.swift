@@ -2,6 +2,36 @@ import Combine
 import Foundation
 
 @MainActor
+final class FootballLiveDetailState: ObservableObject {
+    @Published var matchDetails: [String: FootballLiveMatchDetail] = [:]
+    @Published var detailLoadingIDs: Set<String> = []
+    @Published var detailErrors: [String: String] = [:]
+}
+
+@MainActor
+final class FootballLiveMatchObservation: ObservableObject {
+    @Published private(set) var match: FootballLiveMatch
+
+    init(match: FootballLiveMatch) {
+        self.match = match
+    }
+
+    func update(_ match: FootballLiveMatch) {
+        guard !self.match.hasSamePresentation(as: match) else { return }
+        self.match = match
+    }
+}
+
+@MainActor
+private final class WeakFootballLiveMatchObservation {
+    weak var value: FootballLiveMatchObservation?
+
+    init(_ value: FootballLiveMatchObservation) {
+        self.value = value
+    }
+}
+
+@MainActor
 final class FootballLiveStore: ObservableObject {
     /// Shared ESPN snapshot for match center, detail and live playback.
     static let shared = FootballLiveStore(service: FootballLiveStore.makeSharedService())
@@ -72,10 +102,14 @@ final class FootballLiveStore: ObservableObject {
     }
 #endif
 
-    @Published private(set) var matches: [FootballLiveMatch] = []
-    @Published private(set) var matchDetails: [String: FootballLiveMatchDetail] = [:]
-    @Published private(set) var detailLoadingIDs: Set<String> = []
-    @Published private(set) var detailErrors: [String: String] = [:]
+    private var matchObservations: [String: WeakFootballLiveMatchObservation] = [:]
+    @Published private(set) var matches: [FootballLiveMatch] = [] {
+        didSet { synchronizeMatchObservations() }
+    }
+    let detailState = FootballLiveDetailState()
+    var matchDetails: [String: FootballLiveMatchDetail] { detailState.matchDetails }
+    var detailLoadingIDs: Set<String> { detailState.detailLoadingIDs }
+    var detailErrors: [String: String] { detailState.detailErrors }
     @Published private(set) var isLoading = false
     /// 用户主动触发的加载（下拉刷新/失败重试/点击图标）：仅此期间首页足球图标旋转，
     /// 后台轮询不点亮图标，避免“没在加载也一直转”的感知。
@@ -89,8 +123,10 @@ final class FootballLiveStore: ObservableObject {
     @Published private(set) var scheduleStale = false
     @Published private(set) var liveSnapshotStale = false
     /// Last observed HTTP cache headers per league, retained for diagnosing stale CDN responses.
-    @Published private(set) var responseMetadataByLeague: [String: [ESPNResponseMetadata]] = [:]
-    @Published private(set) var responseMetadataByDatePartition: [String: [ESPNResponseMetadata]] = [:]
+    /// Diagnostic history is intentionally not published: it is not UI state and
+    /// must not invalidate the match list on every HTTP response.
+    private(set) var responseMetadataByLeague: [String: [ESPNResponseMetadata]] = [:]
+    private(set) var responseMetadataByDatePartition: [String: [ESPNResponseMetadata]] = [:]
 
     private let service: ESPNFootballService
     private let cache: FootballLiveCache
@@ -352,6 +388,13 @@ final class FootballLiveStore: ObservableObject {
     }
 
     /// Keep the compatibility flag as the aggregate of independently tracked failure scopes.
+    /// Avoid redundant ObservableObject publications when parallel partition requests
+    /// all enter/leave the same loading phase.
+    private func setLoading(_ loading: Bool) {
+        guard isLoading != loading else { return }
+        isLoading = loading
+    }
+
     private func updateFreshnessState() {
         let now = Date()
         let expiredFailureKeys = liveSnapshotFailureAt.compactMap { key, failedAt in
@@ -385,7 +428,7 @@ final class FootballLiveStore: ObservableObject {
             refreshTaskCacheKey = nil
             refreshFollowUpRequested = false
             matches = []; matchUpdateRevisions.removeAll(); activeCacheKey = nil; lastReceivedAt = nil
-            failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; liveSnapshotFailures.removeAll(); liveSnapshotFailureAt.removeAll(); lastError = nil; updateFreshnessState(); isLoading = false
+            failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; liveSnapshotFailures.removeAll(); liveSnapshotFailureAt.removeAll(); lastError = nil; updateFreshnessState(); setLoading(false)
             return
         }
         let key = Self.makeCacheKey(slugs: slugs, date: date)
@@ -452,7 +495,7 @@ final class FootballLiveStore: ObservableObject {
             matches = snapshot.matches
             lastReceivedAt = snapshot.savedAt
             updateFreshnessState()
-            isLoading = false
+            setLoading(false)
             lastError = nil
             return
         }
@@ -477,7 +520,7 @@ final class FootballLiveStore: ObservableObject {
                !Self.shouldRevalidate(diskSnapshot, leagueSlugs: slugs, date: date, now: Date()) {
                 // A cached snapshot is displayed immediately; only stale/active/failed partitions revalidate.
                 storeMemorySnapshot(cached.matches, key: key, savedAt: cached.savedAt)
-                isLoading = false
+                setLoading(false)
                 lastError = nil
                 return
             }
@@ -490,10 +533,10 @@ final class FootballLiveStore: ObservableObject {
            (!matches.isEmpty || hasKnownDatePartitions(leagueSlugs: slugs, date: date)) {
             let duePartitions = dueDatePartitions(leagueSlugs: slugs, date: date, now: Date())
             guard !duePartitions.isEmpty else {
-                isLoading = false
+                setLoading(false)
                 return
             }
-            isLoading = false
+            setLoading(false)
             var offset = 0
             while offset < duePartitions.count, !Task.isCancelled {
                 let end = min(offset + 3, duePartitions.count)
@@ -517,7 +560,7 @@ final class FootballLiveStore: ObservableObject {
             return
         }
 
-        isLoading = true
+        setLoading(true)
         lastError = nil
         let batchInitialResults = matches.isEmpty
         if batchInitialResults {
@@ -570,7 +613,7 @@ final class FootballLiveStore: ObservableObject {
                     .sorted { $0.key < $1.key }
                     .map { "\($0.key): \($0.value)" }
                     .joined(separator: "; ")
-                self.isLoading = false
+                self.setLoading(false)
                 self.refreshTask = nil
                 self.refreshTaskCacheKey = nil
                 self.storeMemorySnapshot(self.matches, key: key, savedAt: now, failedLeagueSlugs: self.failedLeagueSlugs, retryNotBeforeByLeague: self.leagueRetryNotBefore)
@@ -609,7 +652,7 @@ final class FootballLiveStore: ObservableObject {
                     self.leagueRetryNotBefore[slug] = failures.values.map(\.retryNotBefore).max()
                 }
                 self.updateFreshnessState()
-                self.isLoading = false; self.refreshTask = nil; self.refreshTaskCacheKey = nil
+                self.setLoading(false); self.refreshTask = nil; self.refreshTaskCacheKey = nil
                 self.storeMemorySnapshot(self.matches, key: key, savedAt: failedAt, failedLeagueSlugs: self.failedLeagueSlugs, retryNotBeforeByLeague: self.leagueRetryNotBefore)
                 await self.writeCacheSnapshot(matches: self.matches, cacheKey: key, ttl: Self.cacheTTL(for: self.matches), now: failedAt)
             }
@@ -641,7 +684,7 @@ final class FootballLiveStore: ObservableObject {
         let refreshID = UUID().uuidString
         activeRefreshID = refreshID
         let revisionsAtRequestStart = matchUpdateRevisions
-        isLoading = true
+        setLoading(true)
         do {
             let fetched = try await service.fetchScoreboards(
                 leagueSlugs: due,
@@ -681,7 +724,7 @@ final class FootballLiveStore: ObservableObject {
                 : (liveSnapshotStale ? "个别比赛单场纠偏失败，仍保留联赛 Scoreboard 数据。" : nil)
             let now = Date()
             lastReceivedAt = now
-            isLoading = false
+            setLoading(false)
             storeMemorySnapshot(
                 matches, key: key, savedAt: now,
                 failedLeagueSlugs: failedLeagueSlugs,
@@ -695,7 +738,7 @@ final class FootballLiveStore: ObservableObject {
             // A newer query may already own the loading indicator. A cancelled older
             // partition refresh must not clear the newer request's state.
             guard generation == requestGeneration, activeCacheKey == key else { return }
-            isLoading = false
+            setLoading(false)
         } catch {
             guard generation == requestGeneration, activeCacheKey == key else { return }
             let failureMessage = String(describing: error)
@@ -721,7 +764,7 @@ final class FootballLiveStore: ObservableObject {
             }
             updateFreshnessState()
             lastError = leagueFailureMessages.values.sorted().joined(separator: "; ")
-            isLoading = false
+            setLoading(false)
             // Keep the last confirmed data available across view changes and app
             // restarts even when the partition request fails before callbacks arrive.
             let now = Date()
@@ -746,7 +789,7 @@ final class FootballLiveStore: ObservableObject {
         let requestKey = Self.datePartitionStateKey(leagueSlug: leagueSlug, utcDateKey: utcDateKey)
         let revisionsAtStart = matchUpdateRevisions
         let requestGeneration = generation
-        isLoading = true
+        setLoading(true)
         datePartitionRefreshCounts[requestGeneration, default: 0] += 1
         defer {
             let remaining = max(0, (datePartitionRefreshCounts[requestGeneration] ?? 1) - 1)
@@ -754,7 +797,7 @@ final class FootballLiveStore: ObservableObject {
                 datePartitionRefreshCounts[requestGeneration] = nil
                 if generation == requestGeneration, activeCacheKey == key {
                     // Only the final date request in the current generation clears loading.
-                    isLoading = false
+                    setLoading(false)
                 }
             } else {
                 datePartitionRefreshCounts[requestGeneration] = remaining
@@ -1230,7 +1273,7 @@ final class FootballLiveStore: ObservableObject {
             leagueRetryNotBefore = [:]
             datePartitionSuccessAt = [:]
             updateFreshnessState()
-            isLoading = false
+            setLoading(false)
             lastError = nil
             return
         }
@@ -1241,7 +1284,7 @@ final class FootballLiveStore: ObservableObject {
         leagueRetryNotBefore = snapshot.retryNotBeforeByLeague
         datePartitionSuccessAt = snapshot.datePartitionSuccessAt
         updateFreshnessState()
-        isLoading = false
+        setLoading(false)
         lastError = !failedLeagueSlugs.isEmpty ? "部分联赛上次刷新失败" : (liveSnapshotStale ? "个别比赛单场纠偏失败，仍保留联赛 Scoreboard 数据" : nil)
     }
 
@@ -1276,19 +1319,19 @@ final class FootballLiveStore: ObservableObject {
     func loadDetail(leagueSlug: String, eventID: String, forceRefresh: Bool = false) async {
         guard ESPNFootballProvider.isValidLeagueSlug(leagueSlug),
               ESPNFootballProvider.isValidEventID(eventID) else {
-            detailErrors[eventID] = "Invalid match identifier"
+            detailState.detailErrors[eventID] = "Invalid match identifier"
             return
         }
         let detailFreshnessInterval: TimeInterval = 15 * 60
         if !forceRefresh,
-           let existing = matchDetails[eventID],
+           let existing = detailState.matchDetails[eventID],
            Date().timeIntervalSince(existing.receivedAt) < detailFreshnessInterval {
             return
         }
         if let existing = detailTasks[eventID] { await existing.value; return }
 
-        detailLoadingIDs.insert(eventID)
-        detailErrors[eventID] = nil
+        detailState.detailLoadingIDs.insert(eventID)
+        detailState.detailErrors[eventID] = nil
         let service = self.service
         let cache = self.cache
         let providerID = self.providerID
@@ -1299,10 +1342,10 @@ final class FootballLiveStore: ObservableObject {
                     // 已被取消/替换的旧任务不得用磁盘缓存覆盖更新的详情。
                     try Task.checkCancellation()
                     guard self?.detailTaskTokens[eventID] == token else { throw CancellationError() }
-                    self?.matchDetails[eventID] = cached.detail
+                    self?.detailState.matchDetails[eventID] = cached.detail
                     if !cached.isStale {
                         if self?.detailTaskTokens[eventID] == token {
-                            self?.detailLoadingIDs.remove(eventID)
+                            self?.detailState.detailLoadingIDs.remove(eventID)
                             self?.detailTasks[eventID] = nil
                             self?.detailTaskTokens[eventID] = nil
                         }
@@ -1313,17 +1356,17 @@ final class FootballLiveStore: ObservableObject {
                 let payload = try await service.fetchMatchDetail(leagueSlug: leagueSlug, eventID: eventID, refreshID: token.uuidString)
                 try Task.checkCancellation()
                 guard let self else { return }
-                self.matchDetails[eventID] = payload.detail; self.detailErrors[eventID] = nil
+                self.detailState.matchDetails[eventID] = payload.detail; self.detailState.detailErrors[eventID] = nil
                 // 详情 summary 只负责详情内容；首页比分与状态由 scoreboard / 单场 scoreboard 接口维护。
                 // 不允许详情请求与首页轮询并发写入同一份比分状态。
                 await cache.writeDetail(payload.detail, ttl: detailFreshnessInterval, now: payload.detail.receivedAt)
             } catch is CancellationError {
                 // Explicit cancellation or module shutdown.
             } catch {
-                self?.detailErrors[eventID] = String(describing: error)
+                self?.detailState.detailErrors[eventID] = String(describing: error)
             }
             if self?.detailTaskTokens[eventID] == token {
-                self?.detailLoadingIDs.remove(eventID)
+                self?.detailState.detailLoadingIDs.remove(eventID)
                 self?.detailTasks[eventID] = nil
                 self?.detailTaskTokens[eventID] = nil
             }
@@ -1380,12 +1423,12 @@ final class FootballLiveStore: ObservableObject {
     ) async {
         if userInitiated {
             userLoadingCount += 1
-            isUserLoading = true
+            if !isUserLoading { isUserLoading = true }
         }
         defer {
             if userInitiated {
                 userLoadingCount = max(0, userLoadingCount - 1)
-                if userLoadingCount == 0 { isUserLoading = false }
+                if userLoadingCount == 0, isUserLoading { isUserLoading = false }
             }
         }
 
@@ -1418,8 +1461,12 @@ final class FootballLiveStore: ObservableObject {
             guard (eventState.nextDueAt ?? .distantPast) <= now else { return false }
             return force || now.timeIntervalSince(eventState.lastAttemptAt ?? .distantPast) >= correctionCooldown
         }.sorted {
-            (eventRefreshStates[$0.id]?.lastAttemptAt ?? .distantPast) <
-                (eventRefreshStates[$1.id]?.lastAttemptAt ?? .distantPast)
+            let lhsAttempt = eventRefreshStates[$0.id]?.lastAttemptAt ?? .distantPast
+            let rhsAttempt = eventRefreshStates[$1.id]?.lastAttemptAt ?? .distantPast
+            if lhsAttempt != rhsAttempt { return lhsAttempt < rhsAttempt }
+            // Deterministic tie-break prevents the same small subset being selected
+            // repeatedly when many fixtures first become eligible together.
+            return $0.id < $1.id
         }
 
         let passLimit = userInitiated ? 5 : 2
@@ -1690,23 +1737,54 @@ final class FootballLiveStore: ObservableObject {
     }
 
     func cancelPendingRefresh() {
+        // Publish any already-confirmed cold-start partitions before invalidating the
+        // generation. Otherwise a background transition can strand staged data until
+        // another network callback happens to arrive.
+        if let key = initialBatchPublicationKey {
+            finishInitialBatchPublication(key: key, requestGeneration: generation)
+        }
         generation &+= 1
         datePartitionRefreshCounts.removeAll()
         refreshTask?.cancel()
         refreshTask = nil
         refreshTaskCacheKey = nil
         refreshFollowUpRequested = false
-        isLoading = false
+        // Single-event correction uses coalesced unstructured tasks; cancelling the
+        // scheduler parent alone does not propagate cancellation into those tasks.
+        for task in matchRefreshTasks.values { task.cancel() }
+        matchRefreshTasks.removeAll()
+        setLoading(false)
     }
 
     func cancelDetail(eventID: String) {
         detailTasks[eventID]?.cancel()
         detailTasks[eventID] = nil
         detailTaskTokens[eventID] = nil
-        detailLoadingIDs.remove(eventID)
+        detailState.detailLoadingIDs.remove(eventID)
     }
 
     func match(id: String) -> FootballLiveMatch? { matches.first { $0.id == id } }
+
+    /// A detail screen observes only its own fixture instead of the entire Store.
+    /// Weak storage avoids retaining observations after their detail view is dismissed.
+    func matchObservation(for match: FootballLiveMatch) -> FootballLiveMatchObservation {
+        let current = matches.first(where: { $0.id == match.id }) ?? match
+        if let existing = matchObservations[match.id]?.value {
+            existing.update(current)
+            return existing
+        }
+        let observation = FootballLiveMatchObservation(match: current)
+        matchObservations[match.id] = WeakFootballLiveMatchObservation(observation)
+        return observation
+    }
+
+    private func synchronizeMatchObservations() {
+        guard !matchObservations.isEmpty else { return }
+        for match in matches {
+            matchObservations[match.id]?.value?.update(match)
+        }
+        matchObservations = matchObservations.filter { $0.value.value != nil }
+    }
 
     /// 最近一次整批刷新是否已能代表这场比赛的当前状态。
     /// 若这场仍处于“开球时间已过、接口却还是未开始”的滞后状态，则不能复用，必须单场补查。

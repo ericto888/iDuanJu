@@ -105,6 +105,30 @@ struct FootballLiveMatch: Codable, Hashable, Identifiable, Sendable {
 }
 
 extension FootballLiveMatch {
+    /// Ignore transport observation timestamps when deciding whether visible match content changed.
+    /// ESPN may return the same score/clock with a newer receivedAt on every poll.
+    func hasSamePresentation(as other: FootballLiveMatch) -> Bool {
+        id == other.id &&
+        providerID == other.providerID &&
+        providerEventID == other.providerEventID &&
+        leagueSlug == other.leagueSlug &&
+        competition == other.competition &&
+        competitionDisplayName == other.competitionDisplayName &&
+        kickoffAt == other.kickoffAt &&
+        homeTeam == other.homeTeam &&
+        awayTeam == other.awayTeam &&
+        homeScore == other.homeScore &&
+        awayScore == other.awayScore &&
+        state == other.state &&
+        displayClock == other.displayClock &&
+        events == other.events &&
+        venueName == other.venueName &&
+        venueCity == other.venueCity &&
+        rawStatus == other.rawStatus &&
+        finishedAt == other.finishedAt &&
+        seasonLabel == other.seasonLabel
+    }
+
     /// 展示态：ESPN 的状态推进有延迟，开球时间已过但接口仍返回“未开始”时按进行中展示，
     /// 避免出现「23:00 开球、23:32 仍显示未开始」。分组、计时、卡片徽章统一用这个判定，
     /// 保证同一屏内计数与卡片永远不会互相矛盾。

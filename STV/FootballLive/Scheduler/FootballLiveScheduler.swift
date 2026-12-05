@@ -51,10 +51,13 @@ final class FootballLiveScheduler {
     }
 
     private func restartIfNeeded() {
+        // A query/visibility/foreground transition invalidates the previous scheduler
+        // generation. Cancel its unstructured single-event corrections as well as the
+        // structured date-partition task group before the replacement loop starts.
         loopTask?.cancel()
         loopTask = nil
+        store.cancelPendingRefresh()
         guard isVisible, isForeground, !leagueSlugs.isEmpty else {
-            store.cancelPendingRefresh()
             return
         }
         let slugs = leagueSlugs

@@ -920,3 +920,56 @@
 - 当前可以进入“授权后手动运行验证”阶段，但不能标记为最终运行验收通过，也不能据此合并 `main`。
 - 手动运行顺序建议为：先编译 `STVTests` target → 执行 Coalescer/limiter/Store/Cache 定向 XCTest → 执行日期 generation 并发测试 → 最后进行设备时区、切日期、后台恢复、重启恢复及 429 降速真机验收。
 - 在用户授权之前，不运行任何 XCTest、编译、模拟器、IPA 或 GitHub Actions。
+
+### 第十九轮：冷启动优先级、行级观察与刷新生命周期收敛
+
+**基准：** `c9564e242542e2350d120e249edeedc931c36d57`。本轮仍在 `fix/espn-live-refresh-partial-results`，不合并 `main`。
+
+#### 1. 冷启动请求调度
+
+- ESPN 请求增加四级优先级：
+  1. `scoreboard`：完整联赛/UTC 日期赛程分区；
+  2. `liveCorrection`：直播状态/比分/时钟异常的单场纠偏；
+  3. `matchDetail`：详情 Summary；
+  4. `background`：目录与非紧急辅助请求。
+- 优先级同时进入全局预算等待队列和并发许可队列；同优先级保持 FIFO。新到达的高优先级请求可以越过已排队的低优先级请求，但不能越过同级或更高优先级 waiter。
+- 并发许可仍为 3；非 Scoreboard 请求最多占用 2 个许可，为完整赛程分区保留 1 个许可。即使两个详情/纠偏请求正在运行，Scoreboard 仍可立即取得预留许可。
+- 全局令牌桶仍为 24 请求/分钟、4 个突发令牌；没有提高请求预算或并发上限。预算等待发生在取得并发许可之前；在真正发起 HTTP 前被取消的请求会退还已预留令牌和许可。
+- Scoreboard、Snapshot、Detail 的请求重试会保留原始优先级；429 仍遵守共享 Retry-After 截止时间。
+
+#### 2. 刷新生命周期
+
+- Scheduler 的查询、可见性或前后台状态切换会先取消上一代刷新，再启动新循环。
+- `cancelPendingRefresh()` 在推进 generation 前先发布已确认的首次分批结果，避免切后台时把已成功数据留在 staging 中；随后取消旧 Scoreboard task 和所有未结束的单场纠偏 task。
+- 详情 Summary 在详情页离开或 App 进入非 active 状态时取消；取消不写入失败状态。
+- 取消后旧 generation 的迟到回调仍受 generation/cache key 校验保护，不能污染新查询的 loading 或数据状态。
+- 并发请求的取消发生在预算等待、许可等待或 HTTP 阶段时，分别处理令牌退还、许可归还和实际请求取消，避免资源泄漏。
+
+#### 3. 行级观察与渲染性能
+
+- 首页比赛列表使用单次日期状态预计算：每场比赛的 displayState/等待确认状态只计算一次，再用于筛选、计数和分组；可见赛事只做一次稳定排序，ID 作为最终 tie-break。
+- `FootballMatchCard` 实现显式 Equatable，仅比较实际展示字段；忽略 `receivedAt` / `sourceUpdatedAt` 等纯传输时间，也忽略同一展示状态内的 5 秒 tick；跨开球展示阈值、本地日期或设备时区变化时仍会触发行更新。
+- 详情页不再观察整个 `FootballLiveStore`；Store 通过弱引用登记当前详情页的单场 `FootballLiveMatchObservation`，只在该比赛的展示内容变化时发布更新。纯接收时间和详情页未展示的原始时钟字段变化不触发详情页重绘。
+- 详情数据、详情 loading 和详情错误迁移到独立 `FootballLiveDetailState`，不再让详情 Summary 每次更新都使首页 Store 失效。
+- 响应诊断历史改为非 Published 状态；`isLoading` 和 `isUserLoading` 增加状态变化判断，避免并发分区重复写入相同 loading 值而产生多余的 ObservableObject 通知。
+
+#### 4. 新增回归测试源码
+
+- 请求优先级排序与同优先级 FIFO。
+- 两个详情请求运行时，Scoreboard 能取得预留的第三个并发许可。
+- 预算 token 在 HTTP 前取消时可以退还。
+- 单场观察对象对相同内容、纯传输时间和未展示时钟字段变化不发布；比分变化才发布。
+- Store 对同一活动比赛复用同一个观察对象。
+- 首页比分卡 Equatable 忽略传输时间和同状态 5 秒 tick，但会识别比分变化、开球展示阈值和本地日期变化。
+
+#### 5. 静态审查结论与剩余验收
+
+- 静态交叉检查确认：Scoreboard/Snapshot/Detail 请求优先级已接入预算和许可两层；并发上限 3、预算 24/min 未改变；重试保留优先级；取消前置请求会退还预算令牌和已取得的许可。
+- 静态交叉检查确认：Store 的详情状态与单场观察已从首页 Store 发布链路分离；首页列表筛选/计数/分组复用预计算状态；卡片 Equatable 排除传输时间和无可见影响的时间 tick。
+- 静态交叉检查确认：Scheduler 状态切换取消旧 generation，Store 会取消遗留单场纠偏任务；详情页离开/后台时取消详情请求。
+- **未运行 XCTest、Swift 编译、模拟器、IPA 或 GitHub Actions。** 新增测试只代表测试源码已补，不能标记为通过；STVTests target 编译状态仍未验证。
+- **Instruments 性能验证和真机验收尚未进行。** 静态审查不能替代 SwiftUI/Time Profiler/Allocations 实测，也不能替代 5 联赛、10+ 场直播、切日期、弱网、前后台和时区切换的真机回归。
+- 非 2xx 失败响应统一进入持久化 P50/P95 元数据样本仍是诊断增强项；当前 Provider 失败日志已有 HTTP 状态、耗时和响应字节信息。
+- ETag/304 条件响应缓存仍为进程内缓存；跨重启仍依赖持久化 Scoreboard snapshot，未宣称条件响应体已跨重启持久化。
+
+**本轮结论：** 冷启动优先级、请求预算/并发许可协调、行级观察和刷新取消生命周期的源码实现已完成静态收敛；整体目标尚不能标记为最终验收完成，必须保留运行测试、Instruments 和真机验收状态为待完成。继续遵守用户手动控制验证的约束。
