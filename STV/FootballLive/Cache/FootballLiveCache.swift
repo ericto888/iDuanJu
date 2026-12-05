@@ -13,7 +13,7 @@ struct FootballLiveCacheSnapshot: Codable {
     var savedAt: Date
     var expiresAt: Date
     var matches: [FootballLiveMatch]
-    var datePartitionFailures: [String: FootballLiveDatePartitionFailureSnapshot]?
+    var datePartitionFailures: [String: FootballLiveDatePartitionFailureSnapshot]? = nil
 }
 
 private struct FootballLiveDetailCacheSnapshot: Codable {
