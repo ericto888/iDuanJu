@@ -43,6 +43,10 @@ struct FootballLeagueScoreboardResult: Sendable {
     }
 }
 
+protocol FootballLiveDatePartitionProviding: Sendable {
+    func fetchScoreboardResult(leagueSlug: String, utcDateKey: String) async throws -> FootballLeagueScoreboardResult
+}
+
 protocol FootballLiveDetailedScoreboardProviding: Sendable {
     func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult
 }
@@ -383,6 +387,39 @@ final class ESPNFootballService: Sendable {
         }
         if rank(rhs.state) != rank(lhs.state) { return rank(rhs.state) > rank(lhs.state) ? rhs : lhs }
         return rhs.receivedAt >= lhs.receivedAt ? lhs.mergingScoreboardUpdate(rhs) : rhs.mergingScoreboardUpdate(lhs)
+    }
+
+    /// Refresh one UTC date partition independently from its neighboring dates.
+    func fetchScoreboardPartition(leagueSlug: String, utcDateKey: String) async throws -> FootballLeagueScoreboardResult {
+        guard ESPNFootballProvider.isValidLeagueSlug(leagueSlug),
+              utcDateKey.count == 8,
+              utcDateKey.allSatisfy(\.isNumber) else {
+            throw ESPNFootballProviderError.invalidResponse
+        }
+        guard let partitionProvider = provider as? FootballLiveDatePartitionProviding else {
+            throw NSError(
+                domain: "FootballLive.ESPN",
+                code: -3,
+                userInfo: [NSLocalizedDescriptionKey: "Provider does not support independent UTC date partitions"]
+            )
+        }
+        let key = "\(requestScopeID)|\(leagueSlug)|utc:\(utcDateKey)"
+        let outcome = await inFlightScoreboards.fetch(key: key) {
+            do {
+                return (try await partitionProvider.fetchScoreboardResult(leagueSlug: leagueSlug, utcDateKey: utcDateKey), nil)
+            } catch is CancellationError {
+                return (nil, "cancelled")
+            } catch {
+                return (nil, String(describing: error))
+            }
+        }
+        try Task.checkCancellation()
+        if let result = outcome.0 { return result }
+        throw NSError(
+            domain: "FootballLive.ESPN",
+            code: -4,
+            userInfo: [NSLocalizedDescriptionKey: outcome.1 ?? "UTC date partition request failed"]
+        )
     }
 
     func fetchMatchDetail(leagueSlug: String, eventID: String) async throws -> FootballLiveMatchDetailPayload {
