@@ -723,7 +723,7 @@ struct FootballLiveHomeView: View {
                         await store.load(
                             leagueSlugs: slugs,
                             date: date,
-                            forceRefresh: true
+                            forceRefresh: false
                         )
                     }
                 }
