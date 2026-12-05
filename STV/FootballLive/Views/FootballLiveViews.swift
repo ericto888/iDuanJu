@@ -1592,18 +1592,18 @@ private struct FootballMatchScoreHero: View {
                     if isLive { FootballLivePulseDot(size: 6) }
                     Text(topStatus).font(.caption.weight(.bold)).monospacedDigit()
                 }
-                .foregroundStyle(isLive ? Color.red : onSurfaceSecondary)
+                .foregroundStyle(isAwaitingData ? Color.orange : (isLive ? Color.red : onSurfaceSecondary))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(
-                    (isLive ? Color.red : (isLightSurface ? Color.primary : Color.white))
-                        .opacity(isLive ? 0.12 : (isLightSurface ? 0.07 : 0.14)),
+                    (isAwaitingData ? Color.orange : (isLive ? Color.red : (isLightSurface ? Color.primary : Color.white)))
+                        .opacity((isLive || isAwaitingData) ? 0.12 : (isLightSurface ? 0.07 : 0.14)),
                     in: Capsule()
                 )
                 .overlay(
                     Capsule().strokeBorder(
-                        (isLive ? Color.red : (isLightSurface ? Color.primary : Color.white))
-                            .opacity(isLive ? 0.26 : (isLightSurface ? 0.12 : 0.22)),
+                        (isAwaitingData ? Color.orange : (isLive ? Color.red : (isLightSurface ? Color.primary : Color.white)))
+                            .opacity((isLive || isAwaitingData) ? 0.26 : (isLightSurface ? 0.12 : 0.22)),
                         lineWidth: 0.8
                     )
                 )
