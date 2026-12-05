@@ -1057,6 +1057,7 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertFalse(batch.isComplete)
     }
 
+    @MainActor
     func testSuccessfulLeagueReplacementRetainsOnlyFailedLeagueSnapshot() {
         let oldEnglish = makeMatch("old-english", leagueSlug: "eng.1")
         let oldSpanish = makeMatch("old-spanish", leagueSlug: "esp.1")
@@ -1072,6 +1073,7 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
     }
 
 
+    @MainActor
     func testPartialUTCDateRefreshReplacesOnlySuccessfulDatePartition() {
         let formatter = ISO8601DateFormatter()
         let successfulDate = formatter.date(from: "2026-12-04T23:00:00Z")!
