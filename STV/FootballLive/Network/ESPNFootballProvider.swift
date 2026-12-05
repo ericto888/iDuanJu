@@ -726,10 +726,11 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
     ) async throws -> ESPNFetchedResponse {
         var request = try makeRequest(host)
         let cacheKey = request.url?.absoluteString
-        let cachedEntry = if let cacheKey {
-            await Self.conditionalResponseCache.entry(for: cacheKey)
+        let cachedEntry: ESPNConditionalResponseCache.Entry?
+        if let cacheKey {
+            cachedEntry = await Self.conditionalResponseCache.entry(for: cacheKey)
         } else {
-            nil
+            cachedEntry = nil
         }
         if let entityTag = cachedEntry?.metadata.entityTag {
             request.setValue(entityTag, forHTTPHeaderField: "If-None-Match")
