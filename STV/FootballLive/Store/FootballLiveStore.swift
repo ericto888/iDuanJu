@@ -1150,9 +1150,11 @@ final class FootballLiveStore: ObservableObject {
     /// `force` 跳过“刚整批刷新过就直接复用”的短路，用于整批结果明显滞后时对单场硬查一次。
     func refreshMatch(leagueSlug: String, eventID: String, date: Date? = nil, force: Bool = false, refreshID: String = UUID().uuidString) async {
         guard ESPNFootballProvider.isValidLeagueSlug(leagueSlug), ESPNFootballProvider.isValidEventID(eventID) else { return }
-        let key = "\(leagueSlug)#\(eventID)"
         let requestGeneration = generation
         let requestCacheKey = activeCacheKey
+        // Scope in-flight coalescing to the active query generation. A stale request
+        // from the previous date/league must not suppress the current query's correction.
+        let key = "\(leagueSlug)#\(eventID)#\(requestGeneration)"
         if let running = matchRefreshTasks[key] {
             await running.value
             guard generation == requestGeneration, activeCacheKey == requestCacheKey else { return }
