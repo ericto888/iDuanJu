@@ -677,7 +677,10 @@ final class FootballLiveStore: ObservableObject {
 
     private func recordResponseMetadata(_ metadata: [ESPNResponseMetadata], leagueSlug: String) {
         guard !metadata.isEmpty else { return }
-        let history = Array((responseMetadataByLeague[leagueSlug] ?? []).suffix(50)) + metadata
+        var history = Array((responseMetadataByLeague[leagueSlug] ?? []).suffix(50))
+        for item in metadata where !history.contains(item) {
+            history.append(item)
+        }
         let boundedHistory = Array(history.suffix(50))
         responseMetadataByLeague[leagueSlug] = boundedHistory
 
