@@ -66,10 +66,9 @@ final class FootballLiveScheduler {
                 // that prevents configure() from restarting polling later.
                 if !Task.isCancelled { self?.loopTask = nil }
             }
-            // Activation always refreshes the complete selected league scoreboards.
-            // A cached daily schedule is useful for instant display, not a replacement
-            // for the authoritative live scoreboard refresh.
-            await store.load(leagueSlugs: slugs, date: selectedDate, forceRefresh: true)
+            // Activation restores the latest snapshot immediately and lets the Store
+            // revalidate only stale, active/live-window, or failed date partitions.
+            await store.load(leagueSlugs: slugs, date: selectedDate, forceRefresh: false)
             // Snapshot requests are now correction-only and self-select anomalous fixtures.
             await store.refreshLiveMatches(leagueSlugs: slugs, refreshID: store.activeRefreshID)
             var states: [String: LeagueScheduleState] = [:]
