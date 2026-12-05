@@ -1281,6 +1281,82 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertEqual(calls, ["utc|20261204|refresh-test-001"])
     }
 
+    func testScoreboardCoalescerKeepsSharedRequestWhenOneWaiterCancels() async throws {
+        actor CancellationProbe {
+            private var cancelled = false
+            func markCancelled() { cancelled = true }
+            func wasCancelled() -> Bool { cancelled }
+        }
+
+        let coalescer = ESPNScoreboardRequestCoalescer()
+        let probe = CancellationProbe()
+        let operation: @Sendable () async -> ESPNScoreboardRequestCoalescer.Outcome = {
+            await withTaskCancellationHandler {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                return (nil, nil)
+            } onCancel: {
+                Task { await probe.markCancelled() }
+            }
+        }
+        let first = Task { await coalescer.fetch(key: "shared-request", operation: operation) }
+        for _ in 0..<100 {
+            if await coalescer.waiterCount(for: "shared-request") == 1 { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let second = Task { await coalescer.fetch(key: "shared-request", operation: operation) }
+        for _ in 0..<100 {
+            if await coalescer.waiterCount(for: "shared-request") == 2 { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+
+        first.cancel()
+        for _ in 0..<100 {
+            if await coalescer.waiterCount(for: "shared-request") == 1 { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let cancelledAfterFirstWaiter = await probe.wasCancelled()
+        XCTAssertFalse(cancelledAfterFirstWaiter)
+
+        _ = await second.value
+        _ = await first.value
+        let cancelledAfterSharedCompletion = await probe.wasCancelled()
+        XCTAssertFalse(cancelledAfterSharedCompletion)
+    }
+
+    func testScoreboardCoalescerCancelsUnderlyingRequestAfterLastWaiterLeaves() async throws {
+        actor CancellationProbe {
+            private var cancelled = false
+            func markCancelled() { cancelled = true }
+            func wasCancelled() -> Bool { cancelled }
+        }
+
+        let coalescer = ESPNScoreboardRequestCoalescer()
+        let probe = CancellationProbe()
+        let task = Task {
+            await coalescer.fetch(key: "last-waiter", operation: {
+                await withTaskCancellationHandler {
+                    try? await Task.sleep(nanoseconds: 10_000_000_000)
+                    return (nil, nil)
+                } onCancel: {
+                    Task { await probe.markCancelled() }
+                }
+            })
+        }
+        for _ in 0..<100 {
+            if await coalescer.waiterCount(for: "last-waiter") == 1 { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        task.cancel()
+        for _ in 0..<100 {
+            let wasCancelled = await probe.wasCancelled()
+            if wasCancelled { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let underlyingWasCancelled = await probe.wasCancelled()
+        XCTAssertTrue(underlyingWasCancelled)
+        _ = await task.value
+    }
+
     @MainActor
     func testDatePartitionBackoffGrowsAndCaps() {
         XCTAssertEqual(FootballLiveStore.datePartitionBackoff(for: 1), 30)
