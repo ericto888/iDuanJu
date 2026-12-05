@@ -155,9 +155,26 @@ final class FootballLiveStore: ObservableObject {
             )
         }
         for slug in leagueSlugs {
-            let failures = datePartitionFailures.filter { $0.key.hasPrefix("\(slug)|") }
-            if failures.isEmpty {
-                if !isStale { failedLeagueSlugs.remove(slug) }
+            let failures = datePartitionFailures.filter { key, _ in
+                guard key.hasPrefix("\(slug)|") else { return false }
+                let dateKey = String(key.dropFirst(slug.count + 1))
+                return dateKeys.contains(dateKey)
+            }
+            if failures.isEmpty, isStale {
+                let retryAt = Date()
+                for dateKey in dateKeys {
+                    datePartitionFailures[Self.datePartitionStateKey(leagueSlug: slug, utcDateKey: dateKey)] =
+                        DatePartitionFailureState(
+                            failureStreak: 1,
+                            message: "Cached schedule is stale; refresh required",
+                            retryNotBefore: retryAt
+                        )
+                }
+                failedLeagueSlugs.insert(slug)
+                leagueFailureMessages[slug] = "Cached schedule is stale; refresh required"
+                leagueRetryNotBefore[slug] = retryAt
+            } else if failures.isEmpty {
+                failedLeagueSlugs.remove(slug)
                 leagueFailureMessages[slug] = nil
                 leagueRetryNotBefore[slug] = nil
             } else {
