@@ -16,6 +16,38 @@ final class FootballLiveStoreTests: XCTestCase {
         )
     }
 
+    func testOlderPeriodSnapshotIsRejectedEvenWhenStateRemainsLive() {
+        var current = makeMatch("period-regression", state: .live)
+        current.periodNumber = 2
+        current.period = .secondHalf
+        current.elapsedSeconds = 2_700
+        current.receivedAt = Date(timeIntervalSince1970: 1_800_000_000)
+
+        XCTAssertTrue(FootballLiveStore.isStale(
+            state: .live,
+            periodNumber: 1,
+            elapsedSeconds: 1_700,
+            receivedAt: current.receivedAt.addingTimeInterval(5),
+            against: current
+        ))
+    }
+
+    func testForwardPeriodSnapshotIsNotRejectedAsStale() {
+        var current = makeMatch("period-forward", state: .live)
+        current.periodNumber = 1
+        current.period = .firstHalf
+        current.elapsedSeconds = 2_600
+        current.receivedAt = Date(timeIntervalSince1970: 1_800_000_000)
+
+        XCTAssertFalse(FootballLiveStore.isStale(
+            state: .live,
+            periodNumber: 2,
+            elapsedSeconds: 2_700,
+            receivedAt: current.receivedAt.addingTimeInterval(5),
+            against: current
+        ))
+    }
+
     func testIncompleteScoreboardBatchPreservesLastKnownScoreAndClock() {
         var current = makeMatch("fixture", state: .live)
         current.homeScore = 2
