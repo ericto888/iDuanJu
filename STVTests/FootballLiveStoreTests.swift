@@ -32,6 +32,13 @@ final class FootballLiveStoreTests: XCTestCase {
         ))
     }
 
+    func testSnapshotFailureBackoffGrowsAndCaps() {
+        XCTAssertEqual(FootballLiveStore.snapshotFailureBackoff(for: 1), 120)
+        XCTAssertEqual(FootballLiveStore.snapshotFailureBackoff(for: 2), 240)
+        XCTAssertEqual(FootballLiveStore.snapshotFailureBackoff(for: 3), 480)
+        XCTAssertEqual(FootballLiveStore.snapshotFailureBackoff(for: 8), 900)
+    }
+
     func testSnapshotFailureCleanupIsScopedToSuccessfulLeague() {
         let failures: Set<String> = ["eng.1#event-a", "eng.1#event-b", "esp.1#event-c"]
 
