@@ -62,7 +62,7 @@ final class FootballLiveStore: ObservableObject {
     private var userLoadingCount = 0
     @Published private(set) var lastError: String?
     @Published private(set) var lastReceivedAt: Date?
-    @Published private(set) var updateFreshnessState()
+    @Published private(set) var isStale = false
     /// Freshness is tracked by responsibility so an event correction failure cannot poison schedule caching.
     @Published private(set) var scheduleStale = false
     @Published private(set) var liveSnapshotStale = false
