@@ -797,27 +797,16 @@ struct JSVideoProvider: SiteProvider {
         }
         var streams: [HGStream] = []
         for (i, st) in ((o["streams"] as? [[String: Any]]) ?? []).prefix(12).enumerated() {
-            let rawURL = PluginOut.url(st["url"])
-            // Migu's public CDN may return an HTTP URL. Upgrade only this exact CDN host to HTTPS;
-            // it remains subject to the normal port, credential, non-IP and public-DNS checks below.
-            let miguHTTPSUpgradeHosts: Set<String> = ["gslbflvmgsplive.miguvideo.com"]
-            var normalizedURL = rawURL
-            if let candidate = URL(string: rawURL),
-               candidate.host?.lowercased().map(miguHTTPSUpgradeHosts.contains) == true,
-               candidate.scheme?.lowercased() == "http",
-               var components = URLComponents(url: candidate, resolvingAgainstBaseURL: false) {
-                components.scheme = "https"
-                if components.port == 80 { components.port = nil }
-                normalizedURL = components.url?.absoluteString ?? rawURL
-            }
-            // Plugin playback URLs must be public HTTPS on the standard port, without credentials or IP literals.
-            guard let url = URL(string: normalizedURL), let host = url.host, url.scheme == "https", url.user == nil, url.password == nil, (url.port == nil || url.port == 443), !NetGuard.isIPLiteral(host) else {
-                PluginLog.add(pluginID, "✕ 丢弃非公网 HTTPS 的流地址 \(URL(string: normalizedURL)?.host ?? normalizedURL.prefix(40).description)")
+            let u = PluginOut.url(st["url"])
+            // Session-authorized playback URLs: allow any public HTTPS-443 CDN host returned by play()
+            // while enforcing strict scheme/port/credential/non-IP/public-DNS SSRF guards.
+            guard let url = URL(string: u), let host = url.host, url.scheme == "https", url.user == nil, url.password == nil, (url.port == nil || url.port == 443), !NetGuard.isIPLiteral(host) else {
+                PluginLog.add(pluginID, "✕ 丢弃非公网 HTTPS 的流地址 \(URL(string: u)?.host ?? u.prefix(40).description)")
                 continue
             }
             let blocked = await Task.detached { NetGuard.resolvesToBlocked(host) }.value
             if blocked { PluginLog.add(pluginID,"✕ 丢弃解析到内网的媒体地址");continue }
-            let fmt = (st["format"] as? String) ?? (normalizedURL.contains(".m3u8") ? "hls" : "mp4")
+            let fmt = (st["format"] as? String) ?? (u.contains(".m3u8") ? "hls" : "mp4")
             var key = PluginOut.s(st["key"], max: 64)
             var inlineManifest: String? = nil
             if let rawManifest = st["hlsManifest"] as? String, rawManifest.contains("#EXTM3U"), rawManifest.utf8.count <= (2 << 20) {
@@ -840,7 +829,7 @@ struct JSVideoProvider: SiteProvider {
             var h = PluginOut.headers(st["headers"])
             if h["User-Agent"] == nil { h["User-Agent"] = rec.learnedUA ?? PluginHostContext.defaultUA }
             let mimeHint = (fmt == "hls" || inlineManifest != nil) ? "application/x-mpegURL" : "video/mp4"
-            streams.append(HGStream(streamId: "p\(i)", quality: PluginOut.s(st["name"], max: 40).nonEmptyOr(host), url: normalizedURL, key: key,
+            streams.append(HGStream(streamId: "p\(i)", quality: PluginOut.s(st["name"], max: 40).nonEmptyOr(host), url: u, key: key,
                                     kind: kind, headers: h, format: mimeHint, hlsManifest: inlineManifest))
         }
         guard let first = streams.first else { throw ProviderError.upstream("插件没有返回可播放的公网 HTTPS 地址") }
