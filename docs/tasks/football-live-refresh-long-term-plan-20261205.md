@@ -884,3 +884,39 @@
 - Coalescer 与 limiter 的取消测试源码已补，仍需运行确认 actor/continuation 行为与编译兼容性。
 
 **本轮没有改变长期方案的刷新职责、设备本地时区日期展开、ESPN UTC 请求分区、24 请求/分钟预算、最多三路并发、Scoreboard 主链路与 Snapshot 纠偏职责。**
+
+
+### 最终静态审查与验收清单（2026-12-05）
+
+本清单区分“源码静态审查完成”与“运行验收通过”，不得混为一谈。
+
+| 验收项 | 静态审查结果 | 运行验收 |
+|---|---|---|
+| Coalescer 单 waiter 取消立即返回 | 已完成 | 待 XCTest |
+| 多 waiter 中首个取消不影响共享请求 | 已完成 | 待 XCTest |
+| 最后 waiter 取消底层请求 | 已完成 | 待 XCTest |
+| Coalescer 旧 token 不清理新请求 | 已完成 | 待竞态测试 |
+| ESPN limiter 排队 waiter 可取消 | 已完成 | 待 XCTest |
+| limiter 许可交付/取消只归还一次 | 已完成 | 待 XCTest |
+| 日期 generation 切换拒绝旧响应 | 已完成 | 待 XCTest/真机 |
+| 日期 loading 引用计数按 generation 隔离 | 已完成 | 待并发 XCTest |
+| 旧 generation defer 不关闭新 loading | 已完成 | 待并发 XCTest |
+| 失败日期保留旧比分，成功日期独立替换 | 已完成 | 待 XCTest |
+| 全部失败的 Store failure streak 只增加一次 | 已完成，测试源码已补 | 待 XCTest |
+| 部分成功仅增加最终失败日期 streak | 已完成，测试源码已补 | 待 XCTest |
+| 中间失败、重试完整成功不留下失败 streak | 已完成，测试源码已补 | 待 XCTest |
+| 两次部分结果合并后每个失败日期只记一次 | 已完成，既有 Service 测试源码覆盖 | 待 XCTest |
+| 失败日期 Retry-After 不污染已恢复日期/其他失败日期 | 已完成 | 待 XCTest |
+| Scoreboard 缓存旧写入不能覆盖新快照 | 已完成，测试源码已补 | 待 XCTest |
+| 日期失败 streak/error/retry deadline 磁盘恢复 | 已完成，跨 Cache 实例测试源码已补 | 待 XCTest |
+| schema v1 旧缓存兼容 | 已完成，测试源码已补 | 待 XCTest |
+| ETag/304 条件响应体跨重启持久化 | 未实现；当前为进程内缓存，磁盘 scoreboard snapshot 独立持久化 | 不作为当前验收通过项 |
+| 非 2xx 失败响应统一进入持久化 P50/P95 | 未完成；Provider 结构化日志已有状态/耗时/字节数 | 后续诊断增强项 |
+| XCTest target 编译、Swift 编译、真机行为 | 未验证 | 需要用户明确授权 |
+
+**静态审查结论：**
+- 本轮用户列出的五项源码检查已完成必要修正与测试源码补充。
+- 未发现需要回退 Scoreboard 主链路、日期分区模型或 Snapshot 纠偏职责的理由。
+- 当前可以进入“授权后手动运行验证”阶段，但不能标记为最终运行验收通过，也不能据此合并 `main`。
+- 手动运行顺序建议为：先编译 `STVTests` target → 执行 Coalescer/limiter/Store/Cache 定向 XCTest → 执行日期 generation 并发测试 → 最后进行设备时区、切日期、后台恢复、重启恢复及 429 降速真机验收。
+- 在用户授权之前，不运行任何 XCTest、编译、模拟器、IPA 或 GitHub Actions。
