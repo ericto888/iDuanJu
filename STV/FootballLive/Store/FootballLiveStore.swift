@@ -505,7 +505,7 @@ final class FootballLiveStore: ObservableObject {
         ).sorted(by: Self.isOrderedBefore)
         recordLiveProgressObservations(incoming: accepted, previous: previous)
         for updated in matches { recordFinishObservation(updated) }
-        let retainedIDs = Set(matches.map(\\.id))
+        let retainedIDs = Set(matches.map(\.id))
         matchUpdateRevisions = matchUpdateRevisions.filter { retainedIDs.contains($0.key) }
         eventRefreshStates = eventRefreshStates.filter { id, state in
             retainedIDs.contains(id) &&
