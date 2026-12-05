@@ -402,13 +402,31 @@ final class ESPNFootballService: Sendable {
         }
         let reasons = [first.failureMessage, second.failureMessage].compactMap { $0 }
         let retryAt = [first.retryNotBefore, second.retryNotBefore].compactMap { $0 }.max()
+        var failureMessagesByDateKey = first.failureMessagesByDateKey
+        for (dateKey, message) in second.failureMessagesByDateKey {
+            failureMessagesByDateKey[dateKey] = message
+        }
+        var retryNotBeforeByDateKey = first.retryNotBeforeByDateKey
+        for (dateKey, deadline) in second.retryNotBeforeByDateKey {
+            retryNotBeforeByDateKey[dateKey] = max(retryNotBeforeByDateKey[dateKey] ?? .distantPast, deadline)
+        }
+        for dateKey in successfulDateKeys {
+            failureMessagesByDateKey[dateKey] = nil
+            retryNotBeforeByDateKey[dateKey] = nil
+        }
+        if !failedDateKeys.contains("all") {
+            failureMessagesByDateKey = failureMessagesByDateKey.filter { failedDateKeys.contains($0.key) }
+            retryNotBeforeByDateKey = retryNotBeforeByDateKey.filter { failedDateKeys.contains($0.key) }
+        }
         return .incomplete(
             matches,
             reason: reasons.joined(separator: "; "),
             retryNotBefore: retryAt,
             responseMetadata: metadata,
             successfulDateKeys: successfulDateKeys,
-            failedDateKeys: failedDateKeys
+            failedDateKeys: failedDateKeys,
+            failureMessagesByDateKey: failureMessagesByDateKey,
+            retryNotBeforeByDateKey: retryNotBeforeByDateKey
         )
     }
 
