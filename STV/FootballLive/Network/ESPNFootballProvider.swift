@@ -147,6 +147,11 @@ struct ESPNResponseMetadata: Sendable, Equatable {
     let entityTag: String?
     let cacheControl: String?
     let cacheStatus: String?
+    let refreshID: String?
+    let durationMilliseconds: Int?
+    let statusCode: Int?
+    let responseBytes: Int?
+    let cacheDisposition: String?
 
     var isLikelyCached: Bool {
         (ageSeconds ?? 0) > 0 || (cacheStatus?.localizedCaseInsensitiveContains("hit") ?? false)
@@ -196,7 +201,7 @@ enum ESPNFootballProviderError: Error {
     }
 }
 
-final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding, FootballLiveDatePartitionProviding, FootballLiveMatchDetailProviding, FootballLiveMatchSnapshotProviding, @unchecked Sendable {
+final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding, FootballLiveDatePartitionProviding, FootballLiveTraceableScoreboardProviding, FootballLiveMatchDetailProviding, FootballLiveMatchSnapshotProviding, @unchecked Sendable {
     static let providerID = "espn"
     private static let requestLimiter = ESPNRequestLimiter(limit: 3)
     private static let conditionalResponseCache = ESPNConditionalResponseCache()
@@ -418,6 +423,10 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
     /// Retains date-level failures and parse incompleteness instead of flattening them
     /// into a seemingly complete league array.
     func fetchScoreboardResult(leagueSlug: String, date: Date? = nil) async throws -> FootballLeagueScoreboardResult {
+        try await fetchScoreboardResult(leagueSlug: leagueSlug, date: date, refreshID: UUID().uuidString)
+    }
+
+    func fetchScoreboardResult(leagueSlug: String, date: Date?, refreshID: String) async throws -> FootballLeagueScoreboardResult {
         guard Self.isValidLeagueSlug(leagueSlug), !hosts.isEmpty else {
             throw ESPNFootballProviderError.invalidLeagueSlug
         }
@@ -426,7 +435,8 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         let batches = await fetchBatches(
             indices: Array(queryDates.indices),
             queryDates: queryDates,
-            leagueSlug: leagueSlug
+            leagueSlug: leagueSlug,
+            refreshID: refreshID
         )
         try Task.checkCancellation()
 
@@ -506,13 +516,17 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
     /// local-day expansion so the scheduler can retry a failed partition without
     /// re-requesting the neighboring UTC date.
     func fetchScoreboardResult(leagueSlug: String, utcDateKey: String) async throws -> FootballLeagueScoreboardResult {
+        try await fetchScoreboardResult(leagueSlug: leagueSlug, utcDateKey: utcDateKey, refreshID: UUID().uuidString)
+    }
+
+    func fetchScoreboardResult(leagueSlug: String, utcDateKey: String, refreshID: String) async throws -> FootballLeagueScoreboardResult {
         guard Self.isValidLeagueSlug(leagueSlug),
               let utcDate = Self.utcDate(from: utcDateKey),
               !hosts.isEmpty else {
             throw ESPNFootballProviderError.invalidResponse
         }
 
-        let batches = await fetchBatches(indices: [0], queryDates: [utcDate], leagueSlug: leagueSlug)
+        let batches = await fetchBatches(indices: [0], queryDates: [utcDate], leagueSlug: leagueSlug, refreshID: refreshID)
         try Task.checkCancellation()
         guard let batch = batches.first else {
             return .incomplete([], reason: "UTC date response missing", failedDateKeys: [utcDateKey])
@@ -622,13 +636,14 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
     private func fetchBatches(
         indices: [Int],
         queryDates: [Date?],
-        leagueSlug: String
+        leagueSlug: String,
+        refreshID: String
     ) async -> [(Int, Data?, String?, Date?, ESPNResponseMetadata?)] {
         var values: [(Int, Data?, String?, Date?, ESPNResponseMetadata?)] = []
         for index in indices {
             if Task.isCancelled { break }
             do {
-                let fetched = try await fetchData { host in
+                let fetched = try await fetchData(refreshID: refreshID) { host in
                     try Self.makeRequest(host: host, leagueSlug: leagueSlug, date: queryDates[index])
                 }
                 values.append((index, fetched.data, nil, nil, fetched.metadata))
@@ -840,12 +855,12 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         return lines.joined(separator: "\n")
     }
 
-    private func fetchData(makeRequest: (URL) throws -> URLRequest) async throws -> ESPNFetchedResponse {
+    private func fetchData(refreshID: String? = nil, makeRequest: (URL) throws -> URLRequest) async throws -> ESPNFetchedResponse {
         var lastError: Error?
         for (index, host) in hosts.enumerated() {
             try Task.checkCancellation()
             do {
-                return try await fetchData(from: host, makeRequest: makeRequest)
+                return try await fetchData(from: host, makeRequest: makeRequest, refreshID: refreshID)
             } catch {
                 if Task.isCancelled { throw CancellationError() }
                 // A malformed request (400) is identical on both hosts, and a 429
@@ -871,9 +886,12 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
     private func fetchData(
         from host: URL,
         makeRequest: (URL) throws -> URLRequest,
-        isRetry: Bool = false
+        isRetry: Bool = false,
+        refreshID: String? = nil
     ) async throws -> ESPNFetchedResponse {
+        let requestStartedAt = ProcessInfo.processInfo.systemUptime
         var request = try makeRequest(host)
+        if let refreshID { request.setValue(refreshID, forHTTPHeaderField: "X-iDuanJu-Refresh-ID") }
         let cacheKey = request.url?.absoluteString
         let cachedEntry: ESPNConditionalResponseCache.Entry?
         if let cacheKey {
@@ -897,7 +915,12 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
             }
             let metadata = Self.mergingResponseMetadata(
                 Self.responseMetadata(from: http),
-                fallback: cachedEntry.metadata
+                fallback: cachedEntry.metadata,
+                refreshID: refreshID,
+                durationMilliseconds: Int(max(0, (ProcessInfo.processInfo.systemUptime - requestStartedAt) * 1_000)),
+                statusCode: http.statusCode,
+                responseBytes: cachedEntry.data.count,
+                cacheDisposition: "revalidated-304"
             )
             await Self.conditionalResponseCache.store(
                 ESPNConditionalResponseCache.Entry(data: cachedEntry.data, metadata: metadata),
@@ -917,13 +940,17 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
                         try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                     }
                     try Task.checkCancellation()
-                    return try await fetchData(from: host, makeRequest: makeRequest, isRetry: true)
+                    return try await fetchData(from: host, makeRequest: makeRequest, isRetry: true, refreshID: refreshID)
                 }
                 throw ESPNFootballProviderError.rateLimited(retryNotBefore: retryAt)
             }
             throw ESPNFootballProviderError.httpStatus(http.statusCode)
         }
-        let metadata = Self.responseMetadata(from: http)
+        let metadata = Self.responseMetadata(
+            from: http, refreshID: refreshID,
+            durationMilliseconds: Int(max(0, (ProcessInfo.processInfo.systemUptime - requestStartedAt) * 1_000)),
+            responseBytes: data.count, cacheDisposition: "network-200"
+        )
         if let cacheKey {
             await Self.conditionalResponseCache.store(
                 ESPNConditionalResponseCache.Entry(data: data, metadata: metadata),
@@ -943,7 +970,12 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
 
     private static func mergingResponseMetadata(
         _ current: ESPNResponseMetadata,
-        fallback: ESPNResponseMetadata
+        fallback: ESPNResponseMetadata,
+        refreshID: String?,
+        durationMilliseconds: Int,
+        statusCode: Int,
+        responseBytes: Int,
+        cacheDisposition: String
     ) -> ESPNResponseMetadata {
         ESPNResponseMetadata(
             host: current.host ?? fallback.host,
@@ -953,11 +985,22 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
             ageSeconds: current.ageSeconds ?? fallback.ageSeconds,
             entityTag: current.entityTag ?? fallback.entityTag,
             cacheControl: current.cacheControl ?? fallback.cacheControl,
-            cacheStatus: current.cacheStatus ?? fallback.cacheStatus
+            cacheStatus: current.cacheStatus ?? fallback.cacheStatus,
+            refreshID: refreshID,
+            durationMilliseconds: durationMilliseconds,
+            statusCode: statusCode,
+            responseBytes: responseBytes,
+            cacheDisposition: cacheDisposition
         )
     }
 
-    private static func responseMetadata(from response: HTTPURLResponse) -> ESPNResponseMetadata {
+    private static func responseMetadata(
+        from response: HTTPURLResponse,
+        refreshID: String? = nil,
+        durationMilliseconds: Int? = nil,
+        responseBytes: Int? = nil,
+        cacheDisposition: String? = nil
+    ) -> ESPNResponseMetadata {
         func parseHTTPDate(_ value: String?) -> Date? {
             guard let value else { return nil }
             let formatter = DateFormatter()
@@ -976,7 +1019,12 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
             cacheControl: response.value(forHTTPHeaderField: "Cache-Control"),
             cacheStatus: response.value(forHTTPHeaderField: "X-Cache")
                 ?? response.value(forHTTPHeaderField: "CF-Cache-Status")
-                ?? response.value(forHTTPHeaderField: "X-Cache-Status")
+                ?? response.value(forHTTPHeaderField: "X-Cache-Status"),
+            refreshID: refreshID,
+            durationMilliseconds: durationMilliseconds,
+            statusCode: response.statusCode,
+            responseBytes: responseBytes,
+            cacheDisposition: cacheDisposition
         )
     }
 
