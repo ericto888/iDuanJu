@@ -1080,14 +1080,14 @@ final class FootballLiveStore: ObservableObject {
                     state.lastChangedAt = old.receivedAt
                 }
             } else {
-                state.lastChangedAt = candidate.receivedAt
+                state.lastChangedAt = max(state.lastChangedAt ?? .distantPast, candidate.receivedAt)
             }
             eventRefreshStates[candidate.id] = state
         }
     }
 
     /// When the league feed stops advancing a live clock/score, probe a small rotating
-    /// number of event snapshots. A healthy scoreboard resets the progress timestamp.
+    /// number of event snapshots. A meaningful scoreboard change resets the progress timestamp.
     func refreshStagnantLiveMatches(limit: Int = 1, staleAfter: TimeInterval = 120) async {
         let now = Date()
         let cooldown: TimeInterval = 120
