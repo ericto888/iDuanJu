@@ -1386,6 +1386,45 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         ])
     }
 
+    func testServicePropagatesRefreshIDToDetailAndSingleMatchSnapshotProviders() async {
+        enum ExpectedError: Error { case stopAfterRecording }
+        actor RequestRecorder {
+            private var calls: [String] = []
+            func record(_ value: String) { calls.append(value) }
+            func values() -> [String] { calls }
+        }
+        struct Stub: FootballLiveScoreboardProviding, FootballLiveTraceableMatchDetailProviding, FootballLiveTraceableMatchSnapshotProviding {
+            let recorder: RequestRecorder
+            func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] { [] }
+            func fetchMatchDetail(leagueSlug: String, eventID: String) async throws -> FootballLiveMatchDetailPayload {
+                throw ExpectedError.stopAfterRecording
+            }
+            func fetchMatchDetail(leagueSlug: String, eventID: String, refreshID: String) async throws -> FootballLiveMatchDetailPayload {
+                await recorder.record("detail|\(refreshID)")
+                throw ExpectedError.stopAfterRecording
+            }
+            func fetchMatchSnapshot(leagueSlug: String, eventID: String) async throws -> FootballLiveMatchSnapshot {
+                throw ExpectedError.stopAfterRecording
+            }
+            func fetchMatchSnapshot(leagueSlug: String, eventID: String, refreshID: String) async throws -> FootballLiveMatchSnapshot {
+                await recorder.record("snapshot|\(refreshID)")
+                throw ExpectedError.stopAfterRecording
+            }
+        }
+
+        let recorder = RequestRecorder()
+        let service = ESPNFootballService(provider: Stub(recorder: recorder))
+        do {
+            _ = try await service.fetchMatchDetail(leagueSlug: "eng.1", eventID: "123", refreshID: "detail-refresh")
+        } catch {}
+        do {
+            _ = try await service.fetchMatchSnapshot(leagueSlug: "eng.1", eventID: "123", refreshID: "snapshot-refresh")
+        } catch {}
+
+        let calls = await recorder.values()
+        XCTAssertEqual(calls, ["detail|detail-refresh", "snapshot|snapshot-refresh"])
+    }
+
     func testScoreboardCoalescerKeepsSharedRequestWhenOneWaiterCancels() async throws {
         actor CancellationProbe {
             private var cancelled = false
