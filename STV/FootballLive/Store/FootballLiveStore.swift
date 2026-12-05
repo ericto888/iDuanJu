@@ -135,7 +135,8 @@ final class FootballLiveStore: ObservableObject {
     private func restoreDatePartitionFailures(
         _ persisted: [String: FootballLiveDatePartitionFailureSnapshot],
         leagueSlugs: [String],
-        date: Date?
+        date: Date?,
+        isStale: Bool
     ) {
         guard let date else { return }
         let dateKeys = Set(ESPNFootballProvider.utcDaysCovering(localDate: date).map(Self.utcDatePartitionKey(for:)))
@@ -156,7 +157,7 @@ final class FootballLiveStore: ObservableObject {
         for slug in leagueSlugs {
             let failures = datePartitionFailures.filter { $0.key.hasPrefix("\(slug)|") }
             if failures.isEmpty {
-                failedLeagueSlugs.remove(slug)
+                if !isStale { failedLeagueSlugs.remove(slug) }
                 leagueFailureMessages[slug] = nil
                 leagueRetryNotBefore[slug] = nil
             } else {
@@ -358,7 +359,7 @@ final class FootballLiveStore: ObservableObject {
             matches = cached.matches
             lastReceivedAt = cached.savedAt
             failedLeagueSlugs = cached.isStale ? Set(slugs) : []
-            restoreDatePartitionFailures(cached.datePartitionFailures, leagueSlugs: slugs, date: date)
+            restoreDatePartitionFailures(cached.datePartitionFailures, leagueSlugs: slugs, date: date, isStale: cached.isStale)
             updateFreshnessState()
             if !cached.isStale, !cached.matches.isEmpty {
                 // A fresh daily schedule can be reused after an app restart as well.
