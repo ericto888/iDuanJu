@@ -293,7 +293,7 @@
 | Phase 0 稳定化 | 测试签名源码修复、失败状态清理、失败作用域隔离、UI stale 语义 | 源码修改已完成；编译/测试未验证 |
 | Phase 1 新鲜度模型 | per-event 观测/变化时间、来源、ETag/304、响应完整性 | 基础能力已实现；持久化/指标与结构化错误待完善 |
 | Phase 2 刷新架构 | Scoreboard 主链路、EventRefreshState、令牌桶、抖动、in-flight 去重 | 主体已实现；仍需静态复核与真机观测 |
-| Phase 3 展示正确性 | ticker 降频、时钟插值、分级 stale、延迟开球文案 | 延迟开球文案已修；ticker/时钟插值待完成 |
+| Phase 3 展示正确性 | ticker 降频、时钟插值、分级 stale、延迟开球文案 | 首页展示 ticker 已从 1 秒降至 5 秒；时钟插值仍待评估，未伪造上游比赛时钟 |
 | Phase 4 度量与决策 | 全链路日志、指标、Scoreboard vs Snapshot 对照 | 未完成 |
 | Phase 5 规模化 | 服务端聚合 + WebSocket/SSE，或商业实时数据源 | 可选 |
 
@@ -502,3 +502,12 @@
 5. 下拉刷新调用 Snapshot 纠偏时标记为用户主动请求，最多处理 5 场；自动轮询仍最多处理 2 场。
 
 本轮没有改变上游事实状态：scheduled 仍保持 scheduled，不把本地时间推断写回比赛状态；仅展示层增加待确认状态。
+
+
+### 第三轮：展示刷新成本优化（2026-12-05）
+
+- 文件：`STV/FootballLive/Views/FootballLiveViews.swift`
+- 首页 `displayNow` ticker 从每 1 秒更新调整为每 5 秒更新，减少整个赛事首页及可见比赛卡片的重复计算。
+- 该 ticker 同时负责本地开球展示态过渡、跨本地午夜日期检测和设备时区变化检测；5 秒粒度将这些展示/日期检测的最大轮询延迟控制在约 5 秒，不改变 ESPN 网络刷新周期。
+- 不通过本地插值伪造比赛时钟；比分、period、clock 仍以 ESPN Scoreboard / Snapshot 返回为准。
+- 未运行 XCTest、Xcode 编译、模拟器、IPA 或 GitHub Actions；本轮仅完成源码静态修改，需后续静态审查及真机观察。
