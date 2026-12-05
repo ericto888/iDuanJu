@@ -847,3 +847,40 @@
 - 复核 Scheduler 定时路径：日期分区请求之后的 `refreshLiveMatches` 是单场异常纠偏层，只探测开球状态滞后或直播进度停滞的候选赛事，并非重复拉取整联赛 scoreboard；因此保留该调用，不为减少请求而误删直播纠偏。
 
 **本轮未运行测试或构建。** Service 并发回调调整仍需在最终静态审查后通过 XCTest 验证，尤其关注 cancellation、Coalescer waiter 生命周期及所有联赛失败时的 Store 记账次数。
+
+
+### 第十八轮：取消生命周期、缓存写入顺序与 Store 失败记账验收
+
+本轮继续只在 `fix/espn-live-refresh-partial-results` 修改，未运行 XCTest、Swift 编译、模拟器、IPA 或 GitHub Actions。
+
+**并发取消修正：**
+- `b8d28c69` — Coalescer 从共享 `Task.value` 等待改为每个 waiter 独立 continuation。单个 waiter 取消后立即返回 `cancelled`，不再等待共享网络请求完成；只有最后一个 waiter 离开才取消底层任务。
+- `74c70253`、`88795a91` — 增加两 waiter 取消时序源码测试：验证首个 waiter 立即结束但不取消共享请求；最后 waiter 取消后立即结束并取消底层请求；token 防止旧任务完成时清理新请求。
+- `dc1b07ad` — ESPN 全局并发许可队列改为可取消 waiter。等待许可期间取消会立即移除队列项；许可交付与取消竞态由单一 actor 顺序决定，已获得许可的任务在取消时归还许可。
+- `bd5dd0cd`、`b057b038`、`742d1e80` — 为 limiter 注入隔离的 UserDefaults key，并增加排队 waiter 取消及许可不泄漏测试源码。
+
+**日期 generation 与 loading：**
+- `b6eb3266` — 查询 generation 递增、空查询和 `cancelPendingRefresh` 时清理旧 generation 的日期 loading 引用；旧请求即使晚返回，也只能清理自己的旧计数，不能关闭新 generation 的 loading。
+- 日期请求本身仍在 defer 中按 generation 递减计数；只有当前 generation、当前 query 的最后一个日期请求结束才关闭 `isLoading`。
+
+**缓存与失败状态：**
+- `19c6135f` — Scoreboard cache 写入按 `savedAt` 做单调保护，迟到的旧快照不能覆盖已落盘的新快照。
+- `bb137c95`、`8ee1d472` — 增加乱序缓存写入测试源码，并让日期失败状态测试通过新建 Cache actor、复用同一磁盘目录验证跨实例恢复。
+- `af1d77bb` — retry 合并后的 Retry-After 只保留在最终仍失败的 UTC 日期上；某个日期已恢复时，不再把它的退避截止时间错误传给另一个失败日期。
+- `3a180977`、`b7d6ec81` — 增加 Store 级失败记账测试源码：整批最终失败只增加一次；部分成功只增加失败日期的 streak；中间失败但 retry 完整成功时不增加 Store failure streak。
+
+**当前静态判断：**
+1. Coalescer 的取消返回与底层任务生命周期已拆开；单 waiter 取消不会破坏其他 waiter，最后 waiter 取消会移除 key/token 并取消底层任务。旧 token 的迟到完成不会触碰新请求。
+2. 请求许可队列的等待 continuation 明确区分“获得许可”和“因取消退出”；许可转交后若发生取消，由持有许可的调用路径归还一次，不会由取消队列路径重复归还。
+3. 日期刷新计数按 generation 隔离；generation 切换会清理旧引用，迟到 defer 不会更改新 generation 的 loading。
+4. 日期失败记录与比分快照同文件持久化；新 Cache actor 从相同目录可以恢复失败 streak、错误信息与 retry deadline。旧 schema v1 仍按空日期失败元数据兼容读取。
+5. Scoreboard 缓存写入增加时间单调保护；条件请求的 ETag/304 payload cache 仍为进程内缓存，不应误称跨重启持久化。跨重启依赖磁盘 scoreboard snapshot，重启后如无条件缓存条目则重新发起普通请求。
+6. Service 的 retry 中间结果不会直接写 Store；每个联赛只回调最终合并结果。全失败通过 callback 记账，不再由 Service 抛错触发 Store 第二次记账。部分成功按最终 failedDateKeys 记账；重试完整成功不留下中间失败 streak。
+
+**尚未通过的验收项：**
+- 本轮新增和既有 XCTest 仍未运行，Swift 编译与 STVTests target 可编译性仍未验证。
+- 日期切换期间两个旧请求与两个新请求交错的完整时序，仍需 XCTest/真机验证；本轮完成 generation 与计数静态保护，但不能将其标记为运行通过。
+- 非 2xx 失败目前可在 Provider 日志中记录 refreshID、endpoint、Host、耗时、HTTP 状态和响应字节数；尚未全部纳入可持久化的统一失败响应元数据样本，因此 Store P50/P95 不能声称覆盖失败响应。
+- Coalescer 与 limiter 的取消测试源码已补，仍需运行确认 actor/continuation 行为与编译兼容性。
+
+**本轮没有改变长期方案的刷新职责、设备本地时区日期展开、ESPN UTC 请求分区、24 请求/分钟预算、最多三路并发、Scoreboard 主链路与 Snapshot 纠偏职责。**
