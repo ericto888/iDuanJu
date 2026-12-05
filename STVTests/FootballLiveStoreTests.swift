@@ -2071,7 +2071,7 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
                 successfulDateKeys: ["20261204", "20261205"]
             )
         )
-        XCTAssertEqual(Set(merged.map(\\.id)), Set(["new-selected-date", "old-other-date"]))
+        XCTAssertEqual(Set(merged.map(\.id)), Set(["new-selected-date", "old-other-date"]))
     }
 
     @MainActor

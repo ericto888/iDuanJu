@@ -1235,12 +1235,18 @@ final class FootballLiveStore: ObservableObject {
 
     private func scheduleInitialBatchPublication(key: String, requestGeneration: UInt64) {
         guard initialBatchPublicationKey == key else { return }
-        initialBatchPublishTask?.cancel()
+        // Start the 300ms window when the first successful partition is staged.
+        // Later results must not push the deadline out into repeated partial publishes.
+        guard initialBatchPublishTask == nil else { return }
         initialBatchPublishTask = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: 300_000_000) } catch { return }
             guard let self, self.generation == requestGeneration,
                   self.activeCacheKey == key, self.initialBatchPublicationKey == key else { return }
             if let staged = self.stagedInitialBatchMatches { self.matches = staged }
+            // After the fixed window, publish the remaining partitions incrementally
+            // instead of holding them behind another 300ms debounce.
+            self.stagedInitialBatchMatches = nil
+            self.initialBatchPublicationKey = nil
             self.initialBatchPublishTask = nil
         }
     }
@@ -1808,6 +1814,14 @@ final class FootballLiveStore: ObservableObject {
         }
     }
 
+    /// A partition is settled only when every known fixture is finished or cancelled.
+    /// Postponed/suspended fixtures stay eligible for revalidation because they can be rescheduled.
+    private static func isSettledPartition(_ matches: [FootballLiveMatch]) -> Bool {
+        !matches.isEmpty && matches.allSatisfy {
+            [FootballLiveMatchState.finished, .cancelled].contains($0.state)
+        }
+    }
+
     /// Select only partitions that are eligible for revalidation. Failed partitions
     /// respect their independent Retry-After/backoff deadline instead of retrying on every activation.
     private func dueDatePartitions(leagueSlugs: [String], date: Date?, now: Date) -> [(String, String)] {
@@ -1824,6 +1838,12 @@ final class FootballLiveStore: ObservableObject {
                 let lastSuccess = datePartitionSuccessAt[key] ?? lastReceivedAt ?? .distantPast
                 let partitionMatches = matches.filter {
                     $0.leagueSlug == slug && $0.kickoffAt.map { Self.utcDatePartitionKey(for: $0) } == dateKey
+                }
+                // A partition whose known fixtures are all finished/cancelled does not need
+                // routine activation revalidation. Postponed/suspended fixtures remain eligible
+                // because they can be rescheduled. Manual/force refresh bypasses this gate.
+                if Self.isSettledPartition(partitionMatches) {
+                    continue
                 }
                 let activeOrNearKickoff = partitionMatches.contains { match in
                     if [.live, .halftime, .extraTime, .penalties].contains(match.displayState(now: now)) { return true }
@@ -1851,7 +1871,15 @@ final class FootballLiveStore: ObservableObject {
             for dateKey in dateKeys {
                 let key = "\(slug)|\(dateKey)"
                 let successAt = snapshot.datePartitionSuccessAt[key] ?? snapshot.savedAt
-                if now.timeIntervalSince(successAt) >= 60 { return true }
+                if now.timeIntervalSince(successAt) >= 60 {
+                    let partitionMatches = snapshot.matches.filter {
+                        $0.leagueSlug == slug && $0.kickoffAt.map { utcDatePartitionKey(for: $0) } == dateKey
+                    }
+                    if isSettledPartition(partitionMatches) {
+                        continue
+                    }
+                    return true
+                }
             }
         }
         return snapshot.matches.contains { match in
