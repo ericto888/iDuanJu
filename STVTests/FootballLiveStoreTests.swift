@@ -1314,28 +1314,43 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
             func markCancelled() { cancelled = true }
             func wasCancelled() -> Bool { cancelled }
         }
+        actor RequestGate {
+            private var releaseContinuation: CheckedContinuation<Void, Never>?
+            private var startedContinuation: CheckedContinuation<Void, Never>?
+            func wait() async {
+                await withCheckedContinuation { continuation in
+                    releaseContinuation = continuation
+                    startedContinuation?.resume()
+                    startedContinuation = nil
+                }
+            }
+            func waitUntilStarted() async {
+                if releaseContinuation != nil { return }
+                await withCheckedContinuation { startedContinuation = $0 }
+            }
+            func release() {
+                releaseContinuation?.resume()
+                releaseContinuation = nil
+            }
+        }
 
         let coalescer = ESPNScoreboardRequestCoalescer()
         let probe = CancellationProbe()
+        let gate = RequestGate()
         let operation: @Sendable () async -> ESPNScoreboardRequestCoalescer.Outcome = {
             await withTaskCancellationHandler {
-                try? await Task.sleep(nanoseconds: 250_000_000)
+                await gate.wait()
                 return (nil, nil)
             } onCancel: {
                 Task { await probe.markCancelled() }
             }
         }
         let first = Task { await coalescer.fetch(key: "shared-request", operation: operation) }
-        for _ in 0..<100 {
-            if await coalescer.waiterCount(for: "shared-request") == 1 { break }
-            try await Task.sleep(nanoseconds: 5_000_000)
-        }
-        let firstWaiterCount = await coalescer.waiterCount(for: "shared-request")
-        XCTAssertEqual(firstWaiterCount, 1)
+        await gate.waitUntilStarted()
         let second = Task { await coalescer.fetch(key: "shared-request", operation: operation) }
         for _ in 0..<100 {
             if await coalescer.waiterCount(for: "shared-request") == 2 { break }
-            try await Task.sleep(nanoseconds: 5_000_000)
+            await Task.yield()
         }
         let sharedWaiterCount = await coalescer.waiterCount(for: "shared-request")
         XCTAssertEqual(sharedWaiterCount, 2)
@@ -1343,11 +1358,14 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         first.cancel()
         for _ in 0..<100 {
             if await coalescer.waiterCount(for: "shared-request") == 1 { break }
-            try await Task.sleep(nanoseconds: 5_000_000)
+            await Task.yield()
         }
+        let remainingWaiterCount = await coalescer.waiterCount(for: "shared-request")
         let cancelledAfterFirstWaiter = await probe.wasCancelled()
+        XCTAssertEqual(remainingWaiterCount, 1)
         XCTAssertFalse(cancelledAfterFirstWaiter)
 
+        await gate.release()
         _ = await second.value
         _ = await first.value
         let cancelledAfterSharedCompletion = await probe.wasCancelled()
