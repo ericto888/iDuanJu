@@ -71,7 +71,7 @@ final class FootballLiveScheduler {
             // for the authoritative live scoreboard refresh.
             await store.load(leagueSlugs: slugs, date: selectedDate, forceRefresh: true)
             // Snapshot requests are now correction-only and self-select anomalous fixtures.
-            await store.refreshLiveMatches(leagueSlugs: slugs)
+            await store.refreshLiveMatches(leagueSlugs: slugs, refreshID: store.activeRefreshID)
             var states: [String: LeagueScheduleState] = [:]
             let initialNow = Date()
             let utcDateKeys = Self.utcDateKeysCoveringLocalDate(selectedDate ?? Self.utcEncodedLocalDate(initialNow))
@@ -200,7 +200,7 @@ final class FootballLiveScheduler {
                     states[key] = state
                 }
                 if !dueSlugs.isEmpty {
-                    await store.refreshLiveMatches(leagueSlugs: Array(dueSlugs))
+                    await store.refreshLiveMatches(leagueSlugs: Array(dueSlugs), refreshID: refreshID)
                 }
             }
         }
