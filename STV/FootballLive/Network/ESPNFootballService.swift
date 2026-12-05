@@ -46,9 +46,37 @@ struct FootballLiveScoreboardBatch: Sendable {
     var isComplete: Bool { failedLeagueSlugs.isEmpty }
 }
 
+private actor ESPNScoreboardRequestCoalescer {
+    typealias Outcome = (FootballLeagueScoreboardResult?, String?)
+    private var tasks: [String: Task<Outcome, Never>] = [:]
+    private var tokens: [String: UUID] = [:]
+
+    func fetch(
+        key: String,
+        operation: @escaping @Sendable () async -> Outcome
+    ) async -> Outcome {
+        if let running = tasks[key] {
+            return await running.value
+        }
+
+        let token = UUID()
+        let task = Task { await operation() }
+        tasks[key] = task
+        tokens[key] = token
+        let outcome = await task.value
+        if tokens[key] == token {
+            tasks[key] = nil
+            tokens[key] = nil
+        }
+        return outcome
+    }
+}
+
 final class ESPNFootballService: Sendable {
     private let provider: FootballLiveScoreboardProviding
     private let maximumConcurrentLeagues = 3
+    private let inFlightScoreboards = ESPNScoreboardRequestCoalescer()
+    private let requestScopeID = UUID().uuidString
 
     init(provider: FootballLiveScoreboardProviding = ESPNFootballProvider()) {
         self.provider = provider
@@ -139,6 +167,9 @@ final class ESPNFootballService: Sendable {
         onLeagueResult: (@Sendable (String, FootballLeagueScoreboardResult?, String?) async -> Void)?
     ) async -> [(Int, FootballLeagueScoreboardResult?, String?)] {
         let provider = self.provider
+        let coalescer = self.inFlightScoreboards
+        let scopeID = self.requestScopeID
+        let dateKey = date.map { String(Int($0.timeIntervalSince1970)) } ?? "all"
         let concurrency = maximumConcurrentLeagues
         return await withTaskGroup(
             of: (Int, FootballLeagueScoreboardResult?, String?).self,
@@ -149,9 +180,14 @@ final class ESPNFootballService: Sendable {
                 let slugIndex = indices[nextIndex]
                 nextIndex += 1
                 group.addTask {
-                    let item = await Self.fetchLeague(provider: provider, index: slugIndex, slug: slugs[slugIndex], date: date)
-                    await onLeagueResult?(slugs[slugIndex], item.1, item.2)
-                    return item
+                    let slug = slugs[slugIndex]
+                    let key = "\(scopeID)|\(slug)|\(dateKey)"
+                    let outcome = await coalescer.fetch(key: key) {
+                        let item = await Self.fetchLeague(provider: provider, index: slugIndex, slug: slug, date: date)
+                        return (item.1, item.2)
+                    }
+                    await onLeagueResult?(slug, outcome.0, outcome.1)
+                    return (slugIndex, outcome.0, outcome.1)
                 }
             }
 
@@ -168,9 +204,14 @@ final class ESPNFootballService: Sendable {
                     let slugIndex = indices[nextIndex]
                     nextIndex += 1
                     group.addTask {
-                        let item = await Self.fetchLeague(provider: provider, index: slugIndex, slug: slugs[slugIndex], date: date)
-                        await onLeagueResult?(slugs[slugIndex], item.1, item.2)
-                        return item
+                        let slug = slugs[slugIndex]
+                        let key = "\(scopeID)|\(slug)|\(dateKey)"
+                        let outcome = await coalescer.fetch(key: key) {
+                            let item = await Self.fetchLeague(provider: provider, index: slugIndex, slug: slug, date: date)
+                            return (item.1, item.2)
+                        }
+                        await onLeagueResult?(slug, outcome.0, outcome.1)
+                        return (slugIndex, outcome.0, outcome.1)
                     }
                 }
             }
