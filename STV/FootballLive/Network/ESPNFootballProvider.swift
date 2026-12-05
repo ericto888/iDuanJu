@@ -541,21 +541,27 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
         let batches = await fetchBatches(indices: [0], queryDates: [utcDate], leagueSlug: leagueSlug, refreshID: refreshID)
         try Task.checkCancellation()
         guard let batch = batches.first else {
-            return .incomplete([], reason: "UTC date response missing", failedDateKeys: [utcDateKey])
+            return .incomplete(
+                [], reason: "UTC date response missing", failedDateKeys: [utcDateKey],
+                failureMessagesByDateKey: [utcDateKey: "UTC date response missing"]
+            )
         }
         let (_, data, failure, retryAt, metadata) = batch
         if let failure {
             return .incomplete(
                 [], reason: "UTC date \(utcDateKey): \(failure)",
                 retryNotBefore: retryAt, responseMetadata: metadata.map { [$0] } ?? [],
-                failedDateKeys: [utcDateKey]
+                failedDateKeys: [utcDateKey],
+                failureMessagesByDateKey: [utcDateKey: failure],
+                retryNotBeforeByDateKey: retryAt.map { [utcDateKey: $0] } ?? [:]
             )
         }
         guard let data else {
             return .incomplete(
                 [], reason: "UTC date \(utcDateKey): response missing",
                 responseMetadata: metadata.map { [$0] } ?? [],
-                failedDateKeys: [utcDateKey]
+                failedDateKeys: [utcDateKey],
+                failureMessagesByDateKey: [utcDateKey: "UTC date response missing"]
             )
         }
 
@@ -577,7 +583,8 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
                     mapped,
                     reason: "UTC date \(utcDateKey): \(diagnostics.incompleteEventIDs.count) fixture-shaped events incomplete",
                     responseMetadata: metadata.map { [$0] } ?? [],
-                    failedDateKeys: [utcDateKey]
+                    failedDateKeys: [utcDateKey],
+                    failureMessagesByDateKey: [utcDateKey: "\(diagnostics.incompleteEventIDs.count) fixture-shaped events incomplete"]
                 )
             }
             return .success(
@@ -592,7 +599,8 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
             return .incomplete(
                 [], reason: "UTC date \(utcDateKey): JSON decode failed: \(error)",
                 responseMetadata: metadata.map { [$0] } ?? [],
-                failedDateKeys: [utcDateKey]
+                failedDateKeys: [utcDateKey],
+                failureMessagesByDateKey: [utcDateKey: "JSON decode failed: \(error)"]
             )
         }
     }
