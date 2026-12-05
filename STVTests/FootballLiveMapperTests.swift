@@ -702,4 +702,44 @@ final class FootballLiveMapperTests: XCTestCase {
         XCTAssertEqual(detail.events.map(\.kind), [.goal, .goal])
     }
 
+
+    func testESPNUTCDateExpansionUsesTheCurrentDeviceTimezone() throws {
+        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let tokyo = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        let losAngeles = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let date = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-05T00:00:00Z"))
+
+        func keys(_ zone: TimeZone) -> [String] {
+            let formatter = DateFormatter()
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = utc
+            formatter.dateFormat = "yyyyMMdd"
+            return ESPNFootballProvider.utcDaysCovering(localDate: date, timeZone: zone).map(formatter.string(from:))
+        }
+
+        XCTAssertEqual(keys(utc), ["20261205"])
+        XCTAssertEqual(keys(tokyo), ["20261204", "20261205"])
+        XCTAssertEqual(keys(losAngeles), ["20261205", "20261206"])
+    }
+
+    func testESPNUTCDateExpansionRespectsLocalDSTDayLength() throws {
+        let newYork = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let springDate = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-03-08T00:00:00Z"))
+        let fallDate = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-01T00:00:00Z"))
+        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = utc
+        formatter.dateFormat = "yyyyMMdd"
+
+        let springKeys = ESPNFootballProvider.utcDaysCovering(localDate: springDate, timeZone: newYork).map(formatter.string(from:))
+        let fallKeys = ESPNFootballProvider.utcDaysCovering(localDate: fallDate, timeZone: newYork).map(formatter.string(from:))
+
+        XCTAssertEqual(springKeys, ["20260308", "20260309"])
+        XCTAssertEqual(fallKeys, ["20261101", "20261102"])
+    }
+
+
 }
