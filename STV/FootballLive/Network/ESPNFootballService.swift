@@ -56,6 +56,14 @@ protocol FootballLiveTraceableScoreboardProviding: FootballLiveDetailedScoreboar
     func fetchScoreboardResult(leagueSlug: String, utcDateKey: String, refreshID: String) async throws -> FootballLeagueScoreboardResult
 }
 
+protocol FootballLiveTraceableMatchDetailProviding: FootballLiveMatchDetailProviding {
+    func fetchMatchDetail(leagueSlug: String, eventID: String, refreshID: String) async throws -> FootballLiveMatchDetailPayload
+}
+
+protocol FootballLiveTraceableMatchSnapshotProviding: FootballLiveMatchSnapshotProviding {
+    func fetchMatchSnapshot(leagueSlug: String, eventID: String, refreshID: String) async throws -> FootballLiveMatchSnapshot
+}
+
 /// The batch preserves per-league outcomes so the Store can update successful
 /// partitions while retaining the last confirmed snapshot for failed leagues.
 struct FootballLiveScoreboardBatch: Sendable {
@@ -442,7 +450,7 @@ final class ESPNFootballService: Sendable {
         )
     }
 
-    func fetchMatchDetail(leagueSlug: String, eventID: String) async throws -> FootballLiveMatchDetailPayload {
+    func fetchMatchDetail(leagueSlug: String, eventID: String, refreshID: String = UUID().uuidString) async throws -> FootballLiveMatchDetailPayload {
         guard ESPNFootballProvider.isValidLeagueSlug(leagueSlug),
               ESPNFootballProvider.isValidEventID(eventID) else {
             throw ESPNFootballProviderError.invalidEventID
@@ -450,17 +458,23 @@ final class ESPNFootballService: Sendable {
         guard let detailProvider = provider as? FootballLiveMatchDetailProviding else {
             throw ESPNFootballProviderError.invalidResponse
         }
+        if let traceable = detailProvider as? FootballLiveTraceableMatchDetailProviding {
+            return try await traceable.fetchMatchDetail(leagueSlug: leagueSlug, eventID: eventID, refreshID: refreshID)
+        }
         return try await detailProvider.fetchMatchDetail(leagueSlug: leagueSlug, eventID: eventID)
     }
 
     /// Single-fixture refresh stays separate from the league scoreboard path.
-    func fetchMatchSnapshot(leagueSlug: String, eventID: String) async throws -> FootballLiveMatchSnapshot {
+    func fetchMatchSnapshot(leagueSlug: String, eventID: String, refreshID: String = UUID().uuidString) async throws -> FootballLiveMatchSnapshot {
         guard ESPNFootballProvider.isValidLeagueSlug(leagueSlug),
               ESPNFootballProvider.isValidEventID(eventID) else {
             throw ESPNFootballProviderError.invalidEventID
         }
         guard let snapshotProvider = provider as? FootballLiveMatchSnapshotProviding else {
             throw ESPNFootballProviderError.invalidResponse
+        }
+        if let traceable = snapshotProvider as? FootballLiveTraceableMatchSnapshotProviding {
+            return try await traceable.fetchMatchSnapshot(leagueSlug: leagueSlug, eventID: eventID, refreshID: refreshID)
         }
         return try await snapshotProvider.fetchMatchSnapshot(leagueSlug: leagueSlug, eventID: eventID)
     }
