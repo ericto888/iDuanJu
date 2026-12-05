@@ -138,18 +138,13 @@ final class FootballLiveScheduler {
                         lastContentChangedAt: nil, failureStreak: 0,
                         contentFingerprint: fingerprint
                     )
-                    let hasDisplayedLive = Self.hasDisplayedLiveMatch(leagueMatches, now: refreshedAt)
                     if store.failedLeagueSlugsForScheduling.contains(slug) {
-                        // Single-event snapshot polling is independent of scoreboard failures.
-                        // Keep every displayed-live fixture on the short refresh cadence.
-                        state.lastSuccessAt = refreshedAt
-                        if fingerprint != state.contentFingerprint {
-                            state.lastContentChangedAt = refreshedAt
-                            state.contentFingerprint = fingerprint
-                        }
-                        state.failureStreak = 0
-                        state.nextDueAt = refreshedAt.addingTimeInterval(
-                            Self.refreshInterval(for: leagueMatches, now: refreshedAt)
+                        state.failureStreak += 1
+                        let backoff = Self.backoffDelay(for: state.failureStreak)
+                        let serverDeadline = store.retryNotBefore(for: slug) ?? .distantPast
+                        state.nextDueAt = max(
+                            refreshedAt.addingTimeInterval(backoff),
+                            serverDeadline.addingTimeInterval(1)
                         )
                     } else {
                         state.lastSuccessAt = refreshedAt
