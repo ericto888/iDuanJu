@@ -79,13 +79,16 @@ final class FootballLiveScheduler {
             for slug in slugs {
                 let leagueMatches = store.matches.filter { $0.leagueSlug == slug }
                 let fingerprint = Self.contentFingerprint(for: leagueMatches)
-                let failed = store.failedLeagueSlugsForScheduling.contains(slug)
+                let hasDynamicMatches = Self.hasRefreshableMatch(leagueMatches, now: initialNow)
+                let failed = hasDynamicMatches
+                    ? store.failedLiveSnapshotLeagueSlugs.contains(slug)
+                    : store.failedLeagueSlugsForScheduling.contains(slug)
                 let serverDeadline = store.retryNotBefore(for: slug)
                 let nextDue: Date
-                if Self.hasDisplayedLiveMatch(leagueMatches, now: initialNow) {
-                    nextDue = initialNow.addingTimeInterval(Self.refreshInterval(for: leagueMatches, now: initialNow))
-                } else if failed {
+                if failed {
                     nextDue = max(initialNow.addingTimeInterval(Self.backoffDelay(for: 1)), serverDeadline ?? .distantPast)
+                } else if Self.hasDisplayedLiveMatch(leagueMatches, now: initialNow) {
+                    nextDue = initialNow.addingTimeInterval(Self.refreshInterval(for: leagueMatches, now: initialNow))
                 } else if Self.needsPolling(leagueMatches) {
                     let interval = Self.refreshInterval(for: leagueMatches, now: initialNow)
                     let delay = Self.delayCappedToNextKickoff(
@@ -149,7 +152,17 @@ final class FootballLiveScheduler {
                         contentFingerprint: fingerprint
                     )
                     let hasDisplayedLive = Self.hasDisplayedLiveMatch(leagueMatches, now: refreshedAt)
-                    if hasDisplayedLive {
+                    let hasLiveSnapshotFailure = dynamicDueSlugs.contains(slug)
+                        && store.failedLiveSnapshotLeagueSlugs.contains(slug)
+                    if hasLiveSnapshotFailure {
+                        state.failureStreak += 1
+                        let backoff = Self.backoffDelay(for: state.failureStreak)
+                        let serverDeadline = store.retryNotBefore(for: slug) ?? .distantPast
+                        state.nextDueAt = max(
+                            refreshedAt.addingTimeInterval(backoff),
+                            serverDeadline.addingTimeInterval(1)
+                        )
+                    } else if hasDisplayedLive {
                         // Single-event snapshot polling is independent of scoreboard failures.
                         // Keep every displayed-live fixture on the short refresh cadence.
                         state.lastSuccessAt = refreshedAt
