@@ -370,7 +370,7 @@ enum ESPNFootballExtrasMapper {
             return ESPNFootballExtras.FootballStandingRow(
                 rank: offset + 1,
                 teamID: id,
-                name: FootballTeamNameMap.chineseName(for: english ?? "", shortName: entry.team?.shortDisplayName) ?? english ?? "",
+                name: english ?? "",
                 englishName: english,
                 logoURL: entry.team?.logos?.first?.href.flatMap { URL(string: $0) },
                 played: stat("gamesPlayed"),
