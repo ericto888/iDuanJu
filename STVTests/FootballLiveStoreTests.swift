@@ -1451,7 +1451,7 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
             func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult {
                 .incomplete(
                     [], reason: "httpStatus(400): selected UTC date unavailable",
-                    successfulDateKeys: successfulKey.map { [$0] } ?? [],
+                    successfulDateKeys: successfulKey.map { Set([$0]) } ?? [],
                     failedDateKeys: [failedKey]
                 )
             }
@@ -1575,7 +1575,9 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
             matches: [], providerID: "espn", cacheKey: "eng.1|20261205|tz=UTC",
             ttl: 0, datePartitionFailures: [key: failure], now: now
         )
-        let restored = await cache.read(
+        // A new cache actor over the same directory simulates a fresh app process.
+        let restoredCache = FootballLiveCache(directory: directory)
+        let restored = await restoredCache.read(
             providerID: "espn", cacheKey: "eng.1|20261205|tz=UTC",
             now: now.addingTimeInterval(1)
         )
@@ -1583,7 +1585,7 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertEqual(restored?.datePartitionFailures[key]?.failureStreak, 2)
         XCTAssertEqual(restored?.datePartitionFailures[key]?.message, "temporary network failure")
         XCTAssertEqual(restored?.datePartitionFailures[key]?.retryNotBefore, failure.retryNotBefore)
-        await cache.removeAll()
+        await restoredCache.removeAll()
     }
 
     func testFootballLiveCacheRejectsOutOfOrderOlderSnapshotWrites() async throws {
