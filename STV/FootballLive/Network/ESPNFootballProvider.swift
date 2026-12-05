@@ -1,10 +1,10 @@
 import Foundation
 
-private actor ESPNRequestLimiter {
+actor ESPNRequestLimiter {
     private let limit: Int
-    private let retryDeadlineKey = "football.live.espn.retryNotBefore"
-    private let requestRateKey = "football.live.espn.requestsPerMinute"
-    private let lastRateLimitKey = "football.live.espn.lastRateLimitAt"
+    private let retryDeadlineKey: String
+    private let requestRateKey: String
+    private let lastRateLimitKey: String
     private let maximumRequestsPerMinute = 24.0
     private let minimumRequestsPerMinute = 6.0
     private let burstCapacity = 4.0
@@ -21,8 +21,16 @@ private actor ESPNRequestLimiter {
     private var waiters: [UUID: PermitWaiter] = [:]
     private var waiterOrder: [UUID] = []
 
-    init(limit: Int) {
+    init(
+        limit: Int,
+        retryDeadlineKey: String = "football.live.espn.retryNotBefore",
+        requestRateKey: String = "football.live.espn.requestsPerMinute",
+        lastRateLimitKey: String = "football.live.espn.lastRateLimitAt"
+    ) {
         self.limit = max(1, limit)
+        self.retryDeadlineKey = retryDeadlineKey
+        self.requestRateKey = requestRateKey
+        self.lastRateLimitKey = lastRateLimitKey
         self.blockedUntil = UserDefaults.standard.object(forKey: retryDeadlineKey) as? Date
         let storedRate = UserDefaults.standard.double(forKey: requestRateKey)
         if storedRate > 0 {
@@ -149,6 +157,8 @@ private actor ESPNRequestLimiter {
         waiterOrder.removeAll { $0 == waiterID }
         waiter.continuation.resume(returning: false)
     }
+
+    func queuedRequestCount() -> Int { waiters.count }
 
     func release() {
         while !waiterOrder.isEmpty {
