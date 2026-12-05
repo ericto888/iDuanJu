@@ -32,6 +32,15 @@ final class FootballLiveStoreTests: XCTestCase {
         ))
     }
 
+    func testLeaguePollingJitterIsDeterministicAndDoesNotDelayDeadline() {
+        let first = FootballLiveScheduler.jitteredDelay(45, leagueSlug: "eng.1")
+        let second = FootballLiveScheduler.jitteredDelay(45, leagueSlug: "eng.1")
+
+        XCTAssertEqual(first, second)
+        XCTAssertLessThanOrEqual(first, 45)
+        XCTAssertGreaterThan(first, 39.999)
+    }
+
     func testSnapshotFailureBackoffGrowsAndCaps() {
         XCTAssertEqual(FootballLiveStore.snapshotFailureBackoff(for: 1), 120)
         XCTAssertEqual(FootballLiveStore.snapshotFailureBackoff(for: 2), 240)
