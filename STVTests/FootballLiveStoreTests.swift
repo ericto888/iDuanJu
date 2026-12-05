@@ -1235,7 +1235,8 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         let earlyCallbacks = await recorder.snapshot()
         XCTAssertEqual(earlyCallbacks, ["eng.1"])
         _ = try await task.value
-        XCTAssertEqual(await recorder.snapshot(), ["eng.1", "esp.1"])
+        let finalCallbacks = await recorder.snapshot()
+        XCTAssertEqual(finalCallbacks, ["eng.1", "esp.1"])
     }
 
     func testRetryCombinesComplementarySuccessfulUTCDatePartitions() async throws {
