@@ -964,6 +964,10 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
             return ESPNFetchedResponse(data: cachedEntry.data, metadata: metadata)
         }
         guard (200..<300).contains(http.statusCode) else {
+            let failureDuration = Int(max(0, (ProcessInfo.processInfo.systemUptime - requestStartedAt) * 1_000))
+            if let refreshID {
+                print("[FootballLive][ESPN] refreshID=\(refreshID) request=\(diagnosticLabel ?? "unknown") host=\(http.url?.host ?? "unknown") durationMs=\(failureDuration) http=\(http.statusCode) bytes=\(data.count) cache=network-error")
+            }
             if http.statusCode == 429 {
                 let retryAt = http.value(forHTTPHeaderField: "Retry-After")
                     .flatMap(Self.retryDate)
