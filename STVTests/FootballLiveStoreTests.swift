@@ -839,7 +839,13 @@ final class FootballLiveStoreTests: XCTestCase {
             ageSeconds: 18,
             entityTag: "\"scoreboard-v1\"",
             cacheControl: "public, max-age=60",
-            cacheStatus: "HIT"
+            cacheStatus: "HIT",
+            refreshID: nil,
+            durationMilliseconds: nil,
+            statusCode: nil,
+            responseBytes: nil,
+            cacheDisposition: nil,
+            requestLabel: nil
         )
         XCTAssertTrue(cached.isLikelyCached)
 
@@ -851,7 +857,13 @@ final class FootballLiveStoreTests: XCTestCase {
             ageSeconds: 0,
             entityTag: nil,
             cacheControl: "no-cache",
-            cacheStatus: "MISS"
+            cacheStatus: "MISS",
+            refreshID: nil,
+            durationMilliseconds: nil,
+            statusCode: nil,
+            responseBytes: nil,
+            cacheDisposition: nil,
+            requestLabel: nil
         )
         XCTAssertFalse(miss.isLikelyCached)
     }
