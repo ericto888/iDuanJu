@@ -1011,6 +1011,7 @@ final class FootballLiveStore: ObservableObject {
 
     static func hasMeaningfulProgress(from current: FootballLiveMatch, to incoming: FootballLiveMatch) -> Bool {
         current.state != incoming.state ||
+        current.kickoffAt != incoming.kickoffAt ||
         current.homeScore != incoming.homeScore ||
         current.awayScore != incoming.awayScore ||
         current.periodNumber != incoming.periodNumber ||
