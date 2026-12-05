@@ -520,7 +520,7 @@ final class FootballLiveStore: ObservableObject {
                     date: date,
                     refreshID: refreshID,
                     onLeagueResult: { [weak self] slug, result, failure in
-                        await self?.applyLeagueRefresh(
+                        await self?.applyLeagueRefreshAndPersist(
                             result,
                             failure: failure,
                             leagueSlug: slug,
@@ -624,7 +624,7 @@ final class FootballLiveStore: ObservableObject {
                 date: date,
                 refreshID: refreshID,
                 onLeagueResult: { [weak self] slug, result, failure in
-                    await self?.applyLeagueRefresh(
+                    await self?.applyLeagueRefreshAndPersist(
                         result,
                         failure: failure,
                         leagueSlug: slug,
@@ -1098,6 +1098,42 @@ final class FootballLiveStore: ObservableObject {
     }
 
     /// 切换日期/联赛时同步换上内存快照，避免先闪出“暂无赛事”再异步加载。
+    /// Apply each completed league result and persist its successful partitions immediately.
+    /// This keeps confirmed data durable if a later league is cancelled or the user
+    /// switches dates before the aggregate request finishes.
+    private func applyLeagueRefreshAndPersist(
+        _ result: FootballLeagueScoreboardResult?,
+        failure: String?,
+        leagueSlug: String,
+        key: String,
+        requestGeneration: UInt64,
+        date: Date?,
+        refreshID: String,
+        revisionsAtRequestStart: [String: UInt64]
+    ) async {
+        applyLeagueRefresh(
+            result,
+            failure: failure,
+            leagueSlug: leagueSlug,
+            key: key,
+            requestGeneration: requestGeneration,
+            date: date,
+            refreshID: refreshID,
+            revisionsAtRequestStart: revisionsAtRequestStart
+        )
+        guard generation == requestGeneration, activeCacheKey == key else { return }
+        let now = Date()
+        storeMemorySnapshot(
+            matches, key: key, savedAt: now,
+            failedLeagueSlugs: failedLeagueSlugs,
+            retryNotBeforeByLeague: leagueRetryNotBefore
+        )
+        await writeCacheSnapshot(
+            matches: matches, cacheKey: key,
+            ttl: Self.cacheTTL(for: matches), now: now
+        )
+    }
+
     func activate(leagueSlugs: [String], date: Date? = nil) {
         var seenSlugs = Set<String>()
         let slugs = leagueSlugs.filter { ESPNFootballProvider.isValidLeagueSlug($0) && seenSlugs.insert($0).inserted }
