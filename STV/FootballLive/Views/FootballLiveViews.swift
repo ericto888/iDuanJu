@@ -261,6 +261,8 @@ struct FootballLiveHomeView: View {
     @State private var headerHeight: CGFloat = 62
     /// 足球图标旋转角：仅用户主动加载期间由 Task 步进（每 225ms 90°，0.9s/圈）。
     @State private var ballSpinAngle: Double = 0
+    /// Drives kickoff-based display-state transitions independently of ESPN network responses.
+    @State private var displayNow = Date()
     @State private var didScrubDateStrip = false
     /// 滑动赛事列表时暂时屏蔽比赛卡片点击，避免松手误进详情页。
     @State private var isSwipingList = false
@@ -306,9 +308,9 @@ struct FootballLiveHomeView: View {
     }
 
     private var visibleMatches: [FootballLiveMatch] {
-        dayMatches.filter { selectedMatchFilter.includes($0.displayState()) }.sorted {
-            let liveA = [.live, .halftime, .extraTime, .penalties].contains($0.displayState())
-            let liveB = [.live, .halftime, .extraTime, .penalties].contains($1.displayState())
+        dayMatches.filter { selectedMatchFilter.includes($0.displayState(now: displayNow)) }.sorted {
+            let liveA = [.live, .halftime, .extraTime, .penalties].contains($0.displayState(now: displayNow))
+            let liveB = [.live, .halftime, .extraTime, .penalties].contains($1.displayState(now: displayNow))
             if liveA != liveB { return liveA }
             switch ($0.kickoffAt, $1.kickoffAt) {
             case let (a?, b?): return a < b
@@ -320,20 +322,20 @@ struct FootballLiveHomeView: View {
     }
 
     private var liveMatches: [FootballLiveMatch] {
-        visibleMatches.filter { [.live, .halftime, .extraTime, .penalties].contains($0.displayState()) }
+        visibleMatches.filter { [.live, .halftime, .extraTime, .penalties].contains($0.displayState(now: displayNow)) }
     }
 
     private var upcomingMatches: [FootballLiveMatch] {
-        visibleMatches.filter { $0.displayState() == .scheduled }
+        visibleMatches.filter { $0.displayState(now: displayNow) == .scheduled }
     }
 
     private var finishedMatches: [FootballLiveMatch] {
-        visibleMatches.filter { $0.displayState() == .finished }
+        visibleMatches.filter { $0.displayState(now: displayNow) == .finished }
     }
 
     private var otherMatches: [FootballLiveMatch] {
         visibleMatches.filter {
-            ![.live, .halftime, .extraTime, .penalties, .scheduled, .finished].contains($0.displayState())
+            ![.live, .halftime, .extraTime, .penalties, .scheduled, .finished].contains($0.displayState(now: displayNow))
         }
     }
 
@@ -377,7 +379,7 @@ struct FootballLiveHomeView: View {
             guard !isSwipingList else { return }
             appNavigationPath.wrappedValue.append(match)
         } label: {
-            FootballMatchCard(match: match)
+            FootballMatchCard(match: match, now: displayNow)
         }
         .buttonStyle(.plain)
         .allowsHitTesting(!isSwipingList)
@@ -480,10 +482,10 @@ struct FootballLiveHomeView: View {
                                 HStack(spacing: 8) {
                                     matchFilterChip(.all, count: dayMatches.count)
                                     matchFilterChip(.live, count: dayMatches.filter {
-                                        [.live, .halftime, .extraTime, .penalties].contains($0.displayState())
+                                        [.live, .halftime, .extraTime, .penalties].contains($0.displayState(now: displayNow))
                                     }.count)
-                                    matchFilterChip(.upcoming, count: dayMatches.filter { $0.displayState() == .scheduled }.count)
-                                    matchFilterChip(.finished, count: dayMatches.filter { $0.displayState() == .finished }.count)
+                                    matchFilterChip(.upcoming, count: dayMatches.filter { $0.displayState(now: displayNow) == .scheduled }.count)
+                                    matchFilterChip(.finished, count: dayMatches.filter { $0.displayState(now: displayNow) == .finished }.count)
                                 }
                             }
                             .accessibilityIdentifier("football.home.statusFilters")
@@ -535,7 +537,7 @@ struct FootballLiveHomeView: View {
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(STVTheme.tertiary)
                             let liveCount = visibleMatches.filter {
-                                [.live, .halftime, .extraTime, .penalties].contains($0.displayState())
+                                [.live, .halftime, .extraTime, .penalties].contains($0.displayState(now: displayNow))
                             }.count
                             if liveCount > 0 {
                                 HStack(spacing: 4) {
@@ -638,6 +640,16 @@ struct FootballLiveHomeView: View {
             }
 
             homeFixedHeader
+        }
+        .task {
+            while !Task.isCancelled {
+                displayNow = Date()
+                do {
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                } catch {
+                    break
+                }
+            }
         }
         // 与 App 首页完全同源的暖橙环境光（含状态栏安全区）。
         .dsAmbient(cool: false)
@@ -1106,9 +1118,15 @@ private enum FootballMatchListFilter: String, CaseIterable {
 
 struct FootballMatchCard: View {
     let match: FootballLiveMatch
+    let now: Date
+
+    init(match: FootballLiveMatch, now: Date = Date()) {
+        self.match = match
+        self.now = now
+    }
 
     /// 展示态：开球已过但接口仍是“未开始”时按进行中展示，与分组/计数保持同一判定。
-    private var displayState: FootballLiveMatchState { match.displayState() }
+    private var displayState: FootballLiveMatchState { match.displayState(now: now) }
 
     private var isLive: Bool {
         [.live, .halftime, .extraTime, .penalties].contains(displayState)
