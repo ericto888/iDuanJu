@@ -461,11 +461,12 @@ final class FootballLiveStore: ObservableObject {
         guard activeCacheKey == key else { return }
         let requestKey = Self.datePartitionStateKey(leagueSlug: leagueSlug, utcDateKey: utcDateKey)
         let revisionsAtStart = matchUpdateRevisions
+        let requestGeneration = generation
         isLoading = true
         do {
             let result = try await service.fetchScoreboardPartition(leagueSlug: leagueSlug, utcDateKey: utcDateKey)
             try Task.checkCancellation()
-            guard activeCacheKey == key else { return }
+            guard generation == requestGeneration, activeCacheKey == key else { return }
             if !result.responseMetadata.isEmpty { responseMetadataByLeague[leagueSlug] = result.responseMetadata }
             guard result.isComplete, result.successfulDateKeys.contains(utcDateKey) else {
                 let old = datePartitionFailures[requestKey]?.failureStreak ?? 0
@@ -520,9 +521,10 @@ final class FootballLiveStore: ObservableObject {
             await cache.write(matches: matches, providerID: providerID, cacheKey: key,
                               ttl: scheduleStale ? 0 : Self.cacheTTL(for: matches), now: Date())
         } catch is CancellationError {
+            guard generation == requestGeneration, activeCacheKey == key else { return }
             isLoading = false
         } catch {
-            guard activeCacheKey == key else { return }
+            guard generation == requestGeneration, activeCacheKey == key else { return }
             let old = datePartitionFailures[requestKey]?.failureStreak ?? 0
             let streak = old + 1
             let retryAt = Date().addingTimeInterval(Self.datePartitionBackoff(for: streak))
