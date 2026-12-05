@@ -29,13 +29,15 @@ private actor ESPNRequestLimiter {
     /// Persist the upstream rate-limit window so an app restart cannot immediately
     /// reissue ESPN traffic before the server's Retry-After deadline.
     func deferRequests(until date: Date) {
-        blockedUntil = max(blockedUntil ?? .distantPast, date)
-        lastRateLimitAt = Date()
+        let effectiveDeadline = max(blockedUntil ?? .distantPast, date)
+        let rateLimitedAt = Date()
+        blockedUntil = effectiveDeadline
+        lastRateLimitAt = rateLimitedAt
         requestsPerMinute = max(minimumRequestsPerMinute, requestsPerMinute * 0.5)
         budgetTokens = min(budgetTokens, 1)
-        UserDefaults.standard.set(blockedUntil, forKey: retryDeadlineKey)
+        UserDefaults.standard.set(effectiveDeadline, forKey: retryDeadlineKey)
         UserDefaults.standard.set(requestsPerMinute, forKey: requestRateKey)
-        UserDefaults.standard.set(lastRateLimitAt, forKey: lastRateLimitKey)
+        UserDefaults.standard.set(rateLimitedAt, forKey: lastRateLimitKey)
     }
 
     /// A process-wide token bucket bounds all ESPN endpoints, not only scoreboard tasks.
