@@ -1227,4 +1227,22 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertEqual(batch.matches.map(\.id), ["recovered-event"])
     }
 
+
+    @MainActor
+    func testScheduleCacheKeyIsScopedToDeviceTimezone() throws {
+        let date = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-05T00:00:00Z"))
+        let tokyo = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        let losAngeles = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+
+        let tokyoKey = FootballLiveStore.makeCacheKey(slugs: ["eng.1"], date: date, timeZone: tokyo)
+        let losAngelesKey = FootballLiveStore.makeCacheKey(slugs: ["eng.1"], date: date, timeZone: losAngeles)
+        let allTokyoKey = FootballLiveStore.makeCacheKey(slugs: ["eng.1"], date: nil, timeZone: tokyo)
+
+        XCTAssertNotEqual(tokyoKey, losAngelesKey)
+        XCTAssertTrue(tokyoKey.hasSuffix("|tz=Asia/Tokyo"))
+        XCTAssertTrue(losAngelesKey.hasSuffix("|tz=America/Los_Angeles"))
+        XCTAssertTrue(allTokyoKey.hasSuffix("|all|tz=Asia/Tokyo"))
+    }
+
+
 }
