@@ -1417,6 +1417,31 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertEqual(FootballLiveStore.datePartitionBackoff(for: 9), 300)
     }
 
+    func testSchedulerUsesPersistedRetryDeadlineWithoutAddingSecondBackoff() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let futureDeadline = now.addingTimeInterval(90)
+        let expiredDeadline = now.addingTimeInterval(-90)
+
+        XCTAssertEqual(
+            FootballLiveScheduler.datePartitionRetryDueAt(
+                retryNotBefore: futureDeadline, failureStreak: 2, now: now
+            ),
+            futureDeadline
+        )
+        XCTAssertEqual(
+            FootballLiveScheduler.datePartitionRetryDueAt(
+                retryNotBefore: expiredDeadline, failureStreak: 2, now: now
+            ),
+            now
+        )
+        XCTAssertEqual(
+            FootballLiveScheduler.datePartitionRetryDueAt(
+                retryNotBefore: nil, failureStreak: 2, now: now
+            ),
+            now.addingTimeInterval(60)
+        )
+    }
+
     @MainActor
     func testSchedulerExpandsDeviceLocalDaysIntoUTCPartitionsIncludingDST() throws {
         func instant(_ value: String) throws -> Date {
