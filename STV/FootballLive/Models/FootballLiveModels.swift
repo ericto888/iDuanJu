@@ -145,6 +145,9 @@ extension FootballLiveMatch {
         }
         updated.venueName = snapshot.venueName ?? updated.venueName
         updated.venueCity = snapshot.venueCity ?? updated.venueCity
+        if let sourceUpdatedAt = snapshot.sourceUpdatedAt {
+            updated.sourceUpdatedAt = sourceUpdatedAt
+        }
         updated.receivedAt = max(updated.receivedAt, snapshot.receivedAt)
         return updated
     }
@@ -195,6 +198,7 @@ struct FootballLiveMatchSnapshot: Sendable {
     var venueCity: String?
     var rawStatus: String?
     var receivedAt: Date
+    var sourceUpdatedAt: Date? = nil
 }
 
 enum FootballLiveDateParser {
