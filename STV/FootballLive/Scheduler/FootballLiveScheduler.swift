@@ -88,9 +88,10 @@ final class FootballLiveScheduler {
                     let nextDue: Date
                     if failed {
                         let streak = max(1, store.datePartitionFailureStreak(leagueSlug: slug, utcDateKey: utcDateKey))
-                        nextDue = max(
-                            initialNow.addingTimeInterval(Self.jitteredDelay(FootballLiveStore.datePartitionBackoff(for: streak), leagueSlug: slug + utcDateKey)),
-                            serverDeadline ?? .distantPast
+                        nextDue = Self.datePartitionRetryDueAt(
+                            retryNotBefore: serverDeadline,
+                            failureStreak: streak,
+                            now: initialNow
                         )
                     } else if Self.hasDisplayedLiveMatch(partitionMatches, now: initialNow) {
                         nextDue = initialNow.addingTimeInterval(Self.jitteredDelay(
@@ -175,8 +176,11 @@ final class FootballLiveScheduler {
                     )
                     if let retryAt = store.retryNotBefore(leagueSlug: slug, utcDateKey: utcDateKey) {
                         state.failureStreak = max(state.failureStreak + 1, store.datePartitionFailureStreak(leagueSlug: slug, utcDateKey: utcDateKey))
-                        let delay = Self.jitteredDelay(FootballLiveStore.datePartitionBackoff(for: state.failureStreak), leagueSlug: slug + utcDateKey)
-                        state.nextDueAt = max(Date().addingTimeInterval(delay), retryAt)
+                        state.nextDueAt = Self.datePartitionRetryDueAt(
+                            retryNotBefore: retryAt,
+                            failureStreak: state.failureStreak,
+                            now: Date()
+                        )
                     } else {
                         state.lastSuccessAt = Date()
                         let fingerprint = Self.contentFingerprint(for: partitionMatches)
@@ -200,6 +204,19 @@ final class FootballLiveScheduler {
                 }
             }
         }
+    }
+
+    static func datePartitionRetryDueAt(
+        retryNotBefore: Date?,
+        failureStreak: Int,
+        now: Date
+    ) -> Date {
+        guard let retryNotBefore else {
+            return now.addingTimeInterval(FootballLiveStore.datePartitionBackoff(for: failureStreak))
+        }
+        // Store already folds local backoff and any provider Retry-After into this
+        // deadline. Do not add a second backoff after it expires.
+        return max(now, retryNotBefore)
     }
 
     private static func utcEncodedLocalDate(_ date: Date, timeZone: TimeZone = .autoupdatingCurrent) -> Date {
