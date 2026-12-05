@@ -138,6 +138,7 @@ final class FootballLiveScheduler {
 
                 // Keep the date-level work parallelism aligned with the ESPN Service's
                 // existing three-request budget instead of serializing every league.
+                let refreshID = UUID().uuidString
                 var nextDueIndex = 0
                 while nextDueIndex < dueKeys.count, !Task.isCancelled {
                     let batchEnd = min(nextDueIndex + 3, dueKeys.count)
@@ -151,7 +152,8 @@ final class FootballLiveScheduler {
                             group.addTask {
                                 await store.refreshDatePartition(
                                     leagueSlug: slug, utcDateKey: utcDateKey,
-                                    selectedLeagueSlugs: slugs, date: selectedDate
+                                    selectedLeagueSlugs: slugs, date: selectedDate,
+                                    refreshID: refreshID
                                 )
                             }
                         }
