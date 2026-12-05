@@ -210,7 +210,7 @@ final class FootballLiveScheduler {
             hash = (hash ^ UInt64(byte)) &* 1_099_511_628_211
         }
         let jitter = Double(hash % 5_001) / 1_000
-        return delay + jitter
+        return max(1, delay - jitter)
     }
 
     static func refreshInterval(for matches: [FootballLiveMatch], now: Date = Date()) -> TimeInterval {
