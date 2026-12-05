@@ -122,6 +122,67 @@ final class FootballLiveStore: ObservableObject {
     }
     private var datePartitionFailures: [String: DatePartitionFailureState] = [:]
     private var datePartitionRefreshCounts: [UInt64: Int] = [:]
+    private var persistedDatePartitionFailures: [String: FootballLiveDatePartitionFailureSnapshot] {
+        datePartitionFailures.mapValues {
+            FootballLiveDatePartitionFailureSnapshot(
+                failureStreak: $0.failureStreak,
+                message: $0.message,
+                retryNotBefore: $0.retryNotBefore
+            )
+        }
+    }
+
+    private func restoreDatePartitionFailures(
+        _ persisted: [String: FootballLiveDatePartitionFailureSnapshot],
+        leagueSlugs: [String],
+        date: Date?
+    ) {
+        guard let date else { return }
+        let dateKeys = Set(ESPNFootballProvider.utcDaysCovering(localDate: date).map(Self.utcDatePartitionKey(for:)))
+        for slug in leagueSlugs {
+            for dateKey in dateKeys {
+                datePartitionFailures[Self.datePartitionStateKey(leagueSlug: slug, utcDateKey: dateKey)] = nil
+            }
+        }
+        for (key, value) in persisted {
+            let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
+            guard parts.count == 2, leagueSlugs.contains(parts[0]), dateKeys.contains(parts[1]) else { continue }
+            datePartitionFailures[key] = DatePartitionFailureState(
+                failureStreak: value.failureStreak,
+                message: value.message,
+                retryNotBefore: value.retryNotBefore
+            )
+        }
+        for slug in leagueSlugs {
+            let failures = datePartitionFailures.filter { $0.key.hasPrefix("\\(slug)|") }
+            if failures.isEmpty {
+                failedLeagueSlugs.remove(slug)
+                leagueFailureMessages[slug] = nil
+                leagueRetryNotBefore[slug] = nil
+            } else {
+                failedLeagueSlugs.insert(slug)
+                leagueFailureMessages[slug] = failures.values.map(\\.message).sorted().joined(separator: "; ")
+                leagueRetryNotBefore[slug] = failures.values.map(\\.retryNotBefore).max()
+            }
+        }
+    }
+
+    private func writeCacheSnapshot(
+        matches: [FootballLiveMatch],
+        cacheKey: String,
+        ttl: TimeInterval,
+        now: Date
+    ) async {
+        await cache.write(
+            matches: matches,
+            providerID: providerID,
+            cacheKey: cacheKey,
+            ttl: ttl,
+            datePartitionFailures: persistedDatePartitionFailures,
+            now: now
+        )
+    }
+
     private static func datePartitionStateKey(leagueSlug: String, utcDateKey: String) -> String {
         "\(leagueSlug)|\(utcDateKey)"
     }
@@ -297,6 +358,7 @@ final class FootballLiveStore: ObservableObject {
             matches = cached.matches
             lastReceivedAt = cached.savedAt
             failedLeagueSlugs = cached.isStale ? Set(slugs) : []
+            restoreDatePartitionFailures(cached.datePartitionFailures, leagueSlugs: slugs, date: date)
             updateFreshnessState()
             if !cached.isStale, !cached.matches.isEmpty {
                 // A fresh daily schedule can be reused after an app restart as well.
