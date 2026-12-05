@@ -90,60 +90,69 @@ struct FootballLiveScoreboardBatch: Sendable {
 
 actor ESPNScoreboardRequestCoalescer {
     typealias Outcome = (FootballLeagueScoreboardResult?, String?)
-    private var tasks: [String: Task<Outcome, Never>] = [:]
+
+    private struct Waiter {
+        let continuation: CheckedContinuation<Outcome, Never>
+    }
+
+    private var tasks: [String: Task<Void, Never>] = [:]
     private var tokens: [String: UUID] = [:]
-    private var waiters: [String: Set<UUID>] = [:]
+    private var waiters: [String: [UUID: Waiter]] = [:]
 
     func fetch(
         key: String,
         operation: @escaping @Sendable () async -> Outcome
     ) async -> Outcome {
         let waiterID = UUID()
-        let token: UUID
-        let task: Task<Outcome, Never>
-        if let running = tasks[key], let existingToken = tokens[key] {
-            task = running
-            token = existingToken
-        } else {
-            let newToken = UUID()
-            let newTask = Task { await operation() }
-            tasks[key] = newTask
-            tokens[key] = newToken
-            task = newTask
-            token = newToken
-        }
-        waiters[key, default: []].insert(waiterID)
+        let token = tokens[key] ?? UUID()
 
-        let outcome = await withTaskCancellationHandler {
-            await task.value
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if tokens[key] == nil {
+                    tokens[key] = token
+                    tasks[key] = Task {
+                        let outcome = await operation()
+                        await self.complete(key: key, token: token, outcome: outcome)
+                    }
+                }
+                waiters[key, default: [:]][waiterID] = Waiter(continuation: continuation)
+
+                // Cancellation can precede continuation registration. The handler's
+                // actor hop is queued behind this synchronous registration, but this
+                // check also handles an already-cancelled caller without waiting.
+                if Task.isCancelled {
+                    cancelWaiter(key: key, token: token, waiterID: waiterID)
+                }
+            }
         } onCancel: {
             Task {
                 await self.cancelWaiter(key: key, token: token, waiterID: waiterID)
             }
         }
-        finishWaiter(key: key, token: token, waiterID: waiterID)
-        return outcome
     }
 
     func waiterCount(for key: String) -> Int { waiters[key]?.count ?? 0 }
 
-    private func finishWaiter(key: String, token: UUID, waiterID: UUID) {
+    private func complete(key: String, token: UUID, outcome: Outcome) {
         guard tokens[key] == token else { return }
-        waiters[key]?.remove(waiterID)
-        guard waiters[key]?.isEmpty == true else { return }
-        waiters[key] = nil
+        let currentWaiters = waiters.removeValue(forKey: key) ?? [:]
         tasks[key] = nil
         tokens[key] = nil
+        for waiter in currentWaiters.values {
+            waiter.continuation.resume(returning: outcome)
+        }
     }
 
     private func cancelWaiter(key: String, token: UUID, waiterID: UUID) {
-        guard tokens[key] == token else { return }
-        waiters[key]?.remove(waiterID)
+        guard tokens[key] == token,
+              let waiter = waiters[key]?.removeValue(forKey: waiterID) else { return }
+        waiter.continuation.resume(returning: (nil, "cancelled"))
+
         guard waiters[key]?.isEmpty == true else { return }
-        tasks[key]?.cancel()
         waiters[key] = nil
-        tasks[key] = nil
+        let task = tasks.removeValue(forKey: key)
         tokens[key] = nil
+        task?.cancel()
     }
 }
 
