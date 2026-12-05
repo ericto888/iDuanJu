@@ -777,3 +777,5 @@
 5. ESPN 辅助端点（如联赛目录/诊断探测）并非全部纳入 Store 的 refreshID 生命周期；它们不参与首页 scoreboard 日期调度。若后续要求所有 ESPN 流量统一追踪，再单独扩展。
 
 **验证状态不变：** 本轮仍未运行 XCTest、Swift 编译、模拟器、IPA 或 GitHub Actions。以上均为代码静态修改和审查结果，不代表构建通过。
+
+- `03492a2435f371c52492af93134ae8230e2dbb4a` — 将旧缓存兼容测试改为从 JSON 中真正移除 `datePartitionFailures` 字段，验证历史 schema v1 文件没有新增字段时仍可解码，而不是仅验证该字段为 null。
