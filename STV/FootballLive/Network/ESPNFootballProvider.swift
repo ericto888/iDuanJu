@@ -761,7 +761,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
                 let retryAt = http.value(forHTTPHeaderField: "Retry-After")
                     .flatMap(Self.retryDate)
                     ?? Date().addingTimeInterval(30)
-                await Self.requestLimiter.deferRequests(until: retryAt)
+                // performRequest() already publishes the shared 429 deadline and lowers the global budget.
                 let delay = retryAt.timeIntervalSinceNow
                 if !isRetry, delay <= 120 {
                     if delay > 0 {
