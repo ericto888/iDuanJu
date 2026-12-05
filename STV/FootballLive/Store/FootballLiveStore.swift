@@ -84,8 +84,13 @@ final class FootballLiveStore: ObservableObject {
     private var matchRefreshTasks: [String: Task<Void, Never>] = [:]
     /// Event snapshots that most recently failed; keyed by league + event.
     private var liveSnapshotFailures: Set<String> = []
-    private var lastMeaningfulChangeAt: [String: Date] = [:]
-    private var lastLiveSnapshotAttemptAt: [String: Date] = [:]
+    private struct EventRefreshState {
+        var lastMeaningfulChangeAt: Date?
+        var lastAttemptAt: Date?
+        var failureStreak = 0
+        var nextDueAt: Date?
+    }
+    private var eventRefreshStates: [String: EventRefreshState] = [:]
     private var activeCacheKey: String?
     /// 跨查询、跨日期保留每场比赛首次确认完场的时间，避免切换赛事/日期后重新计时。
     private var finishObservations: [String: Date] = [:]
@@ -125,6 +130,22 @@ final class FootballLiveStore: ObservableObject {
             forLeagueSlug: leagueSlug,
             from: liveSnapshotFailures
         )
+        let leagueMatchIDs = Set(matches.filter { $0.leagueSlug == leagueSlug }.map(\.id))
+        for matchID in leagueMatchIDs {
+            guard var state = eventRefreshStates[matchID] else { continue }
+            state.failureStreak = 0
+            state.nextDueAt = nil
+            eventRefreshStates[matchID] = state
+        }
+    }
+
+    static func snapshotFailureBackoff(for failureStreak: Int) -> TimeInterval {
+        switch max(1, failureStreak) {
+        case 1: return 120
+        case 2: return 240
+        case 3: return 480
+        default: return 900
+        }
     }
 
     /// Keep the compatibility flag as the aggregate of independently tracked failure scopes.
@@ -614,30 +635,38 @@ final class FootballLiveStore: ObservableObject {
                 let elapsed = now.timeIntervalSince(kickoff)
                 // The home card switches to live at +30s. Only then probe a lagging
                 // scoreboard fixture; do not snapshot every scheduled match in advance.
-                isKickoffMismatch = elapsed >= 30 && elapsed <= 4 * 3600
+                isKickoffMismatch = elapsed >= 30 && elapsed <= 15 * 60
             } else {
                 isKickoffMismatch = false
             }
 
+            let eventState = eventRefreshStates[match.id] ?? EventRefreshState()
             let isStagnantLive: Bool
             if [.live, .halftime, .extraTime, .penalties].contains(match.state) {
-                let lastProgress = lastMeaningfulChangeAt[match.id] ?? match.receivedAt
+                let lastProgress = eventState.lastMeaningfulChangeAt ?? match.receivedAt
                 isStagnantLive = now.timeIntervalSince(lastProgress) >= correctionCooldown
             } else {
                 isStagnantLive = false
             }
 
             guard isKickoffMismatch || isStagnantLive else { return false }
-            return force || now.timeIntervalSince(lastLiveSnapshotAttemptAt[match.id] ?? .distantPast) >= correctionCooldown
+            guard (eventState.nextDueAt ?? .distantPast) <= now else { return false }
+            return force || now.timeIntervalSince(eventState.lastAttemptAt ?? .distantPast) >= correctionCooldown
         }.sorted {
-            (lastLiveSnapshotAttemptAt[$0.id] ?? .distantPast) < (lastLiveSnapshotAttemptAt[$1.id] ?? .distantPast)
+            (eventRefreshStates[$0.id]?.lastAttemptAt ?? .distantPast) <
+                (eventRefreshStates[$1.id]?.lastAttemptAt ?? .distantPast)
         }
 
-        guard !candidates.isEmpty else { return }
+        let passLimit = userInitiated ? 5 : 2
+        let selectedCandidates = candidates.prefix(passLimit)
+        guard !selectedCandidates.isEmpty else { return }
         await withTaskGroup(of: Void.self) { group in
-            for match in candidates {
+            for match in selectedCandidates {
                 guard let slug = match.leagueSlug else { continue }
-                lastLiveSnapshotAttemptAt[match.id] = Date()
+                var state = eventRefreshStates[match.id] ?? EventRefreshState()
+                state.lastAttemptAt = now
+                state.nextDueAt = now.addingTimeInterval(correctionCooldown)
+                eventRefreshStates[match.id] = state
                 group.addTask { [weak self] in
                     guard let self else { return }
                     await self.refreshMatch(
@@ -652,8 +681,10 @@ final class FootballLiveStore: ObservableObject {
         }
         guard !Task.isCancelled else { return }
 
-        lastLiveSnapshotAttemptAt = lastLiveSnapshotAttemptAt.filter {
-            now.timeIntervalSince($0.value) < 4 * 3600
+        let retainedIDs = Set(matches.map(\.id))
+        eventRefreshStates = eventRefreshStates.filter { id, state in
+            retainedIDs.contains(id) &&
+                (state.lastAttemptAt.map { now.timeIntervalSince($0) < 4 * 3600 } ?? true)
         }
     }
 
@@ -664,6 +695,12 @@ final class FootballLiveStore: ObservableObject {
             let snapshot = try await service.fetchMatchSnapshot(leagueSlug: leagueSlug, eventID: eventID)
             guard !Task.isCancelled else { return }
             liveSnapshotFailures.remove(failureKey)
+            if let matchID = matches.first(where: { $0.leagueSlug == leagueSlug && $0.providerEventID == eventID })?.id {
+                var state = eventRefreshStates[matchID] ?? EventRefreshState()
+                state.failureStreak = 0
+                state.nextDueAt = Date().addingTimeInterval(120)
+                eventRefreshStates[matchID] = state
+            }
             updateFreshnessState()
             if !isStale { lastError = nil }
             // 只更新当前查询里正在展示的比赛，避免把其他日期/联赛的数据写进活动快照。
@@ -696,6 +733,12 @@ final class FootballLiveStore: ObservableObject {
         } catch {
             // Keep the last confirmed data, but report this event failure to the scheduler/UI.
             liveSnapshotFailures.insert(failureKey)
+            if let match = matches.first(where: { $0.leagueSlug == leagueSlug && $0.providerEventID == eventID }) {
+                var state = eventRefreshStates[match.id] ?? EventRefreshState()
+                state.failureStreak += 1
+                state.nextDueAt = Date().addingTimeInterval(Self.snapshotFailureBackoff(for: state.failureStreak))
+                eventRefreshStates[match.id] = state
+            }
             updateFreshnessState()
             lastError = "部分直播比赛数据刷新失败，暂时保留上次有效数据。"
         }
@@ -781,13 +824,11 @@ final class FootballLiveStore: ObservableObject {
                 liveSnapshotFailures.subtract(recoveredKeys)
             }
             recordLiveProgressObservations(incoming: accepted, previous: previousMatches, now: Date())
-            let activeLiveIDs = Set(matches.filter(\.isLiveLike).map(\.id))
-            lastMeaningfulChangeAt = lastMeaningfulChangeAt.filter { activeLiveIDs.contains($0.key) }
-            // Keep the correction cooldown for scheduled fixtures whose kickoff has
-            // passed; they remain Scheduled in ESPN until the correction succeeds.
+            // Keep event-level cooldown state for retained fixtures, including delayed kickoff fixtures.
             let retainedMatchIDs = Set(matches.map(\.id))
-            lastLiveSnapshotAttemptAt = lastLiveSnapshotAttemptAt.filter {
-                retainedMatchIDs.contains($0.key) && Date().timeIntervalSince($0.value) < 4 * 3600
+            eventRefreshStates = eventRefreshStates.filter { id, state in
+                retainedMatchIDs.contains(id) &&
+                    (state.lastAttemptAt.map { Date().timeIntervalSince($0) < 4 * 3600 } ?? true)
             }
             for updated in merged { recordFinishObservation(updated) }
             let mergedIDs = Set(merged.map(\.id))
@@ -982,12 +1023,20 @@ final class FootballLiveStore: ObservableObject {
         for candidate in incoming where candidate.isLiveLike {
             if let old = previousByID[candidate.id] {
                 if Self.hasMeaningfulProgress(from: old, to: candidate) {
-                    lastMeaningfulChangeAt[candidate.id] = now
-                } else if lastMeaningfulChangeAt[candidate.id] == nil {
-                    lastMeaningfulChangeAt[candidate.id] = old.receivedAt
+                    var state = eventRefreshStates[candidate.id] ?? EventRefreshState()
+                    state.lastMeaningfulChangeAt = now
+                    state.failureStreak = 0
+                    state.nextDueAt = nil
+                    eventRefreshStates[candidate.id] = state
+                } else if eventRefreshStates[candidate.id]?.lastMeaningfulChangeAt == nil {
+                    var state = eventRefreshStates[candidate.id] ?? EventRefreshState()
+                    state.lastMeaningfulChangeAt = old.receivedAt
+                    eventRefreshStates[candidate.id] = state
                 }
             } else {
-                lastMeaningfulChangeAt[candidate.id] = candidate.receivedAt
+                var state = eventRefreshStates[candidate.id] ?? EventRefreshState()
+                state.lastMeaningfulChangeAt = candidate.receivedAt
+                eventRefreshStates[candidate.id] = state
             }
         }
     }
@@ -1000,21 +1049,29 @@ final class FootballLiveStore: ObservableObject {
         let candidates = matches.filter { match in
             guard [.live, .extraTime, .penalties].contains(match.state),
                   match.elapsedSeconds != nil || match.displayClock != nil || match.periodNumber != nil else { return false }
-            let lastProgress = lastMeaningfulChangeAt[match.id] ?? match.receivedAt
+            let state = eventRefreshStates[match.id] ?? EventRefreshState()
+            let lastProgress = state.lastMeaningfulChangeAt ?? match.receivedAt
             guard now.timeIntervalSince(lastProgress) >= staleAfter else { return false }
-            return now.timeIntervalSince(lastLiveSnapshotAttemptAt[match.id] ?? .distantPast) >= cooldown
+            return (state.nextDueAt ?? .distantPast) <= now &&
+                now.timeIntervalSince(state.lastAttemptAt ?? .distantPast) >= cooldown
         }.sorted {
-            (lastMeaningfulChangeAt[$0.id] ?? $0.receivedAt) < (lastMeaningfulChangeAt[$1.id] ?? $1.receivedAt)
+            (eventRefreshStates[$0.id]?.lastMeaningfulChangeAt ?? $0.receivedAt) <
+                (eventRefreshStates[$1.id]?.lastMeaningfulChangeAt ?? $1.receivedAt)
         }
 
         for match in candidates.prefix(max(0, limit)) {
             guard let slug = match.leagueSlug else { continue }
-            lastLiveSnapshotAttemptAt[match.id] = now
+            var state = eventRefreshStates[match.id] ?? EventRefreshState()
+            state.lastAttemptAt = now
+            state.nextDueAt = now.addingTimeInterval(cooldown)
+            eventRefreshStates[match.id] = state
             await refreshMatch(leagueSlug: slug, eventID: match.providerEventID, force: true)
             guard !Task.isCancelled else { return }
         }
-        lastLiveSnapshotAttemptAt = lastLiveSnapshotAttemptAt.filter {
-            now.timeIntervalSince($0.value) < 4 * 3600
+        let retainedIDs = Set(matches.map(\.id))
+        eventRefreshStates = eventRefreshStates.filter { id, state in
+            retainedIDs.contains(id) &&
+                (state.lastAttemptAt.map { now.timeIntervalSince($0) < 4 * 3600 } ?? true)
         }
     }
 
