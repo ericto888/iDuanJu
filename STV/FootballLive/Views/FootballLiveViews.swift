@@ -1,4 +1,26 @@
 import SwiftUI
+
+/// Keep the fixture list compatible with the project's iOS 16 deployment target.
+/// Native scroll identity/target tracking is enabled on iOS 17 and later.
+private extension View {
+    @ViewBuilder
+    func footballScrollTargetLayoutCompat() -> some View {
+        if #available(iOS 17.0, *) {
+            self.scrollTargetLayout()
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func footballScrollPositionCompat(id: Binding<String?>, anchor: UnitPoint?) -> some View {
+        if #available(iOS 17.0, *) {
+            self.scrollPosition(id: id, anchor: anchor)
+        } else {
+            self
+        }
+    }
+}
 import UIKit
 
 struct FootballLeagueOption: Identifiable, Hashable, Codable, Sendable {
@@ -686,7 +708,7 @@ struct FootballLiveHomeView: View {
             }
             .accessibilityIdentifier("football.home.scrollView")
             .coordinateSpace(name: "football.home.scroll")
-            .scrollPosition(id: $visibleMatchAnchorID, anchor: .top)
+            .footballScrollPositionCompat(id: $visibleMatchAnchorID, anchor: .top)
             .onPreferenceChange(FootballHomeRowFrameKey.self) { swipeExclusionRows = $0 }
             // 横向滑动：滑切日期（排除联赛/分类/日期条三行）+ 卡片误触屏蔽。
             .simultaneousGesture(
