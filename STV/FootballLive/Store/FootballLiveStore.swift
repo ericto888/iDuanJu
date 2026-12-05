@@ -506,6 +506,10 @@ final class FootballLiveStore: ObservableObject {
         for updated in matches { recordFinishObservation(updated) }
         let retainedIDs = Set(matches.map(\\.id))
         matchUpdateRevisions = matchUpdateRevisions.filter { retainedIDs.contains($0.key) }
+        eventRefreshStates = eventRefreshStates.filter { id, state in
+            retainedIDs.contains(id) &&
+                (state.lastAttemptAt.map { Date().timeIntervalSince($0) < 4 * 3600 } ?? true)
+        }
 
         if result.isComplete {
             failedLeagueSlugs.remove(leagueSlug)
