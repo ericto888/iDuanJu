@@ -772,7 +772,7 @@ final class FootballLiveStore: ObservableObject {
         if result.failedDateKeys.contains("all") || (!result.isComplete && result.failedDateKeys.isEmpty) {
             failedDateKeysToRecord = Set(
                 date.map { ESPNFootballProvider.utcDaysCovering(localDate: $0).map { Self.utcDatePartitionKey(for: $0) } } ?? []
-            )
+            ).subtracting(result.successfulDateKeys)
         } else {
             failedDateKeysToRecord = result.failedDateKeys
         }
