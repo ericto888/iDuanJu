@@ -16,15 +16,23 @@ struct FootballLeagueScoreboardResult: Sendable {
     /// "all" represents an unpartitioned request (date == nil).
     let successfulDateKeys: Set<String>
     let failedDateKeys: Set<String>
+    /// Per-UTC-date error detail, kept separate so permanent failures do not inherit
+    /// a neighboring date's transient retry policy.
+    let failureMessagesByDateKey: [String: String]
+    let retryNotBeforeByDateKey: [String: Date]
 
     static func success(
         _ matches: [FootballLiveMatch],
         responseMetadata: [ESPNResponseMetadata] = [],
-        successfulDateKeys: Set<String> = ["all"]
+        successfulDateKeys: Set<String> = ["all"],
+        failureMessagesByDateKey: [String: String] = [:],
+        retryNotBeforeByDateKey: [String: Date] = [:]
     ) -> Self {
         Self(
             matches: matches, isComplete: true, failureMessage: nil, retryNotBefore: nil,
-            responseMetadata: responseMetadata, successfulDateKeys: successfulDateKeys, failedDateKeys: []
+            responseMetadata: responseMetadata, successfulDateKeys: successfulDateKeys, failedDateKeys: [],
+            failureMessagesByDateKey: failureMessagesByDateKey,
+            retryNotBeforeByDateKey: retryNotBeforeByDateKey
         )
     }
 
@@ -34,11 +42,15 @@ struct FootballLeagueScoreboardResult: Sendable {
         retryNotBefore: Date? = nil,
         responseMetadata: [ESPNResponseMetadata] = [],
         successfulDateKeys: Set<String> = [],
-        failedDateKeys: Set<String> = ["all"]
+        failedDateKeys: Set<String> = ["all"],
+        failureMessagesByDateKey: [String: String] = [:],
+        retryNotBeforeByDateKey: [String: Date] = [:]
     ) -> Self {
         Self(
             matches: matches, isComplete: false, failureMessage: reason, retryNotBefore: retryNotBefore,
-            responseMetadata: responseMetadata, successfulDateKeys: successfulDateKeys, failedDateKeys: failedDateKeys
+            responseMetadata: responseMetadata, successfulDateKeys: successfulDateKeys, failedDateKeys: failedDateKeys,
+            failureMessagesByDateKey: failureMessagesByDateKey,
+            retryNotBeforeByDateKey: retryNotBeforeByDateKey
         )
     }
 }
@@ -330,7 +342,7 @@ final class ESPNFootballService: Sendable {
         }
     }
 
-    private static func isRetryableFailure(_ message: String) -> Bool {
+    static func isRetryableFailure(_ message: String) -> Bool {
         if message.contains("rateLimited") || message.contains("httpStatus(429)") { return false }
 
         let pattern = #"httpStatus\((\d{3})\)"#
