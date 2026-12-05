@@ -114,6 +114,30 @@ final class FootballLiveStore: ObservableObject {
     private var failedLeagueSlugs: Set<String> = []
     private var leagueFailureMessages: [String: String] = [:]
     private var leagueRetryNotBefore: [String: Date] = [:]
+    private struct DatePartitionFailureState {
+        var failureStreak: Int
+        var message: String
+        var retryNotBefore: Date
+    }
+    private var datePartitionFailures: [String: DatePartitionFailureState] = [:]
+    private static func datePartitionStateKey(leagueSlug: String, utcDateKey: String) -> String {
+        "\(leagueSlug)|\(utcDateKey)"
+    }
+    func failedDatePartitionsForScheduling(leagueSlugs: [String]) -> Set<String> {
+        let prefixSet = Set(leagueSlugs)
+        return Set(datePartitionFailures.keys.filter { key in
+            guard let slug = key.split(separator: "|", maxSplits: 1).first.map(String.init) else { return false }
+            return prefixSet.contains(slug)
+        })
+    }
+    func retryNotBefore(leagueSlug: String, utcDateKey: String) -> Date? {
+        datePartitionFailures[Self.datePartitionStateKey(leagueSlug: leagueSlug, utcDateKey: utcDateKey)]?.retryNotBefore
+    }
+    func datePartitionFailureStreak(leagueSlug: String, utcDateKey: String) -> Int {
+        datePartitionFailures[Self.datePartitionStateKey(leagueSlug: leagueSlug, utcDateKey: utcDateKey)]?.failureStreak ?? 0
+    }
+
+
     var retryNotBefore: Date? { leagueRetryNotBefore.values.max() }
     var failedLeagueSlugsForScheduling: Set<String> { failedLeagueSlugs }
     var failedLiveSnapshotLeagueSlugs: Set<String> {
@@ -423,6 +447,104 @@ final class FootballLiveStore: ObservableObject {
                 matches: matches, providerID: providerID, cacheKey: key,
                 ttl: 0, now: now
             )
+        }
+    }
+
+    /// Refresh one UTC date partition. Only that league/date slice is replaced on success;
+    /// failures retain the previous slice and update only that partition's retry state.
+    func refreshDatePartition(leagueSlug: String, utcDateKey: String, selectedLeagueSlugs: [String], date: Date? = nil) async {
+        guard ESPNFootballProvider.isValidLeagueSlug(leagueSlug),
+              selectedLeagueSlugs.contains(leagueSlug),
+              utcDateKey.count == 8,
+              utcDateKey.allSatisfy({ $0.isNumber }) else { return }
+        let key = Self.makeCacheKey(slugs: selectedLeagueSlugs, date: date)
+        guard activeCacheKey == key else { return }
+        let requestKey = Self.datePartitionStateKey(leagueSlug: leagueSlug, utcDateKey: utcDateKey)
+        let revisionsAtStart = matchUpdateRevisions
+        isLoading = true
+        do {
+            let result = try await service.fetchScoreboardPartition(leagueSlug: leagueSlug, utcDateKey: utcDateKey)
+            try Task.checkCancellation()
+            guard activeCacheKey == key else { return }
+            if !result.responseMetadata.isEmpty { responseMetadataByLeague[leagueSlug] = result.responseMetadata }
+            guard result.isComplete, result.successfulDateKeys.contains(utcDateKey) else {
+                let old = datePartitionFailures[requestKey]?.failureStreak ?? 0
+                let streak = old + 1
+                let delay = Self.datePartitionBackoff(for: streak)
+                let retryAt = max(Date().addingTimeInterval(delay), result.retryNotBefore ?? .distantPast)
+                datePartitionFailures[requestKey] = DatePartitionFailureState(
+                    failureStreak: streak,
+                    message: result.failureMessage ?? "UTC date \(utcDateKey) refresh incomplete",
+                    retryNotBefore: retryAt
+                )
+                failedLeagueSlugs.insert(leagueSlug)
+                leagueFailureMessages[leagueSlug] = datePartitionFailures
+                    .filter { $0.key.hasPrefix("\(leagueSlug)|") }
+                    .values.map(\.message).sorted().joined(separator: "; ")
+                updateFreshnessState()
+                isLoading = false
+                lastError = leagueFailureMessages[leagueSlug]
+                return
+            }
+            let incoming = result.matches.filter { $0.leagueSlug == leagueSlug }
+            let accepted = Self.preservingNewerFixtureUpdates(
+                incoming, current: matches,
+                revisionsAtRequestStart: revisionsAtStart,
+                revisionsNow: matchUpdateRevisions
+            )
+            let previous = matches
+            let merged = Self.mergingLeagueDatePartitions(
+                accepted: accepted, current: matches, leagueSlug: leagueSlug,
+                successfulDateKeys: [utcDateKey], replaceWholeLeague: false
+            )
+            matches = Self.recordingFinishObservation(merged, previous: previous, known: finishObservations)
+                .sorted(by: Self.isOrderedBefore)
+            for updated in matches { recordFinishObservation(updated) }
+            datePartitionFailures[requestKey] = nil
+            let remainingFailures = datePartitionFailures.filter { $0.key.hasPrefix("\(leagueSlug)|") }
+            if remainingFailures.isEmpty {
+                failedLeagueSlugs.remove(leagueSlug)
+                leagueFailureMessages[leagueSlug] = nil
+                leagueRetryNotBefore[leagueSlug] = nil
+            } else {
+                failedLeagueSlugs.insert(leagueSlug)
+                leagueFailureMessages[leagueSlug] = remainingFailures.values.map(\.message).sorted().joined(separator: "; ")
+                leagueRetryNotBefore[leagueSlug] = remainingFailures.values.map(\.retryNotBefore).max()
+            }
+            clearSnapshotFailures(forLeagueSlug: leagueSlug, successfulDateKeys: [utcDateKey])
+            updateFreshnessState()
+            lastReceivedAt = Date()
+            isLoading = false
+            lastError = failedLeagueSlugs.isEmpty ? nil : leagueFailureMessages.values.sorted().joined(separator: "; ")
+            storeMemorySnapshot(matches, key: key, savedAt: Date(), failedLeagueSlugs: failedLeagueSlugs, retryNotBeforeByLeague: leagueRetryNotBefore)
+            await cache.write(matches: matches, providerID: providerID, cacheKey: key,
+                              ttl: scheduleStale ? 0 : Self.cacheTTL(for: matches), now: Date())
+        } catch is CancellationError {
+            isLoading = false
+        } catch {
+            guard activeCacheKey == key else { return }
+            let old = datePartitionFailures[requestKey]?.failureStreak ?? 0
+            let streak = old + 1
+            let retryAt = Date().addingTimeInterval(Self.datePartitionBackoff(for: streak))
+            datePartitionFailures[requestKey] = DatePartitionFailureState(
+                failureStreak: streak, message: String(describing: error), retryNotBefore: retryAt
+            )
+            failedLeagueSlugs.insert(leagueSlug)
+            leagueFailureMessages[leagueSlug] = datePartitionFailures
+                .filter { $0.key.hasPrefix("\(leagueSlug)|") }.values.map(\.message).sorted().joined(separator: "; ")
+            updateFreshnessState()
+            isLoading = false
+            lastError = leagueFailureMessages[leagueSlug]
+        }
+    }
+
+    static func datePartitionBackoff(for failureStreak: Int) -> TimeInterval {
+        switch max(1, failureStreak) {
+        case 1: return 30
+        case 2: return 60
+        case 3: return 120
+        case 4: return 240
+        default: return 300
         }
     }
 
