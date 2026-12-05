@@ -154,15 +154,15 @@ final class FootballLiveStore: ObservableObject {
             )
         }
         for slug in leagueSlugs {
-            let failures = datePartitionFailures.filter { $0.key.hasPrefix("\\(slug)|") }
+            let failures = datePartitionFailures.filter { $0.key.hasPrefix("\(slug)|") }
             if failures.isEmpty {
                 failedLeagueSlugs.remove(slug)
                 leagueFailureMessages[slug] = nil
                 leagueRetryNotBefore[slug] = nil
             } else {
                 failedLeagueSlugs.insert(slug)
-                leagueFailureMessages[slug] = failures.values.map(\\.message).sorted().joined(separator: "; ")
-                leagueRetryNotBefore[slug] = failures.values.map(\\.retryNotBefore).max()
+                leagueFailureMessages[slug] = failures.values.map(\.message).sorted().joined(separator: "; ")
+                leagueRetryNotBefore[slug] = failures.values.map(\.retryNotBefore).max()
             }
         }
     }
