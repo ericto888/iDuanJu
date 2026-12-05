@@ -642,21 +642,19 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
         var values: [(Int, Data?, String?, Date?, ESPNResponseMetadata?)] = []
         for index in indices {
             if Task.isCancelled { break }
-            let requestStartedAt = ProcessInfo.processInfo.systemUptime
-            let dateKey = Self.scoreboardDateKey(queryDates[index])
+                let dateKey = Self.scoreboardDateKey(queryDates[index])
             do {
-                let fetched = try await fetchData(refreshID: refreshID) { host in
+                let fetched = try await fetchData(
+                    refreshID: refreshID,
+                    diagnosticLabel: "scoreboard:\(leagueSlug):\(dateKey)"
+                ) { host in
                     try Self.makeRequest(host: host, leagueSlug: leagueSlug, date: queryDates[index])
                 }
-                let metadata = fetched.metadata
-                print("[FootballLive][ESPN] refreshID=\(refreshID) league=\(leagueSlug) utcDate=\(dateKey) durationMs=\(metadata.durationMilliseconds ?? -1) http=\(metadata.statusCode ?? -1) bytes=\(metadata.responseBytes ?? 0) cache=\(metadata.cacheDisposition ?? "unknown") age=\(metadata.ageSeconds ?? -1)")
-                values.append((index, fetched.data, nil, nil, metadata))
+                values.append((index, fetched.data, nil, nil, fetched.metadata))
             } catch is CancellationError {
                 values.append((index, nil, "cancelled", nil, nil))
                 break
             } catch {
-                let duration = Int(max(0, (ProcessInfo.processInfo.systemUptime - requestStartedAt) * 1_000))
-                print("[FootballLive][ESPN] refreshID=\(refreshID) league=\(leagueSlug) utcDate=\(dateKey) durationMs=\(duration) failed=\(String(describing: error))")
                 let retryAt = (error as? ESPNFootballProviderError)?.retryNotBefore
                 values.append((index, nil, String(describing: error), retryAt, nil))
             }
@@ -705,7 +703,9 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
     func fetchMatchDetail(leagueSlug: String, eventID: String, refreshID: String) async throws -> FootballLiveMatchDetailPayload {
         guard Self.isValidLeagueSlug(leagueSlug) else { throw ESPNFootballProviderError.invalidLeagueSlug }
         guard Self.isValidEventID(eventID), !hosts.isEmpty else { throw ESPNFootballProviderError.invalidEventID }
-        let fetched = try await fetchData(refreshID: refreshID) { host in
+        let fetched = try await fetchData(
+            refreshID: refreshID, diagnosticLabel: "detail:\(leagueSlug):\(eventID)"
+        ) { host in
             try Self.makeDetailRequest(host: host, leagueSlug: leagueSlug, eventID: eventID)
         }
         // 观测时间取响应到达时刻：写入合并用它判断新旧，请求发起时刻会被先发后到的响应误导。
@@ -734,7 +734,9 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
     func fetchMatchSnapshot(leagueSlug: String, eventID: String, refreshID: String) async throws -> FootballLiveMatchSnapshot {
         guard Self.isValidLeagueSlug(leagueSlug) else { throw ESPNFootballProviderError.invalidLeagueSlug }
         guard Self.isValidEventID(eventID), !hosts.isEmpty else { throw ESPNFootballProviderError.invalidEventID }
-        let fetched = try await fetchData(refreshID: refreshID) { host in
+        let fetched = try await fetchData(
+            refreshID: refreshID, diagnosticLabel: "snapshot:\(leagueSlug):\(eventID)"
+        ) { host in
             try Self.makeSnapshotRequest(host: host, leagueSlug: leagueSlug, eventID: eventID)
         }
         // 观测时间取响应到达时刻，保证乱序返回时以“谁先观测到”判定新旧。
@@ -869,19 +871,31 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
         return lines.joined(separator: "\n")
     }
 
-    private func fetchData(refreshID: String? = nil, makeRequest: (URL) throws -> URLRequest) async throws -> ESPNFetchedResponse {
+    private func fetchData(
+        refreshID: String? = nil,
+        diagnosticLabel: String? = nil,
+        makeRequest: (URL) throws -> URLRequest
+    ) async throws -> ESPNFetchedResponse {
         let overallStartedAt = ProcessInfo.processInfo.systemUptime
         var lastError: Error?
         for (index, host) in hosts.enumerated() {
             try Task.checkCancellation()
             do {
-                let fetched = try await fetchData(from: host, makeRequest: makeRequest, refreshID: refreshID)
-                let totalDuration = Int(max(0, (ProcessInfo.processInfo.systemUptime - overallStartedAt) * 1_000))
-                return ESPNFetchedResponse(
-                    data: fetched.data,
-                    metadata: Self.replacingDuration(fetched.metadata, durationMilliseconds: totalDuration)
+                let fetched = try await fetchData(
+                    from: host, makeRequest: makeRequest, refreshID: refreshID,
+                    diagnosticLabel: diagnosticLabel
                 )
+                let totalDuration = Int(max(0, (ProcessInfo.processInfo.systemUptime - overallStartedAt) * 1_000))
+                let metadata = Self.replacingDuration(fetched.metadata, durationMilliseconds: totalDuration)
+                if let refreshID {
+                    print("[FootballLive][ESPN] refreshID=\(refreshID) request=\(diagnosticLabel ?? "unknown") host=\(metadata.host ?? "unknown") durationMs=\(metadata.durationMilliseconds ?? -1) http=\(metadata.statusCode ?? -1) bytes=\(metadata.responseBytes ?? 0) cache=\(metadata.cacheDisposition ?? "unknown") age=\(metadata.ageSeconds ?? -1)")
+                }
+                return ESPNFetchedResponse(data: fetched.data, metadata: metadata)
             } catch {
+                if let refreshID, !Task.isCancelled {
+                    let duration = Int(max(0, (ProcessInfo.processInfo.systemUptime - overallStartedAt) * 1_000))
+                    print("[FootballLive][ESPN] refreshID=\(refreshID) request=\(diagnosticLabel ?? "unknown") durationMs=\(duration) failed=\(String(describing: error))")
+                }
                 if Task.isCancelled { throw CancellationError() }
                 // A malformed request (400) is identical on both hosts, and a 429
                 // must never be bypassed by switching hosts. Keep host failover for
@@ -907,7 +921,8 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
         from host: URL,
         makeRequest: (URL) throws -> URLRequest,
         isRetry: Bool = false,
-        refreshID: String? = nil
+        refreshID: String? = nil,
+        diagnosticLabel: String? = nil
     ) async throws -> ESPNFetchedResponse {
         let requestStartedAt = ProcessInfo.processInfo.systemUptime
         var request = try makeRequest(host)
@@ -960,7 +975,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
                         try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                     }
                     try Task.checkCancellation()
-                    return try await fetchData(from: host, makeRequest: makeRequest, isRetry: true, refreshID: refreshID)
+                    return try await fetchData(from: host, makeRequest: makeRequest, isRetry: true, refreshID: refreshID, diagnosticLabel: diagnosticLabel)
                 }
                 throw ESPNFootballProviderError.rateLimited(retryNotBefore: retryAt)
             }
