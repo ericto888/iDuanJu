@@ -1,26 +1,5 @@
 import SwiftUI
 
-/// Keep the fixture list compatible with the project's iOS 16 deployment target.
-/// Native scroll identity/target tracking is enabled on iOS 17 and later.
-private extension View {
-    @ViewBuilder
-    func footballScrollTargetLayoutCompat() -> some View {
-        if #available(iOS 17.0, *) {
-            self.scrollTargetLayout()
-        } else {
-            self
-        }
-    }
-
-    @ViewBuilder
-    func footballScrollPositionCompat(id: Binding<String?>, anchor: UnitPoint?) -> some View {
-        if #available(iOS 17.0, *) {
-            self.scrollPosition(id: id, anchor: anchor)
-        } else {
-            self
-        }
-    }
-}
 import UIKit
 
 struct FootballLeagueOption: Identifiable, Hashable, Codable, Sendable {
@@ -274,9 +253,6 @@ struct FootballLiveHomeView: View {
     /// 固定头仅保留标题行；联赛/分类/日期行随内容正常滚动，无收起状态。
     /// 左右滑切日期时排除的手势起点区域（联赛/分类/日期条三行，global→滚动坐标系）。
     @State private var swipeExclusionRows: [String: CGRect] = [:]
-    /// Native scroll identity keeps the first visible fixture anchored when score updates
-    /// insert/remove/reorder rows or move a match between lifecycle sections.
-    @State private var visibleMatchAnchorID: String?
     @State private var selectedDate = Calendar.current.startOfDay(for: Date())
     /// Date whose fixtures the current Store snapshot belongs to. During the
     /// debounce window it intentionally stays behind selectedDate so the previous
@@ -710,7 +686,6 @@ struct FootballLiveHomeView: View {
                                     }
                                 }
                             }
-                            .footballScrollTargetLayoutCompat()
                         }
 
                         if let error = store.lastError {
@@ -732,7 +707,6 @@ struct FootballLiveHomeView: View {
             }
             .accessibilityIdentifier("football.home.scrollView")
             .coordinateSpace(name: "football.home.scroll")
-            .footballScrollPositionCompat(id: $visibleMatchAnchorID, anchor: .top)
             .onPreferenceChange(FootballHomeRowFrameKey.self) { swipeExclusionRows = $0 }
             // 横向滑动：滑切日期（排除联赛/分类/日期条三行）+ 卡片误触屏蔽。
             .simultaneousGesture(
