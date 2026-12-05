@@ -608,3 +608,28 @@
 **仍待完成：**
 - Scheduler 的失败退避仍以联赛为单位；需要把失败 UTC 日期集合、每个日期的 retry deadline 与单日期补拉接口打通。这里的 UTC 是 ESPN 请求分区；本地日跨越哪些 UTC 分区必须在当前设备时区下动态计算。
 - refreshID 与结构化耗时/错误诊断尚未完成。
+
+### 第十轮：单 UTC 日期分区请求入口（独立调度基础）
+
+**提交：**
+- `bc78a6a3b1ec69f193d372b1f18aee7e11a442e6` — Provider 增加只请求一个 UTC YYYYMMDD 分区的接口，不再把单日期重试扩展成设备本地日覆盖的全部 UTC 日期。
+- `135cbea3a095142fcabb840fc8bbc1f954316783` — Service 增加单日期分区调用入口，并按 service 实例、联赛和 UTC 日期键合并完全相同的 in-flight 请求。
+- `df7f005155381a18b57359123a6a4f112d09a427` — ESPN Provider 声明实现单日期分区能力。
+
+**本轮行为：**
+1. 单日期入口严格校验 UTC 日期键为有效的八位 `YYYYMMDD`，并校验日期 round-trip，拒绝非法日期。
+2. Provider 只请求该 UTC 日期对应的 ESPN scoreboard URL；不调用 `utcDaysCovering(localDate:)`，因此不会顺带重拉相邻日期。
+3. 单日期结果仍走既有 JSON 解码、赛事映射完整性诊断、条件响应缓存失效与响应元数据路径。
+4. 成功结果的 `successfulDateKeys` 只包含本次 UTC 日期；失败结果的 `failedDateKeys` 只包含本次 UTC 日期。
+5. Service 以 `service scope + league slug + UTC date key` 为去重键；不同 UTC 日期互不合并，同一日期并发请求共享结果。
+6. 该入口目前是 Provider/Service 层基础能力，**尚未接入 Store 的日期级失败状态与 Scheduler 的日期级 due 队列**。在接线完成前，现有首页轮询行为仍然是联赛级，不能宣称已经实现日期独立退避。
+
+**下一步必须继续完成（不可跳过）：**
+- Store 增加按 `leagueSlug + UTC dateKey` 索引的失败次数、错误详情、retryNotBefore 与最后成功时间；成功日期只清除自己的失败状态。
+- Store 增加单日期分区刷新写入路径：只替换该 UTC 日期的旧比赛，其他日期及其他联赛完全不动；空成功结果也必须清理该日期旧赛事。
+- Scheduler 根据设备当前时区把所选本地日映射到 UTC 日期集合；每个日期独立计算正常刷新周期与退避，失败日期到期时调用 Service 单日期入口。
+- 首次加载/用户主动刷新仍可请求所选本地日覆盖的全部 UTC 日期；后续自动刷新仅请求 due 日期，不能每次退回整日全量请求。
+- 加入 UTC 日期独立失败、互不阻塞、成功清理、空结果清理、日期时区/DST 映射、取消与并发合并回归测试。
+- 随后完成统一 refreshID 和请求耗时/缓存命中/响应大小/结果变化诊断。
+
+**验证边界：** 本轮只完成源码修改与文本级静态检查；未运行 XCTest、Swift 编译、模拟器、IPA 或 GitHub Actions。不得将该入口描述为已编译或已运行验证。
