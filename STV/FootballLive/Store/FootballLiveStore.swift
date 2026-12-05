@@ -154,10 +154,7 @@ final class FootballLiveStore: ObservableObject {
         }
     }
 
-    private func failures(forLeagueSlug
-        for leagueSlug: String,
-        localDate: Date?
-    ) -> [String: DatePartitionFailureState] {
+    private func failures(forLeagueSlug leagueSlug: String, localDate: Date?) -> [String: DatePartitionFailureState] {
         let allowedDateKeys = localDate.map {
             Set(ESPNFootballProvider.utcDaysCovering(localDate: $0).map { Self.utcDatePartitionKey(for: $0) })
         }
