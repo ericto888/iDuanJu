@@ -2459,11 +2459,14 @@ struct FootballMatchDetailView: View {
             }
         }
         .task(id: "\(currentMatch.id):\(currentMatch.displayState().rawValue):\(currentMatch.finishedAt?.timeIntervalSince1970 ?? -1):\(scenePhase == .active):\(shouldStopFinishedDetailRefresh)") {
-            // 完场后 1 小时内继续补全赛果与事件；超过宽限期后保留历史数据并停止请求。
-            guard !shouldStopFinishedDetailRefresh else { return }
+            // 完场超过线路刷新宽限期后仍要加载一次详情赛果；只停止周期性刷新。
             async let initialDetail: Void = loadDetail(force: false)
-            async let initialMatch: Void = refreshCurrentMatch()
-            _ = await (initialDetail, initialMatch)
+            if shouldStopFinishedDetailRefresh {
+                await initialDetail
+            } else {
+                async let initialMatch: Void = refreshCurrentMatch()
+                _ = await (initialDetail, initialMatch)
+            }
             while !Task.isCancelled, scenePhase == .active,
                   !shouldStopFinishedDetailRefresh,
                   let interval = detailRefreshInterval {
@@ -4321,8 +4324,10 @@ struct FootballMatchDetailView: View {
     }
 
     private func loadDetail(force: Bool) async {
-        guard !shouldStopFinishedDetailRefresh,
-              let slug = currentMatch.leagueSlug else { return }
+        guard let slug = currentMatch.leagueSlug else { return }
+        // A finished match still needs its initial detail payload even after the live-line
+        // grace period. Only forced periodic refreshes are suppressed.
+        guard !(force && shouldStopFinishedDetailRefresh) else { return }
         await store.loadDetail(leagueSlug: slug, eventID: currentMatch.providerEventID, forceRefresh: force)
     }
 
