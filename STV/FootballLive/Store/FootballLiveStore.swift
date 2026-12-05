@@ -376,6 +376,7 @@ final class FootballLiveStore: ObservableObject {
             failedLeagueSlugs = failedLeagueSlugs.subtracting(due).union(fetched.failedLeagueSlugs)
             leagueFailureMessages = leagueFailureMessages.filter { !due.contains($0.key) }
             leagueFailureMessages.merge(fetched.failureMessages) { _, new in new }
+            leagueRetryNotBefore = leagueRetryNotBefore.filter { failedLeagueSlugs.contains($0.key) }
             updateFreshnessState()
             let partitionError = leagueFailureMessages
                 .sorted { $0.key < $1.key }
