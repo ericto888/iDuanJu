@@ -13,8 +13,13 @@ private actor ESPNRequestLimiter {
     private var lastBudgetRefillAt = Date()
     private var lastRateLimitAt: Date?
     private var blockedUntil: Date?
+    private struct PermitWaiter {
+        let continuation: CheckedContinuation<Bool, Never>
+    }
+
     private var activeRequests = 0
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var waiters: [UUID: PermitWaiter] = [:]
+    private var waiterOrder: [UUID] = []
 
     init(limit: Int) {
         self.limit = max(1, limit)
@@ -98,13 +103,25 @@ private actor ESPNRequestLimiter {
     }
 
     func acquire() async throws {
-        if activeRequests < limit {
-            activeRequests += 1
-        } else {
+        let waiterID = UUID()
+        let receivedPermit = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                waiters.append(continuation)
+                if Task.isCancelled {
+                    continuation.resume(returning: false)
+                } else if activeRequests < limit {
+                    activeRequests += 1
+                    continuation.resume(returning: true)
+                } else {
+                    waiters[waiterID] = PermitWaiter(continuation: continuation)
+                    waiterOrder.append(waiterID)
+                }
+            }
+        } onCancel: {
+            Task {
+                await self.cancelAcquire(waiterID: waiterID)
             }
         }
+        guard receivedPermit else { throw CancellationError() }
 
         do {
             try Task.checkCancellation()
@@ -121,20 +138,27 @@ private actor ESPNRequestLimiter {
                 UserDefaults.standard.removeObject(forKey: retryDeadlineKey)
             }
         } catch {
-            // acquire() already owns a permit after the queue hand-off. Return it
-            // before propagating cancellation so a cancelled waiter cannot leak capacity.
+            // Once a permit has been granted, cancellation must return it exactly once.
             release()
             throw error
         }
     }
 
+    private func cancelAcquire(waiterID: UUID) {
+        guard let waiter = waiters.removeValue(forKey: waiterID) else { return }
+        waiterOrder.removeAll { $0 == waiterID }
+        waiter.continuation.resume(returning: false)
+    }
+
     func release() {
-        if waiters.isEmpty {
-            activeRequests = max(0, activeRequests - 1)
-        } else {
-            // Transfer the occupied permit directly to the next waiter.
-            waiters.removeFirst().resume()
+        while !waiterOrder.isEmpty {
+            let nextID = waiterOrder.removeFirst()
+            guard let waiter = waiters.removeValue(forKey: nextID) else { continue }
+            // Transfer the occupied permit directly to the next live waiter.
+            waiter.continuation.resume(returning: true)
+            return
         }
+        activeRequests = max(0, activeRequests - 1)
     }
 }
 
