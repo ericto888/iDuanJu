@@ -112,7 +112,7 @@ extension FootballLiveMatch {
     func displayState(now: Date = Date()) -> FootballLiveMatchState {
         guard state == .scheduled, let kickoff = kickoffAt else { return state }
         let elapsed = now.timeIntervalSince(kickoff)
-        guard elapsed >= 120, elapsed <= 4 * 3600 else { return state }
+        guard elapsed >= 30, elapsed <= 4 * 3600 else { return state }
         return .live
     }
 
