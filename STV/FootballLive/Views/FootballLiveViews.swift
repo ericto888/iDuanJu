@@ -402,8 +402,8 @@ struct FootballLiveHomeView: View {
             if let a = lhs.match.kickoffAt, let b = rhs.match.kickoffAt, a != b { return a < b }
             if lhs.match.kickoffAt != nil && rhs.match.kickoffAt == nil { return true }
             if lhs.match.kickoffAt == nil && rhs.match.kickoffAt != nil { return false }
-            let orderA = leagueOrder[lhs.match.leagueSlug] ?? Int.max
-            let orderB = leagueOrder[rhs.match.leagueSlug] ?? Int.max
+            let orderA = leagueOrder[lhs.match.leagueSlug ?? ""] ?? Int.max
+            let orderB = leagueOrder[rhs.match.leagueSlug ?? ""] ?? Int.max
             if orderA != orderB { return orderA < orderB }
             return lhs.match.id < rhs.match.id
         }
