@@ -343,7 +343,7 @@ struct FootballLiveHomeView: View {
         return dayMatches
             .filter { selectedMatchFilter.includes($0.displayState(now: displayNow)) }
             .sorted { lhs, rhs in
-                let liveStates: Set<FootballMatchDisplayState> = [.live, .halftime, .extraTime, .penalties]
+                let liveStates: Set<FootballLiveMatchState> = [.live, .halftime, .extraTime, .penalties]
                 let liveA = liveStates.contains(lhs.displayState(now: displayNow))
                 let liveB = liveStates.contains(rhs.displayState(now: displayNow))
                 if liveA != liveB { return liveA }
