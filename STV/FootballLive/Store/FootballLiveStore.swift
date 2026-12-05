@@ -397,14 +397,14 @@ final class FootballLiveStore: ObservableObject {
             return
         }
 
-        if !forceRefresh, matches.isEmpty, let cached = await cache.read(providerID: providerID, cacheKey: key) {
+        if matches.isEmpty, let cached = await cache.read(providerID: providerID, cacheKey: key) {
             guard requestGeneration == generation else { return }
             matches = cached.matches
             lastReceivedAt = cached.savedAt
             failedLeagueSlugs = cached.isStale ? Set(slugs) : []
             restoreDatePartitionFailures(cached.datePartitionFailures, leagueSlugs: slugs, date: date, isStale: cached.isStale)
             updateFreshnessState()
-            if !cached.isStale, !cached.matches.isEmpty {
+            if !forceRefresh, !cached.isStale, !cached.matches.isEmpty {
                 // A fresh daily schedule can be reused after an app restart as well.
                 // The scheduler will independently refresh every displayed-live event.
                 storeMemorySnapshot(cached.matches, key: key, savedAt: cached.savedAt)
@@ -455,7 +455,7 @@ final class FootballLiveStore: ObservableObject {
                 self.refreshTask = nil
                 self.storeMemorySnapshot(self.matches, key: key, savedAt: now, failedLeagueSlugs: self.failedLeagueSlugs, retryNotBeforeByLeague: self.leagueRetryNotBefore)
                 await self.writeCacheSnapshot(matches: self.matches, cacheKey: key,
-                                               ttl: self.scheduleStale ? 0 : Self.cacheTTL(for: self.matches), now: now)
+                                               ttl: Self.cacheTTL(for: self.matches), now: now)
             } catch is CancellationError {
                 // Superseded request.
             } catch {
@@ -465,7 +465,7 @@ final class FootballLiveStore: ObservableObject {
                 self.updateFreshnessState()
                 self.isLoading = false; self.refreshTask = nil
                 self.storeMemorySnapshot(self.matches, key: key, savedAt: Date(), failedLeagueSlugs: self.failedLeagueSlugs, retryNotBeforeByLeague: self.leagueRetryNotBefore)
-                await self.writeCacheSnapshot(matches: self.matches, cacheKey: key, ttl: 0, now: Date())
+                await self.writeCacheSnapshot(matches: self.matches, cacheKey: key, ttl: Self.cacheTTL(for: self.matches), now: Date())
             }
         }
         refreshTask = task
@@ -537,7 +537,7 @@ final class FootballLiveStore: ObservableObject {
             )
             await writeCacheSnapshot(
                 matches: matches, cacheKey: key,
-                ttl: scheduleStale ? 0 : Self.cacheTTL(for: matches), now: now
+                ttl: Self.cacheTTL(for: matches), now: now
             )
         } catch is CancellationError {
             // A newer query may already own the loading indicator. A cancelled older
@@ -561,7 +561,7 @@ final class FootballLiveStore: ObservableObject {
                 failedLeagueSlugs: failedLeagueSlugs,
                 retryNotBeforeByLeague: leagueRetryNotBefore
             )
-            await writeCacheSnapshot(matches: matches, cacheKey: key, ttl: 0, now: now)
+            await writeCacheSnapshot(matches: matches, cacheKey: key, ttl: Self.cacheTTL(for: matches), now: now)
         }
     }
 
@@ -615,7 +615,7 @@ final class FootballLiveStore: ObservableObject {
                 lastError = leagueFailureMessages[leagueSlug]
                 let failedAt = Date()
                 storeMemorySnapshot(matches, key: key, savedAt: failedAt, failedLeagueSlugs: failedLeagueSlugs, retryNotBeforeByLeague: leagueRetryNotBefore)
-                await writeCacheSnapshot(matches: matches, cacheKey: key, ttl: 0, now: failedAt)
+                await writeCacheSnapshot(matches: matches, cacheKey: key, ttl: Self.cacheTTL(for: matches), now: failedAt)
                 return
             }
             let incoming = result.matches.filter { $0.leagueSlug == leagueSlug }
@@ -666,7 +666,7 @@ final class FootballLiveStore: ObservableObject {
             lastError = failedLeagueSlugs.isEmpty ? nil : leagueFailureMessages.values.sorted().joined(separator: "; ")
             storeMemorySnapshot(matches, key: key, savedAt: Date(), failedLeagueSlugs: failedLeagueSlugs, retryNotBeforeByLeague: leagueRetryNotBefore)
             await writeCacheSnapshot(matches: matches, cacheKey: key,
-                                       ttl: scheduleStale ? 0 : Self.cacheTTL(for: matches), now: Date())
+                                       ttl: Self.cacheTTL(for: matches), now: Date())
         } catch is CancellationError {
             guard generation == requestGeneration, activeCacheKey == key else { return }
 
