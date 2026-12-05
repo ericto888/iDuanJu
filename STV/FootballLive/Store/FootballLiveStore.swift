@@ -945,9 +945,11 @@ final class FootballLiveStore: ObservableObject {
             leagueRetryNotBefore[leagueSlug] = nil
         } else {
             failedLeagueSlugs.insert(leagueSlug)
-            leagueFailureMessages[leagueSlug] = remainingDateFailures.values
+            let remainingMessages = remainingDateFailures.values
                 .map(\.message).sorted().joined(separator: "; ")
-                .nilIfEmpty ?? result.failureMessage ?? "部分 UTC 日期赛程刷新失败"
+            leagueFailureMessages[leagueSlug] = remainingMessages.isEmpty
+                ? (result.failureMessage ?? "部分 UTC 日期赛程刷新失败")
+                : remainingMessages
             leagueRetryNotBefore[leagueSlug] = remainingDateFailures.values
                 .map(\.retryNotBefore).max() ?? result.retryNotBefore
         }
