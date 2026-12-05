@@ -508,6 +508,7 @@
 
 - 文件：`STV/FootballLive/Views/FootballLiveViews.swift`
 - 首页 `displayNow` ticker 从每 1 秒更新调整为每 5 秒更新，减少整个赛事首页及可见比赛卡片的重复计算。
+- App 进入后台时停止发布 `displayNow` 更新，轮询间隔降为 30 秒；回到前台由 `scenePhase` 变化立即校准显示时间，并恢复 Scheduler。
 - 该 ticker 同时负责本地开球展示态过渡、跨本地午夜日期检测和设备时区变化检测；5 秒粒度将这些展示/日期检测的最大轮询延迟控制在约 5 秒，不改变 ESPN 网络刷新周期。
 - 不通过本地插值伪造比赛时钟；比分、period、clock 仍以 ESPN Scoreboard / Snapshot 返回为准。
 - 未运行 XCTest、Xcode 编译、模拟器、IPA 或 GitHub Actions；本轮仅完成源码静态修改，需后续静态审查及真机观察。
