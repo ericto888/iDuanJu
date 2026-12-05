@@ -1,5 +1,11 @@
 import Foundation
 
+struct FootballLiveDatePartitionFailureSnapshot: Codable, Sendable {
+    var failureStreak: Int
+    var message: String
+    var retryNotBefore: Date
+}
+
 struct FootballLiveCacheSnapshot: Codable {
     var schemaVersion: Int
     var providerID: String
@@ -7,6 +13,7 @@ struct FootballLiveCacheSnapshot: Codable {
     var savedAt: Date
     var expiresAt: Date
     var matches: [FootballLiveMatch]
+    var datePartitionFailures: [String: FootballLiveDatePartitionFailureSnapshot]?
 }
 
 private struct FootballLiveDetailCacheSnapshot: Codable {
@@ -23,6 +30,7 @@ struct FootballLiveCacheEntry: Sendable {
     let savedAt: Date
     let expiresAt: Date
     let isStale: Bool
+    let datePartitionFailures: [String: FootballLiveDatePartitionFailureSnapshot]
 }
 
 actor FootballLiveCache {
@@ -64,14 +72,25 @@ actor FootballLiveCache {
               snapshot.schemaVersion == schemaVersion,
               snapshot.providerID == providerID,
               snapshot.cacheKey == cacheKey else { return nil }
-        return FootballLiveCacheEntry(matches: snapshot.matches, savedAt: snapshot.savedAt,
-                                       expiresAt: snapshot.expiresAt, isStale: now >= snapshot.expiresAt)
+        return FootballLiveCacheEntry(
+            matches: snapshot.matches, savedAt: snapshot.savedAt,
+            expiresAt: snapshot.expiresAt, isStale: now >= snapshot.expiresAt,
+            datePartitionFailures: snapshot.datePartitionFailures ?? [:]
+        )
     }
 
-    func write(matches: [FootballLiveMatch], providerID: String, cacheKey: String, ttl: TimeInterval, now: Date = Date()) {
+    func write(
+        matches: [FootballLiveMatch],
+        providerID: String,
+        cacheKey: String,
+        ttl: TimeInterval,
+        datePartitionFailures: [String: FootballLiveDatePartitionFailureSnapshot] = [:],
+        now: Date = Date()
+    ) {
         let snapshot = FootballLiveCacheSnapshot(
             schemaVersion: schemaVersion, providerID: providerID, cacheKey: cacheKey,
-            savedAt: now, expiresAt: now.addingTimeInterval(max(0, ttl)), matches: matches
+            savedAt: now, expiresAt: now.addingTimeInterval(max(0, ttl)), matches: matches,
+            datePartitionFailures: datePartitionFailures
         )
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         writeData(data, providerID: providerID, cacheKey: cacheKey, kind: "scoreboard")
