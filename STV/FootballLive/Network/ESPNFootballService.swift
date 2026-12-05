@@ -195,6 +195,9 @@ final class ESPNFootballService: Sendable {
         for (index, result, failure) in results {
             let slug = slugs[index]
             guard let result else {
+                // A cancelled coalesced waiter is not an ESPN failure. It must not
+                // poison the batch's retry state or surface as a failed league.
+                if failure == "cancelled" { continue }
                 failed.insert(slug)
                 failureMessages[slug] = failure ?? "Scoreboard response incomplete"
                 continue
