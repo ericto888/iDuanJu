@@ -89,7 +89,7 @@ final class FootballLiveScheduler {
                     if failed {
                         let streak = max(1, store.datePartitionFailureStreak(leagueSlug: slug, utcDateKey: utcDateKey))
                         nextDue = max(
-                            initialNow.addingTimeInterval(Self.jitteredDelay(Self.backoffDelay(for: streak), leagueSlug: slug + utcDateKey)),
+                            initialNow.addingTimeInterval(Self.jitteredDelay(FootballLiveStore.datePartitionBackoff(for: streak), leagueSlug: slug + utcDateKey)),
                             serverDeadline ?? .distantPast
                         )
                     } else if Self.hasDisplayedLiveMatch(partitionMatches, now: initialNow) {
@@ -173,7 +173,7 @@ final class FootballLiveScheduler {
                     )
                     if let retryAt = store.retryNotBefore(leagueSlug: slug, utcDateKey: utcDateKey) {
                         state.failureStreak = max(state.failureStreak + 1, store.datePartitionFailureStreak(leagueSlug: slug, utcDateKey: utcDateKey))
-                        let delay = Self.jitteredDelay(Self.backoffDelay(for: state.failureStreak), leagueSlug: slug + utcDateKey)
+                        let delay = Self.jitteredDelay(FootballLiveStore.datePartitionBackoff(for: state.failureStreak), leagueSlug: slug + utcDateKey)
                         state.nextDueAt = max(Date().addingTimeInterval(delay), retryAt)
                     } else {
                         state.lastSuccessAt = Date()
