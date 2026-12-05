@@ -817,7 +817,7 @@ struct JSVideoProvider: SiteProvider {
             }
             let blocked = await Task.detached { NetGuard.resolvesToBlocked(host) }.value
             if blocked { PluginLog.add(pluginID,"✕ 丢弃解析到内网的媒体地址");continue }
-            let fmt = (st["format"] as? String) ?? (u.contains(".m3u8") ? "hls" : "mp4")
+            let fmt = (st["format"] as? String) ?? (normalizedURL.contains(".m3u8") ? "hls" : "mp4")
             var key = PluginOut.s(st["key"], max: 64)
             var inlineManifest: String? = nil
             if let rawManifest = st["hlsManifest"] as? String, rawManifest.contains("#EXTM3U"), rawManifest.utf8.count <= (2 << 20) {
