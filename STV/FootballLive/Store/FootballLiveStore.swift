@@ -101,6 +101,7 @@ final class FootballLiveStore: ObservableObject {
     /// a newer single-fixture refresh that completed while the full request was in flight.
     private var matchUpdateRevisions: [String: UInt64] = [:]
     private var refreshTask: Task<Void, Never>?
+    private var refreshTaskCacheKey: String?
     private var refreshFollowUpRequested = false
     private var detailTasks: [String: Task<Void, Never>] = [:]
     private var detailTaskTokens: [String: UUID] = [:]
@@ -378,6 +379,7 @@ final class FootballLiveStore: ObservableObject {
             datePartitionRefreshCounts.removeAll()
             refreshTask?.cancel()
             refreshTask = nil
+            refreshTaskCacheKey = nil
             refreshFollowUpRequested = false
             matches = []; matchUpdateRevisions.removeAll(); activeCacheKey = nil; lastReceivedAt = nil
             failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; liveSnapshotFailures.removeAll(); liveSnapshotFailureAt.removeAll(); lastError = nil; updateFreshnessState(); isLoading = false
@@ -397,7 +399,7 @@ final class FootballLiveStore: ObservableObject {
                 if userLoadingCount == 0, isUserLoading { isUserLoading = false }
             }
         }
-        if activeCacheKey == key, let running = refreshTask {
+        if activeCacheKey == key, refreshTaskCacheKey == key, let running = refreshTask {
             if forceRefresh { refreshFollowUpRequested = true }
             await running.value
             if refreshFollowUpRequested, !Task.isCancelled, activeCacheKey == key {
@@ -418,6 +420,7 @@ final class FootballLiveStore: ObservableObject {
         let matchRevisionsAtRequestStart = matchUpdateRevisions
         refreshTask?.cancel()
         refreshTask = nil
+        refreshTaskCacheKey = nil
         refreshFollowUpRequested = false
         let queryChanged = activeCacheKey != key
         activeCacheKey = key
@@ -551,6 +554,7 @@ final class FootballLiveStore: ObservableObject {
                     .joined(separator: "; ")
                 self.isLoading = false
                 self.refreshTask = nil
+                self.refreshTaskCacheKey = nil
                 self.storeMemorySnapshot(self.matches, key: key, savedAt: now, failedLeagueSlugs: self.failedLeagueSlugs, retryNotBeforeByLeague: self.leagueRetryNotBefore)
                 await self.writeCacheSnapshot(matches: self.matches, cacheKey: key,
                                                ttl: Self.cacheTTL(for: self.matches), now: now)
@@ -581,12 +585,13 @@ final class FootballLiveStore: ObservableObject {
                     self.leagueRetryNotBefore[slug] = failures.values.map(\.retryNotBefore).max()
                 }
                 self.updateFreshnessState()
-                self.isLoading = false; self.refreshTask = nil
+                self.isLoading = false; self.refreshTask = nil; self.refreshTaskCacheKey = nil
                 self.storeMemorySnapshot(self.matches, key: key, savedAt: failedAt, failedLeagueSlugs: self.failedLeagueSlugs, retryNotBeforeByLeague: self.leagueRetryNotBefore)
                 await self.writeCacheSnapshot(matches: self.matches, cacheKey: key, ttl: Self.cacheTTL(for: self.matches), now: failedAt)
             }
         }
         refreshTask = task
+        refreshTaskCacheKey = key
         await task.value
     }
 
@@ -1098,8 +1103,23 @@ final class FootballLiveStore: ObservableObject {
         let slugs = leagueSlugs.filter { ESPNFootballProvider.isValidLeagueSlug($0) && seenSlugs.insert($0).inserted }
         guard !slugs.isEmpty else { return }
         let key = Self.makeCacheKey(slugs: slugs, date: date)
-        guard activeCacheKey != key, let snapshot = memorySnapshots[key] else { return }
+        guard activeCacheKey != key else { return }
+
+        // Switch the active query immediately so callbacks from the previous date
+        // cannot publish into the newly selected screen while its snapshot is restored.
         activeCacheKey = key
+        guard let snapshot = memorySnapshots[key] else {
+            matches = []
+            lastReceivedAt = nil
+            failedLeagueSlugs = []
+            leagueFailureMessages = [:]
+            leagueRetryNotBefore = [:]
+            datePartitionSuccessAt = [:]
+            updateFreshnessState()
+            isLoading = false
+            lastError = nil
+            return
+        }
         matches = snapshot.matches
         lastReceivedAt = snapshot.savedAt
         failedLeagueSlugs = snapshot.failedLeagueSlugs
@@ -1560,6 +1580,7 @@ final class FootballLiveStore: ObservableObject {
         datePartitionRefreshCounts.removeAll()
         refreshTask?.cancel()
         refreshTask = nil
+        refreshTaskCacheKey = nil
         refreshFollowUpRequested = false
         isLoading = false
     }
