@@ -158,10 +158,10 @@ final class FootballLiveStore: ObservableObject {
         let allowedDateKeys = localDate.map {
             Set(ESPNFootballProvider.utcDaysCovering(localDate: $0).map { Self.utcDatePartitionKey(for: $0) })
         }
-        return datePartitionFailures.filter { key, _ in
-            guard key.hasPrefix("\(leagueSlug)|") else { return false }
+        return datePartitionFailures.filter { entry in
+            guard entry.key.hasPrefix("\(leagueSlug)|") else { return false }
             guard let allowedDateKeys else { return true }
-            return allowedDateKeys.contains(String(key.dropFirst(leagueSlug.count + 1)))
+            return allowedDateKeys.contains(String(entry.key.dropFirst(leagueSlug.count + 1)))
         }
     }
 
@@ -188,9 +188,9 @@ final class FootballLiveStore: ObservableObject {
             )
         }
         for slug in leagueSlugs {
-            let failures = datePartitionFailures.filter { key, _ in
-                guard key.hasPrefix("\(slug)|") else { return false }
-                let dateKey = String(key.dropFirst(slug.count + 1))
+            let failures = datePartitionFailures.filter { entry in
+                guard entry.key.hasPrefix("\(slug)|") else { return false }
+                let dateKey = String(entry.key.dropFirst(slug.count + 1))
                 return dateKeys.contains(dateKey)
             }
             if failures.isEmpty, isStale {
