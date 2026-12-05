@@ -690,7 +690,7 @@ final class FootballLiveStore: ObservableObject {
                 let retryAt = max(Date().addingTimeInterval(delay), result.retryNotBefore ?? .distantPast)
                 datePartitionFailures[requestKey] = DatePartitionFailureState(
                     failureStreak: streak,
-                    message: result.failureMessage ?? "UTC date \(utcDateKey) refresh incomplete",
+                    message: result.failureMessagesByDateKey[utcDateKey] ?? result.failureMessage ?? "UTC date \(utcDateKey) refresh incomplete",
                     retryNotBefore: retryAt
                 )
                 failedLeagueSlugs.insert(leagueSlug)
@@ -916,8 +916,11 @@ final class FootballLiveStore: ObservableObject {
             let streak = (datePartitionFailures[stateKey]?.failureStreak ?? 0) + 1
             datePartitionFailures[stateKey] = DatePartitionFailureState(
                 failureStreak: streak,
-                message: result.failureMessage ?? "UTC date \(dateKey) refresh incomplete",
-                retryNotBefore: max(Date().addingTimeInterval(Self.datePartitionBackoff(for: streak)), result.retryNotBefore ?? .distantPast)
+                message: result.failureMessagesByDateKey[dateKey] ?? result.failureMessage ?? "UTC date \(dateKey) refresh incomplete",
+                retryNotBefore: max(
+                    Date().addingTimeInterval(Self.datePartitionBackoff(for: streak)),
+                    result.retryNotBeforeByDateKey[dateKey] ?? result.retryNotBefore ?? .distantPast
+                )
             )
         }
         if Self.shouldReplaceWholeLeague(successfulDateKeys: result.successfulDateKeys) {
