@@ -319,7 +319,8 @@ struct FootballLiveHomeView: View {
             guard match.state == .scheduled, let kickoff = match.kickoffAt else { return nil }
             return "\(match.id):\(kickoff.timeIntervalSince1970)"
         }.sorted().joined(separator: "|")
-        return "\(day)|\(TimeZone.autoupdatingCurrent.identifier)|\(schedule)"
+        let phase = scenePhase == .active ? "active" : "inactive"
+        return "\(day)|\(TimeZone.autoupdatingCurrent.identifier)|\(phase)|\(schedule)"
     }
 
     /// displayState changes at kickoff + 30s and returns to the source state after 4h.
