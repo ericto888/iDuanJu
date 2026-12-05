@@ -490,9 +490,7 @@ final class FootballLiveStore: ObservableObject {
             let result = try await service.fetchScoreboardPartition(leagueSlug: leagueSlug, utcDateKey: utcDateKey, refreshID: refreshID)
             try Task.checkCancellation()
             guard generation == requestGeneration, activeCacheKey == key else { return }
-            if !result.responseMetadata.isEmpty {
-                responseMetadataByLeague[leagueSlug] = Array((Array((responseMetadataByLeague[leagueSlug] ?? []).suffix(50)) + result.responseMetadata).suffix(50))
-            }
+            recordResponseMetadata(result.responseMetadata, leagueSlug: leagueSlug)
             guard result.isComplete, result.successfulDateKeys.contains(utcDateKey) else {
                 let old = datePartitionFailures[requestKey]?.failureStreak ?? 0
                 let streak = old + 1
@@ -597,6 +595,21 @@ final class FootballLiveStore: ObservableObject {
         }
     }
 
+    private func recordResponseMetadata(_ metadata: [ESPNResponseMetadata], leagueSlug: String) {
+        guard !metadata.isEmpty else { return }
+        let history = Array((responseMetadataByLeague[leagueSlug] ?? []).suffix(50)) + metadata
+        let boundedHistory = Array(history.suffix(50))
+        responseMetadataByLeague[leagueSlug] = boundedHistory
+
+        let durations = boundedHistory.compactMap(\\.durationMilliseconds).sorted()
+        guard !durations.isEmpty else { return }
+        let p50 = durations[(durations.count - 1) * 50 / 100]
+        let p95 = durations[(durations.count - 1) * 95 / 100]
+        let cached = boundedHistory.filter(\\.isLikelyCached).count
+        let refreshIDs = Set(metadata.compactMap(\\.refreshID)).sorted()
+        print("[FootballLive][Diagnostics] league=\\(leagueSlug) refreshIDs=\\(refreshIDs.joined(separator: ",")) samples=\\(durations.count) p50Ms=\\(p50) p95Ms=\\(p95) cacheBacked=\\(cached)")
+    }
+
     /// Publish a league partition immediately when its request completes. Other
     /// leagues remain visible and are replaced independently; a slow league can no
     /// longer hold successful league scoreboards behind the whole-batch barrier.
@@ -611,9 +624,7 @@ final class FootballLiveStore: ObservableObject {
     ) {
         guard generation == requestGeneration, activeCacheKey == key else { return }
 
-        if let result, !result.responseMetadata.isEmpty {
-            responseMetadataByLeague[leagueSlug] = Array((Array((responseMetadataByLeague[leagueSlug] ?? []).suffix(50)) + result.responseMetadata).suffix(50))
-        }
+        if let result { recordResponseMetadata(result.responseMetadata, leagueSlug: leagueSlug) }
 
         guard let result else {
             print("[FootballLive][Store] refreshID=\(refreshID) league=\(leagueSlug) failed=\(failure ?? "scoreboard response incomplete")")
