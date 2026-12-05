@@ -502,7 +502,7 @@ final class FootballLiveStore: ObservableObject {
                     date: date
                 )
                 self.updateFreshnessState()
-                self.lastError = fetched.failureMessages.isEmpty ? nil : fetched.failureMessages
+                self.lastError = self.leagueFailureMessages.isEmpty ? nil : self.leagueFailureMessages
                     .sorted { $0.key < $1.key }
                     .map { "\($0.key): \($0.value)" }
                     .joined(separator: "; ")
