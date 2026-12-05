@@ -68,7 +68,7 @@ struct FootballLiveScoreboardBatch: Sendable {
     var isComplete: Bool { failedLeagueSlugs.isEmpty }
 }
 
-private actor ESPNScoreboardRequestCoalescer {
+actor ESPNScoreboardRequestCoalescer {
     typealias Outcome = (FootballLeagueScoreboardResult?, String?)
     private var tasks: [String: Task<Outcome, Never>] = [:]
     private var tokens: [String: UUID] = [:]
@@ -104,6 +104,8 @@ private actor ESPNScoreboardRequestCoalescer {
         finishWaiter(key: key, token: token, waiterID: waiterID)
         return outcome
     }
+
+    func waiterCount(for key: String) -> Int { waiters[key]?.count ?? 0 }
 
     private func finishWaiter(key: String, token: UUID, waiterID: UUID) {
         guard tokens[key] == token else { return }
