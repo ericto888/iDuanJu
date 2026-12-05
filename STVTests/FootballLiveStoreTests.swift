@@ -2,10 +2,10 @@ import XCTest
 @testable import STV
 
 final class FootballLiveStoreTests: XCTestCase {
-    private func makeMatch(_ id: String, state: FootballLiveMatchState = .live) -> FootballLiveMatch {
+    private func makeMatch(_ id: String, leagueSlug: String = "eng.1", state: FootballLiveMatchState = .live) -> FootballLiveMatch {
         FootballLiveMatch(
-            id: id, providerID: "espn", providerEventID: id,
-            competition: FootballLiveCompetition(id: "league", name: "League", abbreviation: nil, logoURL: nil, seasonYear: nil),
+            id: id, providerID: "espn", providerEventID: id, leagueSlug: leagueSlug,
+            competition: FootballLiveCompetition(id: leagueSlug, name: "League", abbreviation: nil, logoURL: nil, seasonYear: nil),
             kickoffAt: nil,
             homeTeam: FootballLiveTeam(id: "home", name: "Home", shortName: nil, abbreviation: nil, logoURL: nil),
             awayTeam: FootballLiveTeam(id: "away", name: "Away", shortName: nil, abbreviation: nil, logoURL: nil),
@@ -1023,4 +1023,52 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertNil(FootballLivePluginBridge.makeSeries(for: makeMatch(eventID: "bad/id")))
         XCTAssertNil(FootballLivePluginBridge.makeSeries(for: makeMatch(leagueSlug: nil)))
     }
+
+    func testPartialScoreboardBatchKeepsOnlyCompleteLeagueResults() async throws {
+        struct Stub: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding {
+            let completeMatch: FootballLiveMatch
+            let partialMatch: FootballLiveMatch
+
+            func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] {
+                let result = try await fetchScoreboardResult(leagueSlug: leagueSlug, date: date)
+                guard result.isComplete else {
+                    throw NSError(domain: "FootballLive.Test", code: 1)
+                }
+                return result.matches
+            }
+
+            func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult {
+                if leagueSlug == "eng.1" {
+                    return .success([completeMatch])
+                }
+                return .incomplete([partialMatch], reason: "httpStatus(400): incomplete test response")
+            }
+        }
+
+        let complete = makeMatch("complete-event", leagueSlug: "eng.1")
+        let partial = makeMatch("partial-event", leagueSlug: "esp.1")
+        let service = ESPNFootballService(provider: Stub(completeMatch: complete, partialMatch: partial))
+        let batch = try await service.fetchScoreboards(leagueSlugs: ["eng.1", "esp.1"])
+
+        XCTAssertEqual(batch.successfulLeagueSlugs, ["eng.1"])
+        XCTAssertEqual(batch.failedLeagueSlugs, ["esp.1"])
+        XCTAssertEqual(batch.matches.map(\\.id), ["complete-event"])
+        XCTAssertEqual(batch.failureMessages["esp.1"], "httpStatus(400): incomplete test response")
+        XCTAssertFalse(batch.isComplete)
+    }
+
+    func testSuccessfulLeagueReplacementRetainsOnlyFailedLeagueSnapshot() {
+        let oldEnglish = makeMatch("old-english", leagueSlug: "eng.1")
+        let oldSpanish = makeMatch("old-spanish", leagueSlug: "esp.1")
+        let freshEnglish = makeMatch("fresh-english", leagueSlug: "eng.1")
+
+        let merged = FootballLiveStore.mergingFailedLeaguePartitions(
+            accepted: [freshEnglish],
+            current: [oldEnglish, oldSpanish],
+            failedLeagueSlugs: ["esp.1"]
+        )
+
+        XCTAssertEqual(Set(merged.map(\\.id)), Set(["fresh-english", "old-spanish"]))
+    }
+
 }
