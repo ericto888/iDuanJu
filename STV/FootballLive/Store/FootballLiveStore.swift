@@ -959,7 +959,7 @@ final class FootballLiveStore: ObservableObject {
                     }
                 }
                 try Task.checkCancellation()
-                let payload = try await service.fetchMatchDetail(leagueSlug: leagueSlug, eventID: eventID)
+                let payload = try await service.fetchMatchDetail(leagueSlug: leagueSlug, eventID: eventID, refreshID: token.uuidString)
                 try Task.checkCancellation()
                 guard let self else { return }
                 self.matchDetails[eventID] = payload.detail; self.detailErrors[eventID] = nil
@@ -984,7 +984,7 @@ final class FootballLiveStore: ObservableObject {
 
     /// Refresh only one fixture without replacing the match-center's selected league query.
     /// `force` 跳过“刚整批刷新过就直接复用”的短路，用于整批结果明显滞后时对单场硬查一次。
-    func refreshMatch(leagueSlug: String, eventID: String, date: Date? = nil, force: Bool = false) async {
+    func refreshMatch(leagueSlug: String, eventID: String, date: Date? = nil, force: Bool = false, refreshID: String = UUID().uuidString) async {
         guard ESPNFootballProvider.isValidLeagueSlug(leagueSlug), ESPNFootballProvider.isValidEventID(eventID) else { return }
         let key = "\(leagueSlug)#\(eventID)"
         if let running = matchRefreshTasks[key] {
@@ -1000,7 +1000,7 @@ final class FootballLiveStore: ObservableObject {
         }
         let task = Task<Void, Never> { [weak self] in
             guard let self else { return }
-            await self.performRefreshMatch(leagueSlug: leagueSlug, eventID: eventID)
+            await self.performRefreshMatch(leagueSlug: leagueSlug, eventID: eventID, refreshID: refreshID)
         }
         matchRefreshTasks[key] = task
         await task.value
@@ -1014,7 +1014,8 @@ final class FootballLiveStore: ObservableObject {
     func refreshLiveMatches(
         leagueSlugs: [String]? = nil,
         force: Bool = false,
-        userInitiated: Bool = false
+        userInitiated: Bool = false,
+        refreshID: String = UUID().uuidString
     ) async {
         if userInitiated {
             userLoadingCount += 1
@@ -1076,7 +1077,8 @@ final class FootballLiveStore: ObservableObject {
                         leagueSlug: slug,
                         eventID: match.providerEventID,
                         date: match.kickoffAt,
-                        force: true
+                        force: true,
+                        refreshID: refreshID
                     )
                 }
             }
@@ -1091,11 +1093,11 @@ final class FootballLiveStore: ObservableObject {
         }
     }
 
-    private func performRefreshMatch(leagueSlug: String, eventID: String) async {
+    private func performRefreshMatch(leagueSlug: String, eventID: String, refreshID: String) async {
         let failureKey = Self.liveSnapshotFailureKey(leagueSlug: leagueSlug, eventID: eventID)
         do {
             // 真正的单场接口：只拉这一场的轻量载荷（实测 ~7KB），不再整联赛 scoreboard 假装单场刷新。
-            let snapshot = try await service.fetchMatchSnapshot(leagueSlug: leagueSlug, eventID: eventID)
+            let snapshot = try await service.fetchMatchSnapshot(leagueSlug: leagueSlug, eventID: eventID, refreshID: refreshID)
             guard !Task.isCancelled else { return }
             liveSnapshotFailures.remove(failureKey)
             liveSnapshotFailureAt[failureKey] = nil
