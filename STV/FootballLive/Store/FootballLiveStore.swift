@@ -63,6 +63,9 @@ final class FootballLiveStore: ObservableObject {
     @Published private(set) var lastError: String?
     @Published private(set) var lastReceivedAt: Date?
     @Published private(set) var isStale = false
+    /// Freshness is tracked by responsibility so an event correction failure cannot poison schedule caching.
+    @Published private(set) var scheduleStale = false
+    @Published private(set) var liveSnapshotStale = false
     /// Last observed HTTP cache headers per league, retained for diagnosing stale CDN responses.
     @Published private(set) var responseMetadataByLeague: [String: [ESPNResponseMetadata]] = [:]
 
@@ -81,7 +84,6 @@ final class FootballLiveStore: ObservableObject {
     private var matchRefreshTasks: [String: Task<Void, Never>] = [:]
     /// Event snapshots that most recently failed; keyed by league + event.
     private var liveSnapshotFailures: Set<String> = []
-    private var lastScheduledCorrectionAt: [String: Date] = [:]
     private var lastMeaningfulChangeAt: [String: Date] = [:]
     private var lastLiveSnapshotAttemptAt: [String: Date] = [:]
     private var activeCacheKey: String?
@@ -110,6 +112,26 @@ final class FootballLiveStore: ObservableObject {
     }
     private static func liveSnapshotFailureKey(leagueSlug: String, eventID: String) -> String {
         "\(leagueSlug)#\(eventID)"
+    }
+
+    /// A complete league scoreboard supersedes every earlier event-level correction failure in that league.
+    static func clearingSnapshotFailures(forLeagueSlug leagueSlug: String, from failures: Set<String>) -> Set<String> {
+        let prefix = "\(leagueSlug)#"
+        return Set(failures.filter { !$0.hasPrefix(prefix) })
+    }
+
+    private func clearSnapshotFailures(forLeagueSlug leagueSlug: String) {
+        liveSnapshotFailures = Self.clearingSnapshotFailures(
+            forLeagueSlug: leagueSlug,
+            from: liveSnapshotFailures
+        )
+    }
+
+    /// Keep the compatibility flag as the aggregate of independently tracked failure scopes.
+    private func updateFreshnessState() {
+        scheduleStale = !failedLeagueSlugs.isEmpty
+        liveSnapshotStale = !failedLiveSnapshotLeagueSlugs.isEmpty
+        isStale = scheduleStale || liveSnapshotStale
     }
     func retryNotBefore(for leagueSlug: String) -> Date? { leagueRetryNotBefore[leagueSlug] }
     init(service: ESPNFootballService = ESPNFootballService(), cache: FootballLiveCache = FootballLiveCache()) {
@@ -168,7 +190,7 @@ final class FootballLiveStore: ObservableObject {
                 failedLeagueSlugs = snapshot.failedLeagueSlugs
                 leagueFailureMessages = [:]
                 leagueRetryNotBefore = snapshot.retryNotBeforeByLeague
-                isStale = !snapshot.failedLeagueSlugs.isEmpty || !failedLiveSnapshotLeagueSlugs.isEmpty
+                updateFreshnessState()
             } else {
                 matches = []; lastReceivedAt = nil; failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; isStale = false
             }
@@ -180,7 +202,7 @@ final class FootballLiveStore: ObservableObject {
            Self.canServeFromMemory(snapshot) {
             matches = snapshot.matches
             lastReceivedAt = snapshot.savedAt
-            isStale = false
+            updateFreshnessState()
             isLoading = false
             lastError = nil
             return
@@ -190,8 +212,8 @@ final class FootballLiveStore: ObservableObject {
             guard requestGeneration == generation else { return }
             matches = cached.matches
             lastReceivedAt = cached.savedAt
-            isStale = cached.isStale || !failedLiveSnapshotLeagueSlugs.isEmpty
             failedLeagueSlugs = cached.isStale ? Set(slugs) : []
+            updateFreshnessState()
             if !cached.isStale, !cached.matches.isEmpty {
                 // A fresh daily schedule can be reused after an app restart as well.
                 // The scheduler will independently refresh every displayed-live event.
@@ -237,7 +259,7 @@ final class FootballLiveStore: ObservableObject {
                 self.failedLeagueSlugs = fetched.failedLeagueSlugs
                 self.leagueFailureMessages = fetched.failureMessages
                 self.leagueRetryNotBefore = self.leagueRetryNotBefore.filter { fetched.failedLeagueSlugs.contains($0.key) }
-                self.isStale = !fetched.failedLeagueSlugs.isEmpty || !self.failedLiveSnapshotLeagueSlugs.isEmpty
+                self.updateFreshnessState()
                 self.lastError = fetched.failureMessages.isEmpty ? nil : fetched.failureMessages
                     .sorted { $0.key < $1.key }
                     .map { "\($0.key): \($0.value)" }
@@ -246,14 +268,14 @@ final class FootballLiveStore: ObservableObject {
                 self.refreshTask = nil
                 self.storeMemorySnapshot(self.matches, key: key, savedAt: now, failedLeagueSlugs: self.failedLeagueSlugs, retryNotBeforeByLeague: self.leagueRetryNotBefore)
                 await self.cache.write(matches: self.matches, providerID: self.providerID, cacheKey: key,
-                                       ttl: self.isStale ? 0 : Self.cacheTTL(for: self.matches), now: now)
+                                       ttl: self.scheduleStale ? 0 : Self.cacheTTL(for: self.matches), now: now)
             } catch is CancellationError {
                 // Superseded request.
             } catch {
                 guard let self, self.generation == requestGeneration else { return }
                 if self.lastError == nil { self.lastError = String(describing: error) }
                 self.failedLeagueSlugs.formUnion(slugs)
-                self.isStale = true
+                self.updateFreshnessState()
                 self.isLoading = false; self.refreshTask = nil
                 self.storeMemorySnapshot(self.matches, key: key, savedAt: Date(), failedLeagueSlugs: self.failedLeagueSlugs, retryNotBeforeByLeague: self.leagueRetryNotBefore)
                 await self.cache.write(matches: self.matches, providerID: self.providerID, cacheKey: key, ttl: 0, now: Date())
@@ -303,7 +325,7 @@ final class FootballLiveStore: ObservableObject {
             failedLeagueSlugs = failedLeagueSlugs.subtracting(due).union(fetched.failedLeagueSlugs)
             leagueFailureMessages = leagueFailureMessages.filter { !due.contains($0.key) }
             leagueFailureMessages.merge(fetched.failureMessages) { _, new in new }
-            isStale = !failedLeagueSlugs.isEmpty || !failedLiveSnapshotLeagueSlugs.isEmpty
+            updateFreshnessState()
             lastError = leagueFailureMessages.isEmpty ? nil : leagueFailureMessages
                 .sorted { $0.key < $1.key }
                 .map { "\($0.key): \($0.value)" }
@@ -318,7 +340,7 @@ final class FootballLiveStore: ObservableObject {
             )
             await cache.write(
                 matches: matches, providerID: providerID, cacheKey: key,
-                ttl: isStale ? 0 : Self.cacheTTL(for: matches), now: now
+                ttl: scheduleStale ? 0 : Self.cacheTTL(for: matches), now: now
             )
         } catch is CancellationError {
             // A newer query may already own the loading indicator. A cancelled older
@@ -331,7 +353,7 @@ final class FootballLiveStore: ObservableObject {
                 failedLeagueSlugs.insert(slug)
                 leagueFailureMessages[slug] = String(describing: error)
             }
-            isStale = !failedLeagueSlugs.isEmpty || !failedLiveSnapshotLeagueSlugs.isEmpty
+            updateFreshnessState()
             lastError = leagueFailureMessages.values.sorted().joined(separator: "; ")
             isLoading = false
             // Keep the last confirmed data available across view changes and app
@@ -374,7 +396,7 @@ final class FootballLiveStore: ObservableObject {
             } else {
                 leagueRetryNotBefore[leagueSlug] = nil
             }
-            isStale = true
+            updateFreshnessState()
             lastError = leagueFailureMessages
                 .sorted { $0.key < $1.key }
                 .map { "\($0.key): \($0.value)" }
@@ -422,7 +444,8 @@ final class FootballLiveStore: ObservableObject {
         failedLeagueSlugs.remove(leagueSlug)
         leagueFailureMessages[leagueSlug] = nil
         leagueRetryNotBefore[leagueSlug] = nil
-        isStale = !failedLeagueSlugs.isEmpty || !failedLiveSnapshotLeagueSlugs.isEmpty
+        clearSnapshotFailures(forLeagueSlug: leagueSlug)
+        updateFreshnessState()
         lastError = leagueFailureMessages.isEmpty ? nil : leagueFailureMessages
             .sorted { $0.key < $1.key }
             .map { "\($0.key): \($0.value)" }
@@ -641,7 +664,7 @@ final class FootballLiveStore: ObservableObject {
             let snapshot = try await service.fetchMatchSnapshot(leagueSlug: leagueSlug, eventID: eventID)
             guard !Task.isCancelled else { return }
             liveSnapshotFailures.remove(failureKey)
-            isStale = !failedLeagueSlugs.isEmpty || !failedLiveSnapshotLeagueSlugs.isEmpty
+            updateFreshnessState()
             if !isStale { lastError = nil }
             // 只更新当前查询里正在展示的比赛，避免把其他日期/联赛的数据写进活动快照。
             // 旧响应保护在 applySnapshot 内统一处理，不在这里丢弃合法的详情页刷新。
@@ -657,14 +680,14 @@ final class FootballLiveStore: ObservableObject {
             // boundary after a single-fixture refresh. Persist the merged snapshot for the active query.
             let now = Date()
             lastReceivedAt = now
-            isStale = !failedLeagueSlugs.isEmpty || !failedLiveSnapshotLeagueSlugs.isEmpty
+            updateFreshnessState()
             if let requestCacheKey = activeCacheKey {
                 storeMemorySnapshot(matches, key: requestCacheKey, savedAt: now, failedLeagueSlugs: failedLeagueSlugs, retryNotBeforeByLeague: leagueRetryNotBefore)
                 await cache.write(
                     matches: matches,
                     providerID: providerID,
                     cacheKey: requestCacheKey,
-                    ttl: isStale ? 0 : Self.cacheTTL(for: matches),
+                    ttl: scheduleStale ? 0 : Self.cacheTTL(for: matches),
                     now: now
                 )
             }
@@ -673,7 +696,7 @@ final class FootballLiveStore: ObservableObject {
         } catch {
             // Keep the last confirmed data, but report this event failure to the scheduler/UI.
             liveSnapshotFailures.insert(failureKey)
-            isStale = true
+            updateFreshnessState()
             lastError = "部分直播比赛数据刷新失败，暂时保留上次有效数据。"
         }
     }
@@ -741,6 +764,9 @@ final class FootballLiveStore: ObservableObject {
             )
             // When called by a legacy/internal path without partition metadata, preserve
             // the previous whole-snapshot behavior rather than unexpectedly dropping data.
+            for slug in successfulLeagueSlugs {
+                clearSnapshotFailures(forLeagueSlug: slug)
+            }
             if successfulLeagueSlugs.isEmpty && failedLeagueSlugs.isEmpty {
                 for item in matches where mergedByID[item.id] == nil { mergedByID[item.id] = item }
             }
@@ -766,6 +792,7 @@ final class FootballLiveStore: ObservableObject {
             for updated in merged { recordFinishObservation(updated) }
             let mergedIDs = Set(merged.map(\.id))
             matchUpdateRevisions = matchUpdateRevisions.filter { mergedIDs.contains($0.key) }
+            updateFreshnessState()
             return true
         case .single:
             var written: [FootballLiveMatch] = []
