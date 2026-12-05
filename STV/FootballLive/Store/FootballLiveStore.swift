@@ -728,6 +728,10 @@ final class FootballLiveStore: ObservableObject {
         }
     }
 
+    static func shouldReplaceWholeLeague(successfulDateKeys: Set<String>) -> Bool {
+        successfulDateKeys.contains("all")
+    }
+
     static func expandedFailedDateKeys(
         failedDateKeys: Set<String>,
         successfulDateKeys: Set<String>,
@@ -840,11 +844,11 @@ final class FootballLiveStore: ObservableObject {
                 retryNotBefore: max(Date().addingTimeInterval(Self.datePartitionBackoff(for: streak)), result.retryNotBefore ?? .distantPast)
             )
         }
-        if result.successfulDateKeys.contains("all") {
+        if Self.shouldReplaceWholeLeague(successfulDateKeys: result.successfulDateKeys) {
             datePartitionFailures = datePartitionFailures.filter { !$0.key.hasPrefix("\(leagueSlug)|") }
         }
 
-        let replacesWholeLeague = result.successfulDateKeys.contains("all")
+        let replacesWholeLeague = Self.shouldReplaceWholeLeague(successfulDateKeys: result.successfulDateKeys)
         guard replacesWholeLeague || !result.successfulDateKeys.isEmpty else {
             failedLeagueSlugs.insert(leagueSlug)
             leagueFailureMessages[leagueSlug] = result.failureMessage ?? failure ?? "Scoreboard response incomplete"
@@ -877,8 +881,8 @@ final class FootballLiveStore: ObservableObject {
             return current.mergingScoreboardUpdate(candidate)
         }
 
-        // A complete response replaces the league. A partial response replaces only
-        // its successful UTC-date partitions and retains the previous failed dates.
+        // Only an unpartitioned all-date response replaces the whole league. A complete
+        // local-day response still replaces only its successful UTC-date partitions.
         let previous = matches
         let replacedPrevious = previous.filter { match in
             guard match.leagueSlug == leagueSlug else { return false }
