@@ -152,6 +152,7 @@ struct ESPNResponseMetadata: Sendable, Equatable {
     let statusCode: Int?
     let responseBytes: Int?
     let cacheDisposition: String?
+    let requestLabel: String?
 
     var isLikelyCached: Bool {
         cacheDisposition == "revalidated-304" || (ageSeconds ?? 0) > 0 || (cacheStatus?.localizedCaseInsensitiveContains("hit") ?? false)
@@ -886,7 +887,11 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
                     diagnosticLabel: diagnosticLabel
                 )
                 let totalDuration = Int(max(0, (ProcessInfo.processInfo.systemUptime - overallStartedAt) * 1_000))
-                let metadata = Self.replacingDuration(fetched.metadata, durationMilliseconds: totalDuration)
+                let metadata = Self.replacingDuration(
+                    fetched.metadata,
+                    durationMilliseconds: totalDuration,
+                    requestLabel: diagnosticLabel
+                )
                 if let refreshID {
                     print("[FootballLive][ESPN] refreshID=\(refreshID) request=\(diagnosticLabel ?? "unknown") host=\(metadata.host ?? "unknown") durationMs=\(metadata.durationMilliseconds ?? -1) http=\(metadata.statusCode ?? -1) bytes=\(metadata.responseBytes ?? 0) cache=\(metadata.cacheDisposition ?? "unknown") age=\(metadata.ageSeconds ?? -1)")
                 }
@@ -1009,7 +1014,8 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
 
     private static func replacingDuration(
         _ metadata: ESPNResponseMetadata,
-        durationMilliseconds: Int
+        durationMilliseconds: Int,
+        requestLabel: String?
     ) -> ESPNResponseMetadata {
         ESPNResponseMetadata(
             host: metadata.host,
@@ -1024,7 +1030,8 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
             durationMilliseconds: durationMilliseconds,
             statusCode: metadata.statusCode,
             responseBytes: metadata.responseBytes,
-            cacheDisposition: metadata.cacheDisposition
+            cacheDisposition: metadata.cacheDisposition,
+            requestLabel: requestLabel ?? metadata.requestLabel
         )
     }
 
@@ -1050,7 +1057,8 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
             durationMilliseconds: durationMilliseconds,
             statusCode: statusCode,
             responseBytes: responseBytes,
-            cacheDisposition: cacheDisposition
+            cacheDisposition: cacheDisposition,
+            requestLabel: current.requestLabel ?? fallback.requestLabel
         )
     }
 
@@ -1084,7 +1092,8 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
             durationMilliseconds: durationMilliseconds,
             statusCode: response.statusCode,
             responseBytes: responseBytes,
-            cacheDisposition: cacheDisposition
+            cacheDisposition: cacheDisposition,
+            requestLabel: nil
         )
     }
 
