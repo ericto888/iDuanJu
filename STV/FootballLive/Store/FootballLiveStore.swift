@@ -1203,7 +1203,7 @@ final class FootballLiveStore: ObservableObject {
                 storeMemorySnapshot(matches, key: requestCacheKey, savedAt: now, failedLeagueSlugs: failedLeagueSlugs, retryNotBeforeByLeague: leagueRetryNotBefore)
                 await writeCacheSnapshot(
                     matches: matches, cacheKey: requestCacheKey,
-                    ttl: scheduleStale ? 0 : Self.cacheTTL(for: matches), now: now
+                    ttl: Self.cacheTTL(for: matches), now: now
                 )
             }
         } catch is CancellationError {
