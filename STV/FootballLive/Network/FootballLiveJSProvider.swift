@@ -63,7 +63,8 @@ enum FootballLiveJSProvider {
             let localized = object["teams"] as? [[String: Any]] ?? []
             var byID: [String: String] = [:]
             for item in localized {
-                guard item["confirmed"] as? Bool == true else { continue }
+                guard item["confirmed"] as? Bool == true,
+                      PluginOut.s(item["source"], max: 40) == "football-team-map" else { continue }
                 let id = PluginOut.s(item["id"], max: 160)
                 let chinese = PluginOut.s(item["chineseName"], max: 80)
                 let containsHan = chinese.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
