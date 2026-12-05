@@ -371,6 +371,7 @@ final class FootballLiveStore: ObservableObject {
         let slugs = leagueSlugs.filter { ESPNFootballProvider.isValidLeagueSlug($0) && seenSlugs.insert($0).inserted }
         guard !slugs.isEmpty else {
             generation &+= 1
+            datePartitionRefreshCounts.removeAll()
             refreshTask?.cancel()
             refreshTask = nil
             refreshFollowUpRequested = false
@@ -403,6 +404,10 @@ final class FootballLiveStore: ObservableObject {
         }
 
         generation &+= 1
+        // All date-partition work from the previous query is now stale. Drop its
+        // loading references; late completions are generation-guarded and cannot
+        // decrement or clear the new query's loading state.
+        datePartitionRefreshCounts.removeAll()
         let requestGeneration = generation
         let refreshID = UUID().uuidString
         activeRefreshID = refreshID
@@ -1487,7 +1492,10 @@ final class FootballLiveStore: ObservableObject {
     }
 
     func cancelPendingRefresh() {
-        generation &+= 1; refreshTask?.cancel(); refreshTask = nil
+        generation &+= 1
+        datePartitionRefreshCounts.removeAll()
+        refreshTask?.cancel()
+        refreshTask = nil
         refreshFollowUpRequested = false
         isLoading = false
     }
