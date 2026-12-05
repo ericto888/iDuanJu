@@ -446,7 +446,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
                 let payload = try JSONDecoder().decode(ESPNFootballScoreboardDTO.self, from: data)
                 let diagnostics = ESPNFootballMapper.diagnose(payload, leagueSlug: leagueSlug)
                 let observedAt = metadata?.receivedAt ?? Date()
-                let sourceUpdatedAt = metadata?.lastModified ?? metadata?.serverDate
+                let sourceUpdatedAt = metadata?.lastModified
                 let mapped = diagnostics.matches.map { candidate -> FootballLiveMatch in
                     var candidate = candidate
                     candidate.receivedAt = observedAt
