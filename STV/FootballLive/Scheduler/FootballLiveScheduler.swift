@@ -175,15 +175,6 @@ final class FootballLiveScheduler {
         }
     }
 
-    private static func hasRefreshableMatch(_ matches: [FootballLiveMatch], now: Date) -> Bool {
-        matches.contains { match in
-            if hasDisplayedLiveMatch([match], now: now) { return true }
-            guard match.state == .scheduled, let kickoff = match.kickoffAt else { return false }
-            let elapsed = now.timeIntervalSince(kickoff)
-            return elapsed >= -10 && elapsed <= 4 * 3600
-        }
-    }
-
     private static func hasDisplayedLiveMatch(_ matches: [FootballLiveMatch], now: Date) -> Bool {
         matches.contains {
             [.live, .halftime, .extraTime, .penalties].contains($0.displayState(now: now))
