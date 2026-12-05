@@ -339,17 +339,24 @@ struct FootballLiveHomeView: View {
     }
 
     private var visibleMatches: [FootballLiveMatch] {
-        dayMatches.filter { selectedMatchFilter.includes($0.displayState(now: displayNow)) }.sorted {
-            let liveA = [.live, .halftime, .extraTime, .penalties].contains($0.displayState(now: displayNow))
-            let liveB = [.live, .halftime, .extraTime, .penalties].contains($1.displayState(now: displayNow))
-            if liveA != liveB { return liveA }
-            switch ($0.kickoffAt, $1.kickoffAt) {
-            case let (a?, b?): return a < b
-            case (_?, nil): return true
-            case (nil, _?): return false
-            default: return $0.id < $1.id
+        let leagueOrder = Dictionary(uniqueKeysWithValues: leagues.enumerated().map { ($1.slug, $0) })
+        return dayMatches
+            .filter { selectedMatchFilter.includes($0.displayState(now: displayNow)) }
+            .sorted { lhs, rhs in
+                let liveStates: Set<FootballMatchDisplayState> = [.live, .halftime, .extraTime, .penalties]
+                let liveA = liveStates.contains(lhs.displayState(now: displayNow))
+                let liveB = liveStates.contains(rhs.displayState(now: displayNow))
+                if liveA != liveB { return liveA }
+
+                if let a = lhs.kickoffAt, let b = rhs.kickoffAt, a != b { return a < b }
+                if lhs.kickoffAt != nil && rhs.kickoffAt == nil { return true }
+                if lhs.kickoffAt == nil && rhs.kickoffAt != nil { return false }
+
+                let orderA = leagueOrder[lhs.leagueSlug] ?? Int.max
+                let orderB = leagueOrder[rhs.leagueSlug] ?? Int.max
+                if orderA != orderB { return orderA < orderB }
+                return lhs.id < rhs.id
             }
-        }
     }
 
     private var liveMatches: [FootballLiveMatch] {
@@ -617,6 +624,14 @@ struct FootballLiveHomeView: View {
                             .buttonStyle(.plain)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .accessibilityIdentifier("football.home.staleHint")
+                        }
+
+                        if let lastUpdated = store.lastReceivedAt {
+                            Text("数据更新于 \(lastUpdated.formatted(date: .omitted, time: .shortened))")
+                                .font(.caption2)
+                                .foregroundStyle(STVTheme.tertiary)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                                .accessibilityIdentifier("football.home.lastUpdated")
                         }
 
                         if store.isLoading && store.matches.isEmpty {
