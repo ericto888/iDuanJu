@@ -612,7 +612,7 @@ final class FootballLiveStore: ObservableObject {
         }
 
         guard let result else {
-            print("[FootballLive][Store] refreshID=\\(refreshID) league=\\(leagueSlug) failed=\\(failure ?? "scoreboard response incomplete")")
+            print("[FootballLive][Store] refreshID=\(refreshID) league=\(leagueSlug) failed=\(failure ?? "scoreboard response incomplete")")
             failedLeagueSlugs.insert(leagueSlug)
             leagueFailureMessages[leagueSlug] = failure ?? "Scoreboard response incomplete"
             leagueRetryNotBefore[leagueSlug] = nil
@@ -683,7 +683,7 @@ final class FootballLiveStore: ObservableObject {
             return result.successfulDateKeys.contains(Self.utcDatePartitionKey(for: kickoff))
         }
         let previousByID = Dictionary(uniqueKeysWithValues: replacedPrevious.map { ($0.id, $0) })
-        let acceptedIDs = Set(accepted.map(\\.id))
+        let acceptedIDs = Set(accepted.map(\.id))
         let addedCount = accepted.filter { previousByID[$0.id] == nil }.count
         let updatedCount = accepted.filter { candidate in
             guard let old = previousByID[candidate.id] else { return false }
@@ -692,7 +692,7 @@ final class FootballLiveStore: ObservableObject {
                 old.elapsedSeconds != candidate.elapsedSeconds || old.displayClock != candidate.displayClock
         }.count
         let removedCount = replacedPrevious.filter { !acceptedIDs.contains($0.id) }.count
-        print("[FootballLive][Store] refreshID=\\(refreshID) league=\\(leagueSlug) dates=\\(result.successfulDateKeys.sorted().joined(separator: ",")) added=\\(addedCount) updated=\\(updatedCount) removed=\\(removedCount) total=\\(accepted.count)")
+        print("[FootballLive][Store] refreshID=\(refreshID) league=\(leagueSlug) dates=\(result.successfulDateKeys.sorted().joined(separator: ",")) added=\(addedCount) updated=\(updatedCount) removed=\(removedCount) total=\(accepted.count)")
         let merged = Self.mergingLeagueDatePartitions(
             accepted: accepted,
             current: matches,
