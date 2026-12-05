@@ -63,25 +63,56 @@ private actor ESPNScoreboardRequestCoalescer {
     typealias Outcome = (FootballLeagueScoreboardResult?, String?)
     private var tasks: [String: Task<Outcome, Never>] = [:]
     private var tokens: [String: UUID] = [:]
+    private var waiters: [String: Set<UUID>] = [:]
 
     func fetch(
         key: String,
         operation: @escaping @Sendable () async -> Outcome
     ) async -> Outcome {
-        if let running = tasks[key] {
-            return await running.value
+        let waiterID = UUID()
+        let token: UUID
+        let task: Task<Outcome, Never>
+        if let running = tasks[key], let existingToken = tokens[key] {
+            task = running
+            token = existingToken
+        } else {
+            let newToken = UUID()
+            let newTask = Task { await operation() }
+            tasks[key] = newTask
+            tokens[key] = newToken
+            task = newTask
+            token = newToken
         }
+        waiters[key, default: []].insert(waiterID)
 
-        let token = UUID()
-        let task = Task { await operation() }
-        tasks[key] = task
-        tokens[key] = token
-        let outcome = await task.value
-        if tokens[key] == token {
-            tasks[key] = nil
-            tokens[key] = nil
+        let outcome = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            Task {
+                await self.cancelWaiter(key: key, token: token, waiterID: waiterID)
+            }
         }
+        finishWaiter(key: key, token: token, waiterID: waiterID)
         return outcome
+    }
+
+    private func finishWaiter(key: String, token: UUID, waiterID: UUID) {
+        guard tokens[key] == token else { return }
+        waiters[key]?.remove(waiterID)
+        guard waiters[key]?.isEmpty == true else { return }
+        waiters[key] = nil
+        tasks[key] = nil
+        tokens[key] = nil
+    }
+
+    private func cancelWaiter(key: String, token: UUID, waiterID: UUID) {
+        guard tokens[key] == token else { return }
+        waiters[key]?.remove(waiterID)
+        guard waiters[key]?.isEmpty == true else { return }
+        tasks[key]?.cancel()
+        waiters[key] = nil
+        tasks[key] = nil
+        tokens[key] = nil
     }
 }
 
@@ -218,6 +249,8 @@ final class ESPNFootballService: Sendable {
                         let item = await Self.fetchLeague(provider: provider, index: slugIndex, slug: slug, date: date)
                         return (item.1, item.2)
                     }
+                    guard !Task.isCancelled else { return (slugIndex, nil, "cancelled") }
+
                     await onLeagueResult?(slug, outcome.0, outcome.1)
                     return (slugIndex, outcome.0, outcome.1)
                 }
@@ -242,6 +275,8 @@ final class ESPNFootballService: Sendable {
                             let item = await Self.fetchLeague(provider: provider, index: slugIndex, slug: slug, date: date)
                             return (item.1, item.2)
                         }
+                        guard !Task.isCancelled else { return (slugIndex, nil, "cancelled") }
+
                         await onLeagueResult?(slug, outcome.0, outcome.1)
                         return (slugIndex, outcome.0, outcome.1)
                     }
