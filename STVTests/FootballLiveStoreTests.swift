@@ -1256,15 +1256,15 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
                 .success([])
             }
             func fetchScoreboardResult(leagueSlug: String, date: Date?, refreshID: String) async throws -> FootballLeagueScoreboardResult {
-                await recorder.record("local|\\(refreshID)")
+                await recorder.record("local|\(refreshID)")
                 return .success([])
             }
             func fetchScoreboardResult(leagueSlug: String, utcDateKey: String) async throws -> FootballLeagueScoreboardResult {
-                await recorder.record("utc|\\(utcDateKey)|legacy")
+                await recorder.record("utc|\(utcDateKey)|legacy")
                 return .success([], successfulDateKeys: [utcDateKey])
             }
             func fetchScoreboardResult(leagueSlug: String, utcDateKey: String, refreshID: String) async throws -> FootballLeagueScoreboardResult {
-                await recorder.record("utc|\\(utcDateKey)|\\(refreshID)")
+                await recorder.record("utc|\(utcDateKey)|\(refreshID)")
                 return .success([], successfulDateKeys: [utcDateKey])
             }
         }
