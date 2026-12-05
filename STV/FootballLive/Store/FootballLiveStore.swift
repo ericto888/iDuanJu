@@ -678,7 +678,10 @@ final class FootballLiveStore: ObservableObject {
         } else {
             failedLeagueSlugs.insert(leagueSlug)
             leagueFailureMessages[leagueSlug] = result.failureMessage ?? failure ?? "部分 UTC 日期赛程刷新失败"
-            leagueRetryNotBefore[leagueSlug] = result.retryNotBefore
+            let dateDeadlines = datePartitionFailures
+                .filter { $0.key.hasPrefix("\(leagueSlug)|") }
+                .values.map(\.retryNotBefore)
+            leagueRetryNotBefore[leagueSlug] = dateDeadlines.max() ?? result.retryNotBefore
             clearSnapshotFailures(forLeagueSlug: leagueSlug, successfulDateKeys: result.successfulDateKeys)
         }
         updateFreshnessState()
