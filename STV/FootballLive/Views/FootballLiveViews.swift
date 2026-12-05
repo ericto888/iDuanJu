@@ -552,16 +552,16 @@ struct FootballLiveHomeView: View {
 
                         // 最近一次刷新失败且手里还有旧数据时明确告知，
                         // 否则失败是静默的，用户会以为“下拉也不更新”而只能重启 App。
-                        // 点击立即强制重试；后台退避轮询照常进行，成功后提示自动消失。
+                        // 点击重新获取全部选中联赛的 Scoreboard；纠偏请求仍只针对异常比赛。
                         if store.isStale {
                             Button {
-                                // 这是赛程分区失败后的专门重试入口；普通下拉刷新只更新直播单场数据。
+                                // 失败恢复同样走完整联赛 Scoreboard 主链路。
                                 Task { await store.load(leagueSlugs: selectedSlugs, date: queryDate, forceRefresh: true, userInitiated: true) }
                             } label: {
                                 HStack(spacing: 5) {
                                     Image(systemName: "wifi.exclamationmark")
                                         .font(.caption2.weight(.semibold))
-                                    Text("赛程数据加载失败，点击重试")
+                                    Text("部分比赛数据更新失败，点击重试")
                                         .font(.caption2)
                                 }
                                 .foregroundStyle(Color.red.opacity(0.7))
