@@ -235,6 +235,15 @@ final class FootballLiveStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testScheduledMatchDisplaysLiveAfterThirtySecondGracePeriod() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var match = makeMatch("kickoff-grace", state: .scheduled)
+        match.kickoffAt = now.addingTimeInterval(-29)
+        XCTAssertEqual(match.displayState(now: now), .scheduled)
+        XCTAssertEqual(match.displayState(now: now.addingTimeInterval(1)), .live)
+    }
+
+    @MainActor
     func testOverdueScheduledMatchPollsFasterThanScheduled() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         var overdue = makeMatch("overdue", state: .scheduled)
