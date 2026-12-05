@@ -83,7 +83,7 @@ final class FootballLiveScheduler {
                     }
                     let stateKey = "\(slug)|\(utcDateKey)"
                     let failed = failedDateKeys.contains(stateKey) ||
-                        (store.failedLeagueSlugsForScheduling.contains(slug) && failedDateKeys.isEmpty)
+                        (store.failedLeagueSlugsForScheduling.contains(slug) && !failedDateKeys.contains(where: { $0.hasPrefix("\(slug)|") }))
                     let serverDeadline = store.retryNotBefore(leagueSlug: slug, utcDateKey: utcDateKey)
                     let nextDue: Date
                     if failed {
