@@ -577,6 +577,22 @@ final class FootballLiveStore: ObservableObject {
             return
         }
 
+        for dateKey in result.successfulDateKeys where dateKey != "all" {
+            datePartitionFailures[Self.datePartitionStateKey(leagueSlug: leagueSlug, utcDateKey: dateKey)] = nil
+        }
+        for dateKey in result.failedDateKeys where dateKey != "all" {
+            let stateKey = Self.datePartitionStateKey(leagueSlug: leagueSlug, utcDateKey: dateKey)
+            let streak = (datePartitionFailures[stateKey]?.failureStreak ?? 0) + 1
+            datePartitionFailures[stateKey] = DatePartitionFailureState(
+                failureStreak: streak,
+                message: result.failureMessage ?? "UTC date \(dateKey) refresh incomplete",
+                retryNotBefore: max(Date().addingTimeInterval(Self.datePartitionBackoff(for: streak)), result.retryNotBefore ?? .distantPast)
+            )
+        }
+        if result.isComplete || result.successfulDateKeys.contains("all") {
+            datePartitionFailures = datePartitionFailures.filter { !$0.key.hasPrefix("\(leagueSlug)|") }
+        }
+
         let replacesWholeLeague = result.isComplete || result.successfulDateKeys.contains("all")
         guard replacesWholeLeague || !result.successfulDateKeys.isEmpty else {
             failedLeagueSlugs.insert(leagueSlug)
