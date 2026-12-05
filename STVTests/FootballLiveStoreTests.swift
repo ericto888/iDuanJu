@@ -339,7 +339,10 @@ final class FootballLiveStoreTests: XCTestCase {
 
     @MainActor
     func testCacheKeyAndRefreshIntervalsReflectMatchState() {
-        XCTAssertEqual(FootballLiveStore.makeCacheKey(slugs: ["esp.1", "eng.1", "eng.1"], date: nil), "eng.1,esp.1|all")
+        XCTAssertEqual(
+            FootballLiveStore.makeCacheKey(slugs: ["esp.1", "eng.1", "eng.1"], date: nil),
+            "eng.1,esp.1|all|tz=\(TimeZone.autoupdatingCurrent.identifier)"
+        )
         XCTAssertEqual(FootballLiveStore.cacheTTL(for: [makeMatch("live")]), 86_400)
         XCTAssertEqual(FootballLiveStore.cacheTTL(for: [makeMatch("scheduled", state: .scheduled)]), 86_400)
         XCTAssertEqual(FootballLiveScheduler.refreshInterval(for: [makeMatch("extra", state: .extraTime)]), 10)
