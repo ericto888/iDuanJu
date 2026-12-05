@@ -782,3 +782,7 @@
 - `03492a2435f371c52492af93134ae8230e2dbb4a` — 将旧缓存兼容测试改为从 JSON 中真正移除 `datePartitionFailures` 字段，验证历史 schema v1 文件没有新增字段时仍可解码，而不是仅验证该字段为 null。
 
 - `e3640582cf0665e8e87f8db605c1af9877147ce9` — 增加 Store 级回归测试源码：首次整批 Provider 网络异常且没有返回日期结果时，确认所选设备本地日覆盖的每个 UTC 日期分区都会建立失败 streak，供 Scheduler 独立退避。
+
+**日期失败归属再收敛：**
+- `c45e7a27b2a2485d7aa72be18b49c1a7613289f7` — 将 Provider 返回的 `failedDateKeys=["all"]` 或不完整结果但失败日期集合为空的情况，统一展开为当前设备本地日期覆盖的 UTC 分区，并扣除同一结果中已确认成功的日期；避免空失败集合被误判成无日期失败。
+- `7093111285dee8277f96feee5a3d7e8ad357964b` — 增加 unpartitioned incomplete、部分成功和完整成功三种日期展开回归测试源码。
