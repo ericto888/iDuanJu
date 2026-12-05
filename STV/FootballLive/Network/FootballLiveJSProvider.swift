@@ -57,10 +57,13 @@ enum FootballLiveJSProvider {
             ]
         }
         do {
-            let raw = try await PluginRuntime.call(pluginID, "localizeTeams", [
-                "protocol": protocolVersion,
-                "teams": payload
-            ])
+            let raw = try await PluginRuntime.call(
+                pluginID,
+                "localizeTeams",
+                ["protocol": protocolVersion, "teams": payload],
+                timeout: 2,
+                countWatchdog: false
+            )
             let object = raw as? [String: Any] ?? [:]
             let localized = object["teams"] as? [[String: Any]] ?? []
             var byID: [String: String] = [:]
