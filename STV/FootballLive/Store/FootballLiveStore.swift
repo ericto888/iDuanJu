@@ -228,10 +228,10 @@ final class FootballLiveStore: ObservableObject {
                 Self.utcDatePartitionKey(for: $0)
             })
         }
-        return datePartitionFailures.filter { key, _ in
-            guard key.hasPrefix(prefix) else { return false }
+        return datePartitionFailures.filter { entry in
+            guard entry.key.hasPrefix(prefix) else { return false }
             guard let selectedDateKeys else { return true }
-            return selectedDateKeys.contains(String(key.dropFirst(prefix.count)))
+            return selectedDateKeys.contains(String(entry.key.dropFirst(prefix.count)))
         }
     }
 
