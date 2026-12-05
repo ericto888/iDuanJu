@@ -74,7 +74,7 @@ final class FootballLiveScheduler {
             await store.refreshLiveMatches(leagueSlugs: slugs)
             var states: [String: LeagueScheduleState] = [:]
             let initialNow = Date()
-            let utcDateKeys = Self.utcDateKeysCoveringLocalDate(selectedDate ?? initialNow)
+            let utcDateKeys = Self.utcDateKeysCoveringLocalDate(selectedDate ?? Self.utcEncodedLocalDate(initialNow))
             let failedDateKeys = store.failedDatePartitionsForScheduling(leagueSlugs: slugs)
             for slug in slugs {
                 for utcDateKey in utcDateKeys {
@@ -178,15 +178,27 @@ final class FootballLiveScheduler {
         }
     }
 
+    private static func utcEncodedLocalDate(_ date: Date, timeZone: TimeZone = .autoupdatingCurrent) -> Date {
+        var localCalendar = Calendar(identifier: .gregorian)
+        localCalendar.timeZone = timeZone
+        let components = localCalendar.dateComponents([.year, .month, .day], from: date)
+        var utcCalendar = Calendar(identifier: .gregorian)
+        utcCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return utcCalendar.date(from: components) ?? date
+    }
+
     /// UTC partitions intersecting one device-local calendar day. Calendar arithmetic,
     /// rather than adding 86,400 seconds, preserves 23/25-hour DST days.
     static func utcDateKeysCoveringLocalDate(_ date: Date, timeZone: TimeZone = .autoupdatingCurrent) -> [String] {
         var localCalendar = Calendar(identifier: .gregorian)
         localCalendar.timeZone = timeZone
-        let start = localCalendar.startOfDay(for: date)
-        guard let end = localCalendar.date(byAdding: .day, value: 1, to: start) else { return [] }
         var utcCalendar = Calendar(identifier: .gregorian)
         utcCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        // The home view passes its selected local calendar date encoded at UTC midnight.
+        // Decode those Y/M/D components in the device timezone, matching the Provider.
+        let localDateComponents = utcCalendar.dateComponents([.year, .month, .day], from: date)
+        guard let start = localCalendar.date(from: localDateComponents),
+              let end = localCalendar.date(byAdding: .day, value: 1, to: start) else { return [] }
         var cursor = utcCalendar.startOfDay(for: start)
         var keys: [String] = []
         while cursor < end {
