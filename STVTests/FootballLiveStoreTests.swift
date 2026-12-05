@@ -1107,7 +1107,8 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
             let partialMatch: FootballLiveMatch
 
             func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] {
-                try await fetchScoreboardResult(leagueSlug: leagueSlug, date: date).matches
+                let result = try await fetchScoreboardResult(leagueSlug: leagueSlug, date: date)
+                return result.matches
             }
 
             func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult {
