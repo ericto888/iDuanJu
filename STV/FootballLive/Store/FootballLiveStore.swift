@@ -283,7 +283,7 @@ final class FootballLiveStore: ObservableObject {
         isLoading = true
         lastError = nil
         let service = self.service
-        refreshTask = Task { [weak self] in
+        let task = Task { [weak self] in
             do {
                 let fetched = try await service.fetchScoreboards(
                     leagueSlugs: slugs,
@@ -301,15 +301,9 @@ final class FootballLiveStore: ObservableObject {
                 )
                 try Task.checkCancellation()
                 guard let self, self.generation == requestGeneration, self.activeCacheKey == key else { return }
-                // Only complete league partitions are replaced. Failed leagues retain
-                // their last confirmed matches and keep the overall snapshot marked stale.
-                self.apply(
-                    fetched.matches,
-                    source: .batch,
-                    revisionsAtRequestStart: matchRevisionsAtRequestStart,
-                    successfulLeagueSlugs: fetched.successfulLeagueSlugs,
-                    failedLeagueSlugs: fetched.failedLeagueSlugs
-                )
+                // Each league callback has already applied its complete or successful
+                // UTC-date partitions. Do not re-apply the aggregate batch here: doing so
+                // would reintroduce old fixtures from a failed date into a successful date.
                 let now = Date()
                 self.lastReceivedAt = now
                 self.failedLeagueSlugs = fetched.failedLeagueSlugs
@@ -337,7 +331,8 @@ final class FootballLiveStore: ObservableObject {
                 await self.cache.write(matches: self.matches, providerID: self.providerID, cacheKey: key, ttl: 0, now: Date())
             }
         }
-        await refreshTask?.value
+        refreshTask = task
+        await task.value
     }
 
     /// Refresh due league partitions without changing the active all-league query.
