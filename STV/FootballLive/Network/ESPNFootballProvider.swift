@@ -427,23 +427,28 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         return values
     }
 
-    /// 把“本地日历日编码成 UTC 零点”的查询日期展开为覆盖该本地日的 UTC 日期。
-    /// 通常 1–2 天（如 UTC+8 的本地日横跨两个 UTC 日），避免每次都固定多查一天。
+    /// The input is a local calendar date encoded as UTC midnight by the home view.
+    /// Rebuild that calendar date at local midnight, then enumerate every UTC date
+    /// touched by the exact local-day interval. Calendar arithmetic (not +86,400s)
+    /// preserves 23/25-hour days when the device timezone enters or leaves DST.
     private static func utcDaysCovering(localDate date: Date) -> [Date] {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let timeZone = TimeZone.autoupdatingCurrent
-        // 本地日区间 = [date - 时区偏移, +24h]。DST 切换日两端偏移可能不同，取并集。
-        let offsetStart = timeZone.secondsFromGMT(for: date)
-        let offsetEnd = timeZone.secondsFromGMT(for: date.addingTimeInterval(86_400))
-        let start = date.addingTimeInterval(-Double(max(offsetStart, offsetEnd)))
-        let end = date.addingTimeInterval(86_400 - 1 - Double(min(offsetStart, offsetEnd)))
-        let first = calendar.startOfDay(for: start)
-        let last = calendar.startOfDay(for: end)
+        var utcCalendar = Calendar(identifier: .gregorian)
+        utcCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        var localCalendar = Calendar(identifier: .gregorian)
+        localCalendar.timeZone = TimeZone.autoupdatingCurrent
+        let components = utcCalendar.dateComponents([.year, .month, .day], from: date)
+        guard let localStart = localCalendar.date(from: components),
+              let localNextStart = localCalendar.date(byAdding: .day, value: 1, to: localStart) else {
+            return [utcCalendar.startOfDay(for: date)]
+        }
+
+        let first = utcCalendar.startOfDay(for: localStart)
+        let last = utcCalendar.startOfDay(for: localNextStart.addingTimeInterval(-1))
         var days = [first]
         var day = first
         while day < last, days.count < 3 {
-            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            guard let next = utcCalendar.date(byAdding: .day, value: 1, to: day) else { break }
             days.append(next)
             day = next
         }
