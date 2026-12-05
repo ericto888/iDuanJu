@@ -447,17 +447,24 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
         var responseMetadata: [ESPNResponseMetadata] = []
         var successfulDateKeys = Set<String>()
         var failedDateKeys = Set<String>()
+        var failureMessagesByDateKey: [String: String] = [:]
+        var retryNotBeforeByDateKey: [String: Date] = [:]
         for (index, data, failure, retryAt, metadata) in batches {
             let dateKey = Self.scoreboardDateKey(queryDates[index])
-            if let retryAt { retryDates.append(retryAt) }
+            if let retryAt {
+                retryDates.append(retryAt)
+                retryNotBeforeByDateKey[dateKey] = retryAt
+            }
             if let metadata { responseMetadata.append(metadata) }
             if let failure {
                 failedDateKeys.insert(dateKey)
+                failureMessagesByDateKey[dateKey] = failure
                 failures.append("UTC date \(queryDates[index].map { ISO8601DateFormatter().string(from: $0) } ?? "unspecified"): \(failure)")
                 continue
             }
             guard let data else {
                 failedDateKeys.insert(dateKey)
+                failureMessagesByDateKey[dateKey] = "UTC date response missing"
                 failures.append("UTC date response missing")
                 continue
             }
@@ -474,6 +481,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
                 }
                 if !diagnostics.incompleteEventIDs.isEmpty {
                     failedDateKeys.insert(dateKey)
+                    failureMessagesByDateKey[dateKey] = "Mapped \(mapped.count) matches; \(diagnostics.incompleteEventIDs.count) fixture-shaped events incomplete"
                     await invalidateConditionalResponse(host: metadata?.host) { host in
                         try Self.makeRequest(host: host, leagueSlug: leagueSlug, date: queryDates[index])
                     }
@@ -492,6 +500,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
                 }
             } catch {
                 failedDateKeys.insert(dateKey)
+                failureMessagesByDateKey[dateKey] = "JSON decode failed: \(error)"
                 await invalidateConditionalResponse(host: metadata?.host) { host in
                     try Self.makeRequest(host: host, leagueSlug: leagueSlug, date: queryDates[index])
                 }
@@ -507,7 +516,9 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
                 retryNotBefore: retryDates.max(),
                 responseMetadata: responseMetadata,
                 successfulDateKeys: successfulDateKeys,
-                failedDateKeys: failedDateKeys
+                failedDateKeys: failedDateKeys,
+                failureMessagesByDateKey: failureMessagesByDateKey,
+                retryNotBeforeByDateKey: retryNotBeforeByDateKey
             )
         }
         return .success(matches, responseMetadata: responseMetadata, successfulDateKeys: successfulDateKeys)
