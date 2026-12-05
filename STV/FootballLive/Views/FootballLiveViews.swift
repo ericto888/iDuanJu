@@ -351,7 +351,7 @@ struct FootballLiveHomeView: View {
                 id: "live",
                 title: liveMatches.contains(where: { $0.isAwaitingUpstreamConfirmation(now: displayNow) })
                     ? "直播中 / 等待数据" : "正在直播",
-                isLive: true,
+                isLive: liveMatches.contains { !$0.isAwaitingUpstreamConfirmation(now: displayNow) },
                 matches: liveMatches
             ),
             FootballMatchSection(id: "upcoming", title: "即将开始", isLive: false, matches: upcomingMatches),
@@ -1278,7 +1278,7 @@ struct FootballMatchCard: View {
         }
         .overlay {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(isLive ? Color.red.opacity(0.24) : STVTheme.cardBorder, lineWidth: 1)
+                .strokeBorder(isAwaitingData ? Color.orange.opacity(0.28) : (isLive ? Color.red.opacity(0.24) : STVTheme.cardBorder), lineWidth: 1)
         }
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .accessibilityElement(children: .combine)
