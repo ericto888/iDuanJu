@@ -478,7 +478,7 @@
 ### 第三轮：Phase 1 新鲜度与 Service 去重基础
 
 1. `EventRefreshState` 增加 `lastObservedAt`、`lastChangedAt`、`lastSource`；Scoreboard 内容不变时只推进观测时间，只有状态/比分/period/clock 有意义变化时才推进变更时间。Snapshot 成功也单独记录观测来源与时间。
-2. Scoreboard 映射使用 HTTP 响应接收时间作为 `receivedAt`，仅将 `Last-Modified` 写入 `sourceUpdatedAt`；HTTP `Date` 保留在响应元数据中，不误当成上游内容更新时间。
+2. Scoreboard 与单场 Snapshot 均使用 HTTP 响应接收时间作为 `receivedAt`，仅将 `Last-Modified` 写入 `sourceUpdatedAt`；HTTP `Date` 保留在响应元数据中，不误当成上游内容更新时间。
 3. Provider 增加 ETag / Last-Modified 条件请求；收到 304 时复用对应 URL 的最近成功响应体，并刷新观测元数据。若 JSON 解码失败或事件结构不完整，会主动使该 URL 的条件缓存失效，避免反复复用坏响应。当前条件响应体缓存为进程内、有 128 项上限；尚未持久化原始响应体，冷启动首次请求仍走 200。
 4. Service 增加按 service 实例、联赛和日期键控的 in-flight 请求合并，重叠请求共享同一结果；各调用方仍分别收到自己的联赛回调。
 5. 新增 Service 重叠请求合并回归测试源码。
