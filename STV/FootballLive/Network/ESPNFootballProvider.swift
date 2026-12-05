@@ -246,14 +246,18 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
     /// All ESPN endpoints share one process-wide request budget, including scoreboard,
     /// single-event snapshots, summaries and league-directory lookups.
     private func performRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        // Wait for the global rate budget before occupying one of the three scarce
+        // in-flight permits. Otherwise a request can hold a permit while sleeping for
+        // its next token and block a ready scoreboard/detail request behind it.
         try await Self.requestLimiter.waitForRateLimit()
+        try await Self.requestLimiter.waitForRequestBudget()
+        try Task.checkCancellation()
         try await Self.requestLimiter.acquire()
         if Task.isCancelled {
             await Self.requestLimiter.release()
             throw CancellationError()
         }
         do {
-            try await Self.requestLimiter.waitForRequestBudget()
             let response = try await session.data(for: request)
             // Close the permit hand-off race: persist a 429 deadline before releasing
             // the occupied slot to the next queued ESPN request.
