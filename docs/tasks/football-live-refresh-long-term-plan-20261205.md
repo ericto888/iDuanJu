@@ -779,3 +779,5 @@
 **验证状态不变：** 本轮仍未运行 XCTest、Swift 编译、模拟器、IPA 或 GitHub Actions。以上均为代码静态修改和审查结果，不代表构建通过。
 
 - `03492a2435f371c52492af93134ae8230e2dbb4a` — 将旧缓存兼容测试改为从 JSON 中真正移除 `datePartitionFailures` 字段，验证历史 schema v1 文件没有新增字段时仍可解码，而不是仅验证该字段为 null。
+
+- `e3640582cf0665e8e87f8db605c1af9877147ce9` — 增加 Store 级回归测试源码：首次整批 Provider 网络异常且没有返回日期结果时，确认所选设备本地日覆盖的每个 UTC 日期分区都会建立失败 streak，供 Scheduler 独立退避。
