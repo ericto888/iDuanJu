@@ -1243,6 +1243,33 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
     }
 
 
+    func testFootballLiveCachePersistsDatePartitionRetryState() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FootballLiveCacheTests-\(UUID().uuidString)", isDirectory: true)
+        let cache = FootballLiveCache(directory: directory)
+        let now = Date()
+        let key = "eng.1|20261205"
+        let failure = FootballLiveDatePartitionFailureSnapshot(
+            failureStreak: 2,
+            message: "temporary network failure",
+            retryNotBefore: now.addingTimeInterval(60)
+        )
+
+        await cache.write(
+            matches: [], providerID: "espn", cacheKey: "eng.1|20261205|tz=UTC",
+            ttl: 0, datePartitionFailures: [key: failure], now: now
+        )
+        let restored = await cache.read(
+            providerID: "espn", cacheKey: "eng.1|20261205|tz=UTC",
+            now: now.addingTimeInterval(1)
+        )
+
+        XCTAssertEqual(restored?.datePartitionFailures[key]?.failureStreak, 2)
+        XCTAssertEqual(restored?.datePartitionFailures[key]?.message, "temporary network failure")
+        XCTAssertEqual(restored?.datePartitionFailures[key]?.retryNotBefore, failure.retryNotBefore)
+        await cache.removeAll()
+    }
+
     func testServiceFetchesExactlyOneUTCDatePartitionAndPropagatesRefreshID() async throws {
         actor RequestRecorder {
             private var calls: [String] = []
