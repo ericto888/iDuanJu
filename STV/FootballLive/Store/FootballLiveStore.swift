@@ -218,12 +218,30 @@ final class FootballLiveStore: ObservableObject {
         }
     }
 
+    private func datePartitionFailures(
+        for leagueSlug: String,
+        localDate: Date?
+    ) -> [String: DatePartitionFailureState] {
+        let prefix = "\(leagueSlug)|"
+        let selectedDateKeys = localDate.map {
+            Set(ESPNFootballProvider.utcDaysCovering(localDate: $0).map {
+                Self.utcDatePartitionKey(for: $0)
+            })
+        }
+        return datePartitionFailures.filter { key, _ in
+            guard key.hasPrefix(prefix) else { return false }
+            guard let selectedDateKeys else { return true }
+            return selectedDateKeys.contains(String(key.dropFirst(prefix.count)))
+        }
+    }
+
     private func mergeDatePartitionFailuresIntoLeagueSummary(
         leagueSlugs: [String],
-        fetchedFailedLeagueSlugs: Set<String>
+        fetchedFailedLeagueSlugs: Set<String>,
+        date: Date?
     ) {
         for slug in leagueSlugs {
-            let failures = datePartitionFailures.filter { $0.key.hasPrefix("\(slug)|") }
+            let failures = datePartitionFailures(for: slug, localDate: date)
             if failures.isEmpty {
                 if !fetchedFailedLeagueSlugs.contains(slug) {
                     failedLeagueSlugs.remove(slug)
@@ -480,7 +498,8 @@ final class FootballLiveStore: ObservableObject {
                 self.leagueRetryNotBefore = self.leagueRetryNotBefore.filter { fetched.failedLeagueSlugs.contains($0.key) }
                 self.mergeDatePartitionFailuresIntoLeagueSummary(
                     leagueSlugs: slugs,
-                    fetchedFailedLeagueSlugs: fetched.failedLeagueSlugs
+                    fetchedFailedLeagueSlugs: fetched.failedLeagueSlugs,
+                    date: date
                 )
                 self.updateFreshnessState()
                 self.lastError = fetched.failureMessages.isEmpty ? nil : fetched.failureMessages
@@ -577,7 +596,8 @@ final class FootballLiveStore: ObservableObject {
             leagueRetryNotBefore = leagueRetryNotBefore.filter { failedLeagueSlugs.contains($0.key) }
             mergeDatePartitionFailuresIntoLeagueSummary(
                 leagueSlugs: due,
-                fetchedFailedLeagueSlugs: fetched.failedLeagueSlugs
+                fetchedFailedLeagueSlugs: fetched.failedLeagueSlugs,
+                date: date
             )
             updateFreshnessState()
             let partitionError = leagueFailureMessages
