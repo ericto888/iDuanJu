@@ -710,7 +710,11 @@ final class FootballLiveStore: ObservableObject {
             if let previousMatch,
                let updatedMatch = matches.first(where: { $0.leagueSlug == leagueSlug && $0.providerEventID == snapshot.providerEventID }),
                Self.hasMeaningfulProgress(from: previousMatch, to: updatedMatch) {
-                lastMeaningfulChangeAt[updatedMatch.id] = snapshot.receivedAt
+                var state = eventRefreshStates[updatedMatch.id] ?? EventRefreshState()
+                state.lastMeaningfulChangeAt = snapshot.receivedAt
+                state.failureStreak = 0
+                state.nextDueAt = snapshot.receivedAt.addingTimeInterval(120)
+                eventRefreshStates[updatedMatch.id] = state
             }
 
             // Keep every subscriber (home cards, match detail and player) on the same freshness
