@@ -420,3 +420,31 @@
 - **当前重点应从“增加刷新”转为“把状态、失败、新鲜度、预算做对”。**
 - 先修 P0 编译与 P1 失败状态，再补 Phase 1/4 的新鲜度与可观测性，最后按真机数据决定 Snapshot 权重。
 - 不建议在测试无法编译、失败状态不可清理的情况下继续扩展刷新策略。
+
+
+## 18. 实施记录（2026-12-05）
+
+### 第一轮：Phase 0 / P1 状态正确性
+
+实施分支：`fix/espn-live-refresh-partial-results`
+
+本轮代码基准：`4fa9463e24d3e201ac658c6b280097574e6c6df4`
+
+已完成的源码修改：
+
+1. 修复 `STVTests/FootballLiveMapperTests.swift` 中四处 `FootballLiveStore.isStale` 调用，补齐 `periodNumber:`，使测试调用与当前生产接口签名一致。
+2. 将 `scheduleStale` 与 `liveSnapshotStale` 拆分为独立发布状态；保留 `isStale` 作为兼容聚合值，避免一次性破坏现有 UI 调用。
+3. 统一通过 `updateFreshnessState()` 派生聚合状态，覆盖查询切换、缓存恢复、联赛分区刷新、单场纠偏和内存快照激活路径。
+4. 完整成功的联赛 Scoreboard 按联赛作用域清除该联赛全部 Snapshot 失败 key；单场 Snapshot 成功仍只清除当前 event。
+5. 缓存 TTL 改为依据 `scheduleStale` 决定，单场纠偏失败不再单独把仍有效的联赛赛程缓存 TTL 压为 0。
+6. 增加联赛作用域 Snapshot 失败清理的回归测试源码。
+7. 删除已无调用的 `lastScheduledCorrectionAt`。
+
+尚未完成/验收限制：
+
+- 本轮未运行 XCTest、Xcode 编译、模拟器、IPA 或 GitHub Actions；测试 target 是否已可编译仍待后续获准验证，不能标记为测试通过。
+- Event 失败状态目前仍未完全升级为方案中的 `EventRefreshState`，失败次数、独立 `nextDueAt` 和过期策略仍待实现。
+- `isStale` 已拆分为两个失败作用域，但完整的内容新鲜度（`lastObservedAt / lastChangedAt / sourceUpdatedAt`）尚未完成。
+- 全局令牌桶、确定性抖动、per-league in-flight 去重、条件请求和 304 仍待实施。
+
+下一步严格按本方案推进：先完成 Phase 0/P1 的静态复核和失败状态完整性，再实施 Phase 1 新鲜度模型与 Phase 2 全局请求预算 / Event Scheduler。验收标准仍以第 14 节验收矩阵为准，不降低目标。
