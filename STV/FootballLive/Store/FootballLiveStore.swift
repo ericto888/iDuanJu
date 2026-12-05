@@ -687,7 +687,10 @@ final class FootballLiveStore: ObservableObject {
                 let old = datePartitionFailures[requestKey]?.failureStreak ?? 0
                 let streak = old + 1
                 let delay = Self.datePartitionBackoff(for: streak)
-                let retryAt = max(Date().addingTimeInterval(delay), result.retryNotBefore ?? .distantPast)
+                let retryAt = max(
+                    Date().addingTimeInterval(delay),
+                    result.retryNotBeforeByDateKey[utcDateKey] ?? result.retryNotBefore ?? .distantPast
+                )
                 datePartitionFailures[requestKey] = DatePartitionFailureState(
                     failureStreak: streak,
                     message: result.failureMessagesByDateKey[utcDateKey] ?? result.failureMessage ?? "UTC date \(utcDateKey) refresh incomplete",
