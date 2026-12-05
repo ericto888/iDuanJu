@@ -469,7 +469,7 @@ final class FootballLiveStore: ObservableObject {
             if generation == requestGeneration, activeCacheKey == key, datePartitionRefreshCount == 0 {
                 // Multiple due UTC dates may refresh concurrently; only the final waiter
                 // clears the shared loading state for this generation.
-                isLoading = false
+
             }
         }
         datePartitionRefreshCount += 1
@@ -493,7 +493,7 @@ final class FootballLiveStore: ObservableObject {
                 leagueFailureMessages[leagueSlug] = leagueFailures.values.map(\.message).sorted().joined(separator: "; ")
                 leagueRetryNotBefore[leagueSlug] = leagueFailures.values.map(\.retryNotBefore).max()
                 updateFreshnessState()
-                isLoading = false
+
                 lastError = leagueFailureMessages[leagueSlug]
                 let failedAt = Date()
                 storeMemorySnapshot(matches, key: key, savedAt: failedAt, failedLeagueSlugs: failedLeagueSlugs, retryNotBeforeByLeague: leagueRetryNotBefore)
@@ -529,14 +529,14 @@ final class FootballLiveStore: ObservableObject {
             clearSnapshotFailures(forLeagueSlug: leagueSlug, successfulDateKeys: [utcDateKey])
             updateFreshnessState()
             lastReceivedAt = Date()
-            isLoading = false
+
             lastError = failedLeagueSlugs.isEmpty ? nil : leagueFailureMessages.values.sorted().joined(separator: "; ")
             storeMemorySnapshot(matches, key: key, savedAt: Date(), failedLeagueSlugs: failedLeagueSlugs, retryNotBeforeByLeague: leagueRetryNotBefore)
             await cache.write(matches: matches, providerID: providerID, cacheKey: key,
                               ttl: scheduleStale ? 0 : Self.cacheTTL(for: matches), now: Date())
         } catch is CancellationError {
             guard generation == requestGeneration, activeCacheKey == key else { return }
-            isLoading = false
+
         } catch {
             guard generation == requestGeneration, activeCacheKey == key else { return }
             let old = datePartitionFailures[requestKey]?.failureStreak ?? 0
@@ -550,7 +550,7 @@ final class FootballLiveStore: ObservableObject {
             leagueFailureMessages[leagueSlug] = leagueFailures.values.map(\.message).sorted().joined(separator: "; ")
             leagueRetryNotBefore[leagueSlug] = leagueFailures.values.map(\.retryNotBefore).max()
             updateFreshnessState()
-            isLoading = false
+
             lastError = leagueFailureMessages[leagueSlug]
             let failedAt = Date()
             storeMemorySnapshot(matches, key: key, savedAt: failedAt, failedLeagueSlugs: failedLeagueSlugs, retryNotBeforeByLeague: leagueRetryNotBefore)
