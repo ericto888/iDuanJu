@@ -935,7 +935,7 @@ final class FootballLiveStore: ObservableObject {
         }
 
         let remainingDateFailures = failures(forLeagueSlug: leagueSlug, localDate: date)
-        let hasUnpartitionedFailure = date == nil && result.failedDateKeys.contains("all")
+        let hasUnpartitionedFailure = date == nil && !result.isComplete && (result.failedDateKeys.contains("all") || result.failedDateKeys.isEmpty)
         if remainingDateFailures.isEmpty && !hasUnpartitionedFailure {
             failedLeagueSlugs.remove(leagueSlug)
             leagueFailureMessages[leagueSlug] = nil
