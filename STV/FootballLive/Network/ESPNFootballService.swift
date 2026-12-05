@@ -422,7 +422,6 @@ final class ESPNFootballService: Sendable {
             )
         }
         let reasons = [first.failureMessage, second.failureMessage].compactMap { $0 }
-        let retryAt = [first.retryNotBefore, second.retryNotBefore].compactMap { $0 }.max()
         var failureMessagesByDateKey = first.failureMessagesByDateKey
         for (dateKey, message) in second.failureMessagesByDateKey {
             failureMessagesByDateKey[dateKey] = message
@@ -430,6 +429,19 @@ final class ESPNFootballService: Sendable {
         var retryNotBeforeByDateKey = first.retryNotBeforeByDateKey
         for (dateKey, deadline) in second.retryNotBeforeByDateKey {
             retryNotBeforeByDateKey[dateKey] = max(retryNotBeforeByDateKey[dateKey] ?? .distantPast, deadline)
+        }
+        // Legacy/custom providers may expose only one aggregate Retry-After. Associate
+        // it with that attempt's failed date keys before merging, so a recovered date
+        // cannot impose its cooldown on a different date that remains failed.
+        if let deadline = first.retryNotBefore {
+            for dateKey in first.failedDateKeys where dateKey != "all" {
+                retryNotBeforeByDateKey[dateKey] = max(retryNotBeforeByDateKey[dateKey] ?? .distantPast, deadline)
+            }
+        }
+        if let deadline = second.retryNotBefore {
+            for dateKey in second.failedDateKeys where dateKey != "all" {
+                retryNotBeforeByDateKey[dateKey] = max(retryNotBeforeByDateKey[dateKey] ?? .distantPast, deadline)
+            }
         }
         for dateKey in successfulDateKeys {
             failureMessagesByDateKey[dateKey] = nil
@@ -439,6 +451,9 @@ final class ESPNFootballService: Sendable {
             failureMessagesByDateKey = failureMessagesByDateKey.filter { failedDateKeys.contains($0.key) }
             retryNotBeforeByDateKey = retryNotBeforeByDateKey.filter { failedDateKeys.contains($0.key) }
         }
+        let retryAt = failedDateKeys.contains("all")
+            ? [first.retryNotBefore, second.retryNotBefore].compactMap { $0 }.max()
+            : retryNotBeforeByDateKey.values.max()
         return .incomplete(
             matches,
             reason: reasons.joined(separator: "; "),
