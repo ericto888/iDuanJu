@@ -840,11 +840,11 @@ final class FootballLiveStore: ObservableObject {
                 retryNotBefore: max(Date().addingTimeInterval(Self.datePartitionBackoff(for: streak)), result.retryNotBefore ?? .distantPast)
             )
         }
-        if result.isComplete || result.successfulDateKeys.contains("all") {
+        if result.successfulDateKeys.contains("all") {
             datePartitionFailures = datePartitionFailures.filter { !$0.key.hasPrefix("\(leagueSlug)|") }
         }
 
-        let replacesWholeLeague = result.isComplete || result.successfulDateKeys.contains("all")
+        let replacesWholeLeague = result.successfulDateKeys.contains("all")
         guard replacesWholeLeague || !result.successfulDateKeys.isEmpty else {
             failedLeagueSlugs.insert(leagueSlug)
             leagueFailureMessages[leagueSlug] = result.failureMessage ?? failure ?? "Scoreboard response incomplete"
