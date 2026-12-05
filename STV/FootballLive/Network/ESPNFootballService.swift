@@ -257,7 +257,7 @@ final class ESPNFootballService: Sendable {
                 nextIndex += 1
                 group.addTask {
                     let slug = slugs[slugIndex]
-                    let key = "\(scopeID)|\(refreshID)|\(slug)|\(dateKey)"
+                    let key = "\(scopeID)|\(slug)|\(dateKey)"
                     let outcome = await coalescer.fetch(key: key) {
                         let item = await Self.fetchLeague(provider: provider, index: slugIndex, slug: slug, date: date, refreshID: refreshID)
                         return (item.1, item.2)
@@ -416,7 +416,7 @@ final class ESPNFootballService: Sendable {
                 userInfo: [NSLocalizedDescriptionKey: "Provider does not support independent UTC date partitions"]
             )
         }
-        let key = "\(requestScopeID)|\(refreshID)|\(leagueSlug)|utc:\(utcDateKey)"
+        let key = "\(requestScopeID)|\(leagueSlug)|utc:\(utcDateKey)"
         let outcome = await inFlightScoreboards.fetch(key: key) {
             do {
                 if let traceable = partitionProvider as? FootballLiveTraceableScoreboardProviding {
