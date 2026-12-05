@@ -3,6 +3,13 @@ import Foundation
 private actor ESPNRequestLimiter {
     private let limit: Int
     private let retryDeadlineKey = "football.live.espn.retryNotBefore"
+    private let maximumRequestsPerMinute = 24.0
+    private let minimumRequestsPerMinute = 6.0
+    private let burstCapacity = 4.0
+    private var requestsPerMinute = 24.0
+    private var budgetTokens = 4.0
+    private var lastBudgetRefillAt = Date()
+    private var lastRateLimitAt: Date?
     private var blockedUntil: Date?
     private var activeRequests = 0
     private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -17,7 +24,48 @@ private actor ESPNRequestLimiter {
     func deferRequests(until date: Date) {
         if let current = blockedUntil, current >= date { return }
         blockedUntil = date
+        lastRateLimitAt = Date()
+        requestsPerMinute = max(minimumRequestsPerMinute, requestsPerMinute * 0.5)
+        budgetTokens = min(budgetTokens, 1)
         UserDefaults.standard.set(date, forKey: retryDeadlineKey)
+    }
+
+    /// A process-wide token bucket bounds all ESPN endpoints, not only scoreboard tasks.
+    /// The small burst accommodates a cold-start league batch; sustained traffic is capped
+    /// at 24 requests/minute and automatically reduced after HTTP 429.
+    func waitForRequestBudget() async throws {
+        while true {
+            try Task.checkCancellation()
+            let now = Date()
+            if let deadline = blockedUntil, deadline > now {
+                let delay = min(max(0, deadline.timeIntervalSince(now)), Double(UInt64.max / 1_000_000_000))
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                continue
+            }
+            if blockedUntil != nil, (blockedUntil ?? .distantPast) <= now {
+                blockedUntil = nil
+                UserDefaults.standard.removeObject(forKey: retryDeadlineKey)
+            }
+
+            let elapsed = max(0, now.timeIntervalSince(lastBudgetRefillAt))
+            if let lastRateLimitAt, now.timeIntervalSince(lastRateLimitAt) >= 60 {
+                requestsPerMinute = min(maximumRequestsPerMinute, requestsPerMinute + elapsed / 60 * 2)
+            }
+            budgetTokens = min(
+                burstCapacity,
+                budgetTokens + elapsed * requestsPerMinute / 60
+            )
+            lastBudgetRefillAt = now
+
+            if budgetTokens >= 1 {
+                budgetTokens -= 1
+                return
+            }
+
+            let secondsUntilToken = (1 - budgetTokens) / max(0.01, requestsPerMinute / 60)
+            let safeDelay = min(max(0.05, secondsUntilToken), Double(UInt64.max / 1_000_000_000))
+            try await Task.sleep(nanoseconds: UInt64(safeDelay * 1_000_000_000))
+        }
     }
 
     func waitForRateLimit() async throws {
@@ -125,6 +173,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
             throw CancellationError()
         }
         do {
+            try await Self.requestLimiter.waitForRequestBudget()
             let response = try await session.data(for: request)
             // Close the permit hand-off race: persist a 429 deadline before releasing
             // the occupied slot to the next queued ESPN request.
