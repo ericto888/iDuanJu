@@ -633,3 +633,32 @@
 - 随后完成统一 refreshID 和请求耗时/缓存命中/响应大小/结果变化诊断。
 
 **验证边界：** 本轮只完成源码修改与文本级静态检查；未运行 XCTest、Swift 编译、模拟器、IPA 或 GitHub Actions。不得将该入口描述为已编译或已运行验证。
+
+### 第十一轮：Store 与 Scheduler 接入 UTC 日期级刷新
+
+**提交：**
+- `b1c5bf5064dc599fc1797ade7dafd2fe8d0d0583` — Store 增加 `leagueSlug + UTC dateKey` 失败状态、错误详情、独立重试截止时间及单日期写入路径。
+- `037e93da2d70a6595025cb13b1afdcbadde40e0e` — 初次整日/整批加载时，把 Provider 返回的成功/失败 UTC 日期写入日期级状态。
+- `42538502759538839773961036ef5c897a9966d8` — Scheduler 改为按 `leagueSlug + UTC dateKey` 建立 due 队列，到期时调用 Service 单日期接口。
+- `38ae056eb6f8f33e6460e1ccfead50e0901c0f74` — 修正旧联赛失败状态回退逻辑，只影响自身联赛。
+- `7c6d49110753212f0ee42c47b0aa97c14107eb2d` — 防止过期 generation 的日期请求回写新查询。
+- `b2f1fce37f57ee501c99e1c379066160ff4248b6` — 日期分区合并时同步更新直播进度观测。
+- `a9d46c4b06240475f9e35e225ef11267676502c8` — 设备本地日到 UTC 分区展开函数可注入时区，便于确定性回归测试。
+- `7447cfd7956c171dbc3e4dd291d0ebb90516a4c9` — 新增日期级退避和 Tokyo/Los Angeles/New York（含 DST）分区展开测试源码。
+
+**本轮实现：**
+1. Store 以 `leagueSlug|YYYYMMDD` 保存失败次数、失败原因、retryNotBefore；成功只清除自己的日期状态，失败只更新自己的日期状态。
+2. 单日期成功仅替换该联赛、该 UTC 日期的赛事；成功返回空赛事也会删除该日期旧赛事。其他日期、其他联赛和无开球时间赛事保持不动。
+3. 日期级退避为 30s、60s、120s、240s、300s 封顶，并尊重 Provider 给出的更晚 retryNotBefore。
+4. 初次整日加载返回的 successfulDateKeys/failedDateKeys 会同步到 Store 日期状态。
+5. Scheduler 对设备本地选中日期展开 UTC 分区，每个联赛/日期独立计算刷新间隔和退避；自动轮询只请求到期日期，不再对整个联赛重拉本地日覆盖的所有 UTC 日期。
+6. 日期分区刷新仍经过共享 ESPN Service/Provider 请求路径；直播单场纠偏仍在比分分区刷新后执行，不改变其数据职责。
+7. 日期计算采用 Calendar 本地日历边界，再枚举相交 UTC 日，避免把 DST 的 23/25 小时日期错误当作固定 24 小时。
+
+**尚需处理的边界：**
+- 首次整批请求若在 Provider 层直接抛错、没有返回具体 failedDateKeys，当前 Scheduler 以联赛级失败作为该联赛当前本地日 UTC 分区的兼容回退；下一次单日期请求成功后逐个解除。后续可将网络级失败明确分配到每个被请求日期。
+- 当前日期级失败状态保存在 Store 内存中；跨 App 重启后，赛程快照可恢复，但失败 streak/deadline 尚未持久化。需结合诊断/缓存方案决定是否持久化，不能误把缓存时间当作失败状态。
+- 目前日期请求是逐个 await，遵守现有 Provider 全局并发限流；后续可在保留限流的前提下增加受控的日期级并发，不能让多个日期刷新挤占 ESPN 请求预算。
+- 统一 refreshID、每日期请求耗时/响应大小/缓存命中/结果变化诊断仍未完成。
+
+**验证边界：** 只提交源码和回归测试源码，未运行 XCTest、Swift 编译、模拟器、IPA 或 GitHub Actions。当前不能宣称日期级刷新已通过运行验证。
