@@ -1497,6 +1497,42 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         await cache.removeAll()
     }
 
+    func testFootballLiveCacheRejectsOutOfOrderOlderSnapshotWrites() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FootballLiveCacheOrderingTests-\\(UUID().uuidString)", isDirectory: true)
+        let cache = FootballLiveCache(directory: directory)
+        let older = Date(timeIntervalSince1970: 1_800_000_000)
+        let newer = older.addingTimeInterval(30)
+        let key = "eng.1|20261205"
+        let newerFailure = FootballLiveDatePartitionFailureSnapshot(
+            failureStreak: 3,
+            message: "newer failure state",
+            retryNotBefore: newer.addingTimeInterval(300)
+        )
+        let olderFailure = FootballLiveDatePartitionFailureSnapshot(
+            failureStreak: 1,
+            message: "older failure state",
+            retryNotBefore: older.addingTimeInterval(120)
+        )
+
+        await cache.write(
+            matches: [], providerID: "espn", cacheKey: "eng.1|20261205|tz=UTC",
+            ttl: 600, datePartitionFailures: [key: newerFailure], now: newer
+        )
+        await cache.write(
+            matches: [], providerID: "espn", cacheKey: "eng.1|20261205|tz=UTC",
+            ttl: 600, datePartitionFailures: [key: olderFailure], now: older
+        )
+
+        let restored = await cache.read(
+            providerID: "espn", cacheKey: "eng.1|20261205|tz=UTC", now: newer.addingTimeInterval(1)
+        )
+        XCTAssertEqual(restored?.savedAt, newer)
+        XCTAssertEqual(restored?.datePartitionFailures[key]?.failureStreak, 3)
+        XCTAssertEqual(restored?.datePartitionFailures[key]?.message, "newer failure state")
+        await cache.removeAll()
+    }
+
     func testServiceFetchesExactlyOneUTCDatePartitionAndPropagatesRefreshID() async throws {
         actor RequestRecorder {
             private var calls: [String] = []
