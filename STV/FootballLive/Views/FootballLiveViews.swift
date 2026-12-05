@@ -278,6 +278,10 @@ struct FootballLiveHomeView: View {
     /// insert/remove/reorder rows or move a match between lifecycle sections.
     @State private var visibleMatchAnchorID: String?
     @State private var selectedDate = Calendar.current.startOfDay(for: Date())
+    /// Date whose fixtures the current Store snapshot belongs to. During the
+    /// debounce window it intentionally stays behind selectedDate so the previous
+    /// list remains visible instead of being filtered to an empty list.
+    @State private var displayedQueryDate = Calendar.current.startOfDay(for: Date())
     /// Debounces date/league chips so rapid scrubbing only applies the final query.
     @State private var selectionTask: Task<Void, Never>?
     /// Keep the home date pinned to "today" across local midnight and device timezone changes.
@@ -331,9 +335,9 @@ struct FootballLiveHomeView: View {
     }
 
     private var dayMatches: [FootballLiveMatch] {
-        let matches = FootballLiveStore.matches(onLocalDate: selectedDate, from: store.matches)
+        let matches = FootballLiveStore.matches(onLocalDate: displayedQueryDate, from: store.matches)
         // 缺少开球时间的比赛只归入“今天”，避免切到任意日期都重复出现。
-        guard !Calendar.current.isDateInToday(selectedDate) else { return matches }
+        guard !Calendar.current.isDateInToday(displayedQueryDate) else { return matches }
         return matches.filter { $0.kickoffAt != nil }
     }
 
@@ -783,12 +787,13 @@ struct FootballLiveHomeView: View {
                     let date = queryDate
                     scheduler.configure(leagueSlugs: slugs, date: date)
                     displayNow = now
-                    Task {
+                    Task { @MainActor in
                         await store.load(
                             leagueSlugs: slugs,
                             date: date,
                             forceRefresh: false
                         )
+                        displayedQueryDate = date
                     }
                 }
 
@@ -1093,6 +1098,7 @@ struct FootballLiveHomeView: View {
             }
             guard !Task.isCancelled else { return }
             store.activate(leagueSlugs: slugs, date: date)
+            displayedQueryDate = date
             scheduler.configure(leagueSlugs: slugs, date: date)
             if slugs.isEmpty {
                 // Clearing every league must also clear the previous query's visible snapshot.

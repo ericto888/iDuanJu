@@ -507,7 +507,15 @@ final class FootballLiveStore: ObservableObject {
             let cachePartitionKeys = date.map { ESPNFootballProvider.utcDaysCovering(localDate: $0).map { Self.utcDatePartitionKey(for: $0) } } ?? ["all"]
             var restoredSuccessAt = cached.datePartitionSuccessAt ?? [:]
             if restoredSuccessAt.isEmpty {
-                for slug in slugs { for dateKey in cachePartitionKeys { restoredSuccessAt[Self.datePartitionStateKey(leagueSlug: slug, utcDateKey: dateKey)] = cached.savedAt } }
+                // Legacy caches had no per-partition freshness. Seed only leagues that
+                // actually have cached fixtures; a league missing from this snapshot must
+                // stay due instead of inheriting the whole cache's timestamp.
+                let cachedLeagueSlugs = Set(cached.matches.compactMap(\.leagueSlug))
+                for slug in slugs where cachedLeagueSlugs.contains(slug) {
+                    for dateKey in cachePartitionKeys {
+                        restoredSuccessAt[Self.datePartitionStateKey(leagueSlug: slug, utcDateKey: dateKey)] = cached.savedAt
+                    }
+                }
             }
             datePartitionSuccessAt = restoredSuccessAt
             failedLeagueSlugs = cached.isStale ? Set(slugs) : []
@@ -1835,7 +1843,10 @@ final class FootballLiveStore: ObservableObject {
                     if failure.retryNotBefore <= now { due.append((slug, dateKey)) }
                     continue
                 }
-                let lastSuccess = datePartitionSuccessAt[key] ?? lastReceivedAt ?? .distantPast
+                // A partition with no success record has never been loaded for this query.
+                // Do not borrow another league's lastReceivedAt, or a newly enabled league
+                // can be treated as fresh and skipped until the scheduler's slow interval.
+                let lastSuccess = datePartitionSuccessAt[key]
                 let partitionMatches = matches.filter {
                     $0.leagueSlug == slug && $0.kickoffAt.map { Self.utcDatePartitionKey(for: $0) } == dateKey
                 }
@@ -1851,7 +1862,8 @@ final class FootballLiveStore: ObservableObject {
                     let untilKickoff = kickoff.timeIntervalSince(now)
                     return untilKickoff <= 15 * 60 && untilKickoff >= -15 * 60
                 }
-                if now.timeIntervalSince(lastSuccess) >= 60 || activeOrNearKickoff {
+                let isStale = lastSuccess.map { now.timeIntervalSince($0) >= 60 } ?? true
+                if isStale || activeOrNearKickoff {
                     due.append((slug, dateKey))
                 }
             }
@@ -1870,7 +1882,9 @@ final class FootballLiveStore: ObservableObject {
         for slug in leagueSlugs {
             for dateKey in dateKeys {
                 let key = "\(slug)|\(dateKey)"
-                let successAt = snapshot.datePartitionSuccessAt[key] ?? snapshot.savedAt
+                // Missing per-partition success means this league/date was never loaded.
+                // Revalidate it immediately instead of inheriting the whole snapshot's age.
+                guard let successAt = snapshot.datePartitionSuccessAt[key] else { return true }
                 if now.timeIntervalSince(successAt) >= 60 {
                     let partitionMatches = snapshot.matches.filter {
                         $0.leagueSlug == slug && $0.kickoffAt.map { utcDatePartitionKey(for: $0) } == dateKey
