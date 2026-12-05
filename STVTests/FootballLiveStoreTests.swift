@@ -1639,6 +1639,29 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
     }
 
     @MainActor
+    func testResponseMetadataMapsToExactUTCDatePartition() {
+        XCTAssertEqual(
+            FootballLiveStore.responseDatePartitionKey(
+                leagueSlug: "eng.1",
+                requestLabel: "scoreboard:eng.1:20261205"
+            ),
+            "eng.1|20261205"
+        )
+        XCTAssertNil(
+            FootballLiveStore.responseDatePartitionKey(
+                leagueSlug: "eng.1",
+                requestLabel: "scoreboard:esp.1:20261205"
+            )
+        )
+        XCTAssertNil(
+            FootballLiveStore.responseDatePartitionKey(
+                leagueSlug: "eng.1",
+                requestLabel: "detail:eng.1:event-123"
+            )
+        )
+    }
+
+    @MainActor
     func testCompleteLocalDayResponseDoesNotReplaceWholeLeague() throws {
         XCTAssertFalse(
             FootballLiveStore.shouldReplaceWholeLeague(
