@@ -1971,6 +1971,67 @@ private struct FootballDetailRefreshModifier: ViewModifier {
     }
 }
 
+/// 详情页收缩比分卡停在顶部时关闭 UIScrollView 的弹性回弹，
+/// 避免下拉恢复比分卡时，固定 Tab 与详情内容之间被 ScrollView 的 bounce 拉开。
+/// 只调整 bounce，不移除 pan gesture，因此外层恢复手势仍可正常识别。
+private struct FootballDetailScrollBounceConfigurator: UIViewRepresentable {
+    let isBounceEnabled: Bool
+
+    func makeUIView(context: Context) -> BounceProbeView {
+        let view = BounceProbeView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        view.isBounceEnabled = isBounceEnabled
+        return view
+    }
+
+    func updateUIView(_ uiView: BounceProbeView, context: Context) {
+        uiView.isBounceEnabled = isBounceEnabled
+        uiView.applyToAncestorScrollView()
+    }
+
+    final class BounceProbeView: UIView {
+        var isBounceEnabled = true {
+            didSet {
+                applyToAncestorScrollView()
+            }
+        }
+
+        override func didMoveToSuperview() {
+            super.didMoveToSuperview()
+            applyToAncestorScrollView()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            applyToAncestorScrollView()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            applyToAncestorScrollView()
+        }
+
+        func applyToAncestorScrollView() {
+            var ancestor = superview
+            var depth = 0
+            while let view = ancestor, depth < 16 {
+                if let scrollView = view as? UIScrollView {
+                    if scrollView.bounces != isBounceEnabled {
+                        scrollView.bounces = isBounceEnabled
+                    }
+                    if scrollView.alwaysBounceVertical != isBounceEnabled {
+                        scrollView.alwaysBounceVertical = isBounceEnabled
+                    }
+                    return
+                }
+                ancestor = view.superview
+                depth += 1
+            }
+        }
+    }
+}
+
 /// 详情页比分卡实测高度：供吸顶头布局使用。
 private struct FootballDetailHeaderHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
@@ -2064,6 +2125,17 @@ struct FootballMatchDetailView: View {
                             .padding(.bottom, 28)
                     }
                     .compatScrollYContent()
+                    .background {
+                        // 收缩且停在详情顶部时禁止弹性下拉；展开、滚动中或播放器打开时恢复。
+                        FootballDetailScrollBounceConfigurator(
+                            isBounceEnabled: inlineLine != nil
+                                || !headerLayoutCollapsed
+                                || detailScrollOffsetY > 2
+                                || isRestoringHeader
+                                || isClosingInlinePlayer
+                        )
+                        .frame(width: 0, height: 0)
+                    }
                 }
                 .accessibilityIdentifier("football.detail.scrollView")
                 // 这里只跟踪详情内容的滚动偏移；固定 Tab 不参与滚动坐标。
