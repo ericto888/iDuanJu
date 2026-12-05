@@ -74,35 +74,46 @@ final class FootballLiveScheduler {
             await store.refreshLiveMatches(leagueSlugs: slugs)
             var states: [String: LeagueScheduleState] = [:]
             let initialNow = Date()
+            let utcDateKeys = Self.utcDateKeysCoveringLocalDate(selectedDate ?? initialNow)
+            let failedDateKeys = store.failedDatePartitionsForScheduling(leagueSlugs: slugs)
             for slug in slugs {
-                let leagueMatches = store.matches.filter { $0.leagueSlug == slug }
-                let fingerprint = Self.contentFingerprint(for: leagueMatches)
-                let failed = store.failedLeagueSlugsForScheduling.contains(slug)
-                let serverDeadline = store.retryNotBefore(for: slug)
-                let nextDue: Date
-                if failed {
-                    nextDue = max(initialNow.addingTimeInterval(Self.jitteredDelay(Self.backoffDelay(for: 1), leagueSlug: slug)), serverDeadline ?? .distantPast)
-                } else if Self.hasDisplayedLiveMatch(leagueMatches, now: initialNow) {
-                    nextDue = initialNow.addingTimeInterval(Self.jitteredDelay(
-                        Self.refreshInterval(for: leagueMatches, now: initialNow),
-                        leagueSlug: slug
-                    ))
-                } else if Self.needsPolling(leagueMatches) {
-                    let interval = Self.refreshInterval(for: leagueMatches, now: initialNow)
-                    let delay = Self.delayCappedToNextKickoff(
-                        in: leagueMatches, baseDelay: interval, now: initialNow
+                for utcDateKey in utcDateKeys {
+                    let partitionMatches = store.matches.filter {
+                        $0.leagueSlug == slug && $0.kickoffAt.map(FootballLiveStore.utcDatePartitionKey(for:)) == utcDateKey
+                    }
+                    let stateKey = "\(slug)|\(utcDateKey)"
+                    let failed = failedDateKeys.contains(stateKey) ||
+                        (store.failedLeagueSlugsForScheduling.contains(slug) && failedDateKeys.isEmpty)
+                    let serverDeadline = store.retryNotBefore(leagueSlug: slug, utcDateKey: utcDateKey)
+                    let nextDue: Date
+                    if failed {
+                        let streak = max(1, store.datePartitionFailureStreak(leagueSlug: slug, utcDateKey: utcDateKey))
+                        nextDue = max(
+                            initialNow.addingTimeInterval(Self.jitteredDelay(Self.backoffDelay(for: streak), leagueSlug: slug + utcDateKey)),
+                            serverDeadline ?? .distantPast
+                        )
+                    } else if Self.hasDisplayedLiveMatch(partitionMatches, now: initialNow) {
+                        nextDue = initialNow.addingTimeInterval(Self.jitteredDelay(
+                            Self.refreshInterval(for: partitionMatches, now: initialNow),
+                            leagueSlug: slug + utcDateKey
+                        ))
+                    } else if Self.needsPolling(partitionMatches) {
+                        let interval = Self.refreshInterval(for: partitionMatches, now: initialNow)
+                        let delay = Self.delayCappedToNextKickoff(
+                            in: partitionMatches, baseDelay: interval, now: initialNow
+                        )
+                        nextDue = initialNow.addingTimeInterval(Self.jitteredDelay(delay, leagueSlug: slug + utcDateKey))
+                    } else {
+                        nextDue = .distantFuture
+                    }
+                    states[stateKey] = LeagueScheduleState(
+                        nextDueAt: nextDue,
+                        lastSuccessAt: failed ? nil : (store.lastReceivedAt ?? initialNow),
+                        lastContentChangedAt: partitionMatches.isEmpty ? nil : initialNow,
+                        failureStreak: failed ? max(1, store.datePartitionFailureStreak(leagueSlug: slug, utcDateKey: utcDateKey)) : 0,
+                        contentFingerprint: Self.contentFingerprint(for: partitionMatches)
                     )
-                    nextDue = initialNow.addingTimeInterval(Self.jitteredDelay(delay, leagueSlug: slug))
-                } else {
-                    nextDue = .distantFuture
                 }
-                states[slug] = LeagueScheduleState(
-                    nextDueAt: nextDue,
-                    lastSuccessAt: failed ? nil : (store.lastReceivedAt ?? initialNow),
-                    lastContentChangedAt: leagueMatches.isEmpty ? nil : initialNow,
-                    failureStreak: failed ? 1 : 0,
-                    contentFingerprint: fingerprint
-                )
             }
 
             while !Task.isCancelled {
@@ -117,60 +128,75 @@ final class FootballLiveScheduler {
                 guard !Task.isCancelled, self?.isVisible == true, self?.isForeground == true else { break }
 
                 let now = Date()
-                let dueSlugs = slugs.filter { (states[$0]?.nextDueAt ?? .distantFuture) <= now }
-                guard !dueSlugs.isEmpty else { continue }
-                // Every due league refreshes its complete scoreboard partition first.
-                // This discovers new, postponed, rescheduled and missing fixtures while
-                // keeping successful league partitions independent from failed ones.
-                await store.refreshLeaguePartitions(
-                    dueSlugs,
-                    selectedLeagueSlugs: slugs,
-                    date: selectedDate
-                )
-                // Only after the authoritative scoreboard merge do we probe anomalous
-                // kickoff/live fixtures through the lightweight single-event endpoint.
-                await store.refreshLiveMatches(leagueSlugs: dueSlugs)
-                guard !Task.isCancelled else { break }
-
-                let refreshedAt = Date()
-                for slug in dueSlugs {
-                    let leagueMatches = store.matches.filter { $0.leagueSlug == slug }
-                    let fingerprint = Self.contentFingerprint(for: leagueMatches)
-                    var state = states[slug] ?? LeagueScheduleState(
-                        nextDueAt: refreshedAt, lastSuccessAt: nil,
-                        lastContentChangedAt: nil, failureStreak: 0,
-                        contentFingerprint: fingerprint
+                let dueKeys = states.keys.filter { (states[$0]?.nextDueAt ?? .distantFuture) <= now }.sorted()
+                guard !dueKeys.isEmpty else { continue }
+                var dueSlugs = Set<String>()
+                for key in dueKeys {
+                    let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
+                    guard parts.count == 2 else { continue }
+                    let slug = parts[0], utcDateKey = parts[1]
+                    dueSlugs.insert(slug)
+                    await store.refreshDatePartition(
+                        leagueSlug: slug, utcDateKey: utcDateKey,
+                        selectedLeagueSlugs: slugs, date: selectedDate
                     )
-                    if store.failedLeagueSlugsForScheduling.contains(slug) {
-                        state.failureStreak += 1
-                        let backoff = Self.jitteredDelay(Self.backoffDelay(for: state.failureStreak), leagueSlug: slug)
-                        let serverDeadline = store.retryNotBefore(for: slug) ?? .distantPast
-                        state.nextDueAt = max(
-                            refreshedAt.addingTimeInterval(backoff),
-                            serverDeadline.addingTimeInterval(1)
-                        )
+                    guard !Task.isCancelled else { break }
+                    let partitionMatches = store.matches.filter {
+                        $0.leagueSlug == slug && $0.kickoffAt.map(FootballLiveStore.utcDatePartitionKey(for:)) == utcDateKey
+                    }
+                    let stateKey = key
+                    var state = states[stateKey] ?? LeagueScheduleState(
+                        nextDueAt: now, lastSuccessAt: nil, lastContentChangedAt: nil,
+                        failureStreak: 0, contentFingerprint: Self.contentFingerprint(for: partitionMatches)
+                    )
+                    if let retryAt = store.retryNotBefore(leagueSlug: slug, utcDateKey: utcDateKey) {
+                        state.failureStreak = max(state.failureStreak + 1, store.datePartitionFailureStreak(leagueSlug: slug, utcDateKey: utcDateKey))
+                        let delay = Self.jitteredDelay(Self.backoffDelay(for: state.failureStreak), leagueSlug: slug + utcDateKey)
+                        state.nextDueAt = max(Date().addingTimeInterval(delay), retryAt)
                     } else {
-                        state.lastSuccessAt = refreshedAt
+                        state.lastSuccessAt = Date()
+                        let fingerprint = Self.contentFingerprint(for: partitionMatches)
                         if fingerprint != state.contentFingerprint {
-                            state.lastContentChangedAt = refreshedAt
+                            state.lastContentChangedAt = Date()
                             state.contentFingerprint = fingerprint
                         }
                         state.failureStreak = 0
-                        if Self.needsPolling(leagueMatches) {
-                            let interval = Self.refreshInterval(for: leagueMatches, now: refreshedAt)
-                            let delay = Self.delayCappedToNextKickoff(
-                                in: leagueMatches, baseDelay: interval, now: refreshedAt
-                            )
-                            state.nextDueAt = refreshedAt.addingTimeInterval(Self.jitteredDelay(delay, leagueSlug: slug))
+                        if Self.needsPolling(partitionMatches) {
+                            let interval = Self.refreshInterval(for: partitionMatches, now: Date())
+                            let delay = Self.delayCappedToNextKickoff(in: partitionMatches, baseDelay: interval, now: Date())
+                            state.nextDueAt = Date().addingTimeInterval(Self.jitteredDelay(delay, leagueSlug: slug + utcDateKey))
                         } else {
                             state.nextDueAt = .distantFuture
                         }
                     }
-                    states[slug] = state
+                    states[stateKey] = state
                 }
-
+                if !dueSlugs.isEmpty {
+                    await store.refreshLiveMatches(leagueSlugs: Array(dueSlugs))
+                }
             }
         }
+    }
+
+    /// UTC partitions intersecting one device-local calendar day. Calendar arithmetic,
+    /// rather than adding 86,400 seconds, preserves 23/25-hour DST days.
+    private static func utcDateKeysCoveringLocalDate(_ date: Date) -> [String] {
+        var localCalendar = Calendar(identifier: .gregorian)
+        localCalendar.timeZone = .autoupdatingCurrent
+        let start = localCalendar.startOfDay(for: date)
+        guard let end = localCalendar.date(byAdding: .day, value: 1, to: start) else { return [] }
+        var utcCalendar = Calendar(identifier: .gregorian)
+        utcCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        var cursor = utcCalendar.startOfDay(for: start)
+        var keys: [String] = []
+        while cursor < end {
+            let parts = utcCalendar.dateComponents([.year, .month, .day], from: cursor)
+            let key = String(format: "%04d%02d%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+            if keys.last != key { keys.append(key) }
+            guard let next = utcCalendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+            cursor = next
+        }
+        return keys
     }
 
     private static func hasDisplayedLiveMatch(_ matches: [FootballLiveMatch], now: Date) -> Bool {
