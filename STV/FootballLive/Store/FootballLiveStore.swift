@@ -121,7 +121,7 @@ final class FootballLiveStore: ObservableObject {
         var retryNotBefore: Date
     }
     private var datePartitionFailures: [String: DatePartitionFailureState] = [:]
-    private var datePartitionRefreshCount = 0
+    private var datePartitionRefreshCounts: [UInt64: Int] = [:]
     private static func datePartitionStateKey(leagueSlug: String, utcDateKey: String) -> String {
         "\(leagueSlug)|\(utcDateKey)"
     }
@@ -473,15 +473,19 @@ final class FootballLiveStore: ObservableObject {
         let revisionsAtStart = matchUpdateRevisions
         let requestGeneration = generation
         isLoading = true
+        datePartitionRefreshCounts[requestGeneration, default: 0] += 1
         defer {
-            datePartitionRefreshCount = max(0, datePartitionRefreshCount - 1)
-            if generation == requestGeneration, activeCacheKey == key, datePartitionRefreshCount == 0 {
-                // Multiple due UTC dates may refresh concurrently; only the final waiter
-                // clears the shared loading state for this generation.
-                isLoading = false
+            let remaining = max(0, (datePartitionRefreshCounts[requestGeneration] ?? 1) - 1)
+            if remaining == 0 {
+                datePartitionRefreshCounts[requestGeneration] = nil
+                if generation == requestGeneration, activeCacheKey == key {
+                    // Only the final date request in the current generation clears loading.
+                    isLoading = false
+                }
+            } else {
+                datePartitionRefreshCounts[requestGeneration] = remaining
             }
         }
-        datePartitionRefreshCount += 1
         do {
             let result = try await service.fetchScoreboardPartition(leagueSlug: leagueSlug, utcDateKey: utcDateKey, refreshID: refreshID)
             try Task.checkCancellation()
