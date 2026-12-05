@@ -346,17 +346,21 @@ final class ESPNFootballService: Sendable {
 
     /// A retry may succeed for a different UTC date than the first attempt.
     /// Combine date partitions across attempts instead of discarding one usable half.
-    private static func mergingIncompleteAttempts(
+    static func mergingIncompleteAttempts(
         _ first: FootballLeagueScoreboardResult,
         _ second: FootballLeagueScoreboardResult
     ) -> FootballLeagueScoreboardResult {
         let successfulDateKeys = first.successfulDateKeys.union(second.successfulDateKeys)
         let failedDateKeys: Set<String>
-        if first.failedDateKeys.contains("all") || second.failedDateKeys.contains("all") {
+        if successfulDateKeys.contains("all") {
+            failedDateKeys = []
+        } else if first.failedDateKeys.contains("all") || second.failedDateKeys.contains("all") {
             // An unpartitioned failure cannot be narrowed safely by a date-aware retry.
             failedDateKeys = ["all"]
         } else {
-            failedDateKeys = first.failedDateKeys.intersection(second.failedDateKeys)
+            // A date remains failed unless at least one attempt confirmed that date.
+            // Intersection would incorrectly erase failures that moved between attempts.
+            failedDateKeys = first.failedDateKeys.union(second.failedDateKeys).subtracting(successfulDateKeys)
         }
         var matchesByID: [String: FootballLiveMatch] = [:]
         for match in first.matches + second.matches {
