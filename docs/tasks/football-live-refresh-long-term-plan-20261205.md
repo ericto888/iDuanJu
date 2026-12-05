@@ -816,7 +816,7 @@
 - `d1b05826e63ac9c1ecea9213bc7f712a13831eb1` — `forceRefresh=true` 时也先从磁盘恢复旧比分快照，再继续网络请求，实现 stale-while-revalidate；强制刷新不再意味着丢弃可用旧数据。
 - `54bc3ec9a769c41d35edd577bf759ffd81090a61`、`16bd99e90271163a6a4c41fc0cde2bf9ec1b38d8`、`5cc5d9f71f6c3b807b060bb6d53f3e35811778c2` — Cache TTL 反映数据保存年龄，不再因某一个联赛/日期失败而把整个缓存文件立即标成过期；首次整批请求抛错时也会将失败归属到当前本地日覆盖的 UTC 日期并持久化。
 - `69e2cfa338b95d58411a7abe01f89d9a970e82ab`、`a09ec613d5a2d99d22b7058dd12c6f707e67e484`、`ca2bd2c294b74968cef50214dab4ed7b0ec51734`、`77bc5f19c17803db41d948178633977b177bd390` — 联赛级错误标记、错误文案和 retry deadline 只按当前设备本地日覆盖的 UTC 日期分区汇总；其他日期失败状态保留，但不污染当前日期的调度判断。
-- `3fdbbc22cc301c421219a3efa46355504b11a77b`、`387aa22069853f6a435a88b0b8489208ea8c0249`、`1bfed4c80d579c9fed0ecf2be3e5f2c1bf054d86`、`ef6625cff9c12bb8122e95821f8c19ec6b4afbb4` — 只有明确的 `successfulDateKeys=["all"]` 才允许整联赛替换；一个本地日完整成功（例如东京时区涉及两个 UTC 日期）也只能替换这两个成功分区，不能删除其他 UTC 日期赛程。增加回归测试验证未选中日期旧赛事保留。
+- `3fdbbc22cc301c421219a3efa46355504b11a77b`、`387aa22069853f6a435a88b0b8489208ea8c0249`、`1bfed4c80d579c9fed0ecf2be3e5f2c1bf054d86`、`ef6625cff9c12bb8122e95821f8c19ec6b4afbb8` — 只有明确的 `successfulDateKeys=["all"]` 才允许整联赛替换；一个本地日完整成功（例如东京时区涉及两个 UTC 日期）也只能替换这两个成功分区，不能删除其他 UTC 日期赛程。增加回归测试验证未选中日期旧赛事保留。
 - `c45e7a27b2a2485d7aa72be18b49c1a7613289f7`、`f9ae2f06aa2b70155f6192e29a8f5923b2d2f02c`、`1801381b05fd6dbf960fcc2784a0d12f6c747fc1`、`7093111285dee8277f96feee5a3d7e8ad357964b` — 将未分区失败展开成当前本地日对应的 UTC 日期失败集合，并避免把已确认成功的日期重新标记为失败；增加确定性测试源码。
 - `397b0ed8aaa22dc3ae63360e76d96afdab17eb2c`、`3e76ac70bc96761241b78ae98e63d437eceefa9a`、`41b71e418246579cf6fffef066a16dc38d570b12` — 修复 Swift 字典过滤闭包写法和日期失败汇总辅助方法调用。
 
