@@ -479,12 +479,15 @@ final class FootballLiveStore: ObservableObject {
                     retryNotBefore: retryAt
                 )
                 failedLeagueSlugs.insert(leagueSlug)
-                leagueFailureMessages[leagueSlug] = datePartitionFailures
-                    .filter { $0.key.hasPrefix("\(leagueSlug)|") }
-                    .values.map(\.message).sorted().joined(separator: "; ")
+                let leagueFailures = datePartitionFailures.filter { $0.key.hasPrefix("\(leagueSlug)|") }
+                leagueFailureMessages[leagueSlug] = leagueFailures.values.map(\.message).sorted().joined(separator: "; ")
+                leagueRetryNotBefore[leagueSlug] = leagueFailures.values.map(\.retryNotBefore).max()
                 updateFreshnessState()
                 isLoading = false
                 lastError = leagueFailureMessages[leagueSlug]
+                let failedAt = Date()
+                storeMemorySnapshot(matches, key: key, savedAt: failedAt, failedLeagueSlugs: failedLeagueSlugs, retryNotBeforeByLeague: leagueRetryNotBefore)
+                await cache.write(matches: matches, providerID: providerID, cacheKey: key, ttl: 0, now: failedAt)
                 return
             }
             let incoming = result.matches.filter { $0.leagueSlug == leagueSlug }
@@ -533,11 +536,15 @@ final class FootballLiveStore: ObservableObject {
                 failureStreak: streak, message: String(describing: error), retryNotBefore: retryAt
             )
             failedLeagueSlugs.insert(leagueSlug)
-            leagueFailureMessages[leagueSlug] = datePartitionFailures
-                .filter { $0.key.hasPrefix("\(leagueSlug)|") }.values.map(\.message).sorted().joined(separator: "; ")
+            let leagueFailures = datePartitionFailures.filter { $0.key.hasPrefix("\(leagueSlug)|") }
+            leagueFailureMessages[leagueSlug] = leagueFailures.values.map(\.message).sorted().joined(separator: "; ")
+            leagueRetryNotBefore[leagueSlug] = leagueFailures.values.map(\.retryNotBefore).max()
             updateFreshnessState()
             isLoading = false
             lastError = leagueFailureMessages[leagueSlug]
+            let failedAt = Date()
+            storeMemorySnapshot(matches, key: key, savedAt: failedAt, failedLeagueSlugs: failedLeagueSlugs, retryNotBeforeByLeague: leagueRetryNotBefore)
+            await cache.write(matches: matches, providerID: providerID, cacheKey: key, ttl: 0, now: failedAt)
         }
     }
 
