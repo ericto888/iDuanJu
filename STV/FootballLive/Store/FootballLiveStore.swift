@@ -601,13 +601,13 @@ final class FootballLiveStore: ObservableObject {
         let boundedHistory = Array(history.suffix(50))
         responseMetadataByLeague[leagueSlug] = boundedHistory
 
-        let durations = boundedHistory.compactMap(\\.durationMilliseconds).sorted()
+        let durations = boundedHistory.compactMap(\.durationMilliseconds).sorted()
         guard !durations.isEmpty else { return }
         let p50 = durations[(durations.count - 1) * 50 / 100]
         let p95 = durations[(durations.count - 1) * 95 / 100]
-        let cached = boundedHistory.filter(\\.isLikelyCached).count
-        let refreshIDs = Set(metadata.compactMap(\\.refreshID)).sorted()
-        print("[FootballLive][Diagnostics] league=\\(leagueSlug) refreshIDs=\\(refreshIDs.joined(separator: ",")) samples=\\(durations.count) p50Ms=\\(p50) p95Ms=\\(p95) cacheBacked=\\(cached)")
+        let cached = boundedHistory.filter(\.isLikelyCached).count
+        let refreshIDs = Set(metadata.compactMap(\.refreshID)).sorted()
+        print("[FootballLive][Diagnostics] league=\(leagueSlug) refreshIDs=\(refreshIDs.joined(separator: ",")) samples=\(durations.count) p50Ms=\(p50) p95Ms=\(p95) cacheBacked=\(cached)")
     }
 
     /// Publish a league partition immediately when its request completes. Other
