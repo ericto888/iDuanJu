@@ -1492,8 +1492,12 @@ private struct FootballMatchScoreHero: View {
     /// 展示态：开球已过但接口仍是“未开始”时按进行中展示，与首页分组/计数保持同一判定。
     private var displayState: FootballLiveMatchState { match.displayState() }
 
+    private var isAwaitingData: Bool {
+        match.isAwaitingUpstreamConfirmation()
+    }
+
     private var isLive: Bool {
-        [.live, .halftime, .extraTime, .penalties].contains(displayState)
+        [.live, .halftime, .extraTime, .penalties].contains(displayState) && !isAwaitingData
     }
 
     private func redCardCount(for team: FootballLiveTeam) -> Int {
@@ -1523,6 +1527,7 @@ private struct FootballMatchScoreHero: View {
     }
 
     private var topStatus: String {
+        if isAwaitingData { return "已开球 · 等待数据" }
         switch displayState {
         case .live: "直播中"
         case .halftime: "中场"
@@ -1611,6 +1616,10 @@ private struct FootballMatchScoreHero: View {
                     if displayState == .scheduled {
                         Text("VS")
                             .font(.system(size: 25, weight: .bold, design: .rounded))
+                            .foregroundStyle(onSurfaceSecondary)
+                    } else if isAwaitingData {
+                        Text("等待数据")
+                            .font(.system(size: 17, weight: .semibold, design: .rounded))
                             .foregroundStyle(onSurfaceSecondary)
                     } else {
                         Text("\(match.homeScore.map(String.init) ?? "–") : \(match.awayScore.map(String.init) ?? "–")")
