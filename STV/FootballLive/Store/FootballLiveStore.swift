@@ -137,7 +137,10 @@ final class FootballLiveStore: ObservableObject {
         // 已完场等不再变化的赛程不再重复请求。
         if !forceRefresh, let snapshot = memorySnapshots[key], !snapshot.matches.isEmpty,
            Self.canServeFromMemory(snapshot) {
-            matches = snapshot.matches
+            let localized = await localizedTeamNames(in: snapshot.matches)
+            guard requestGeneration == generation, activeCacheKey == key else { return }
+            matches = localized
+            storeMemorySnapshot(localized, key: key, savedAt: snapshot.savedAt)
             lastReceivedAt = snapshot.savedAt
             isStale = false
             isLoading = false
@@ -146,16 +149,17 @@ final class FootballLiveStore: ObservableObject {
         }
 
         if !forceRefresh, matches.isEmpty, let cached = await cache.read(providerID: providerID, cacheKey: key) {
-            guard requestGeneration == generation else { return }
-            matches = cached.matches; lastReceivedAt = cached.savedAt
+            let localizedCached = await localizedTeamNames(in: cached.matches)
+            guard requestGeneration == generation, activeCacheKey == key else { return }
+            matches = localizedCached; lastReceivedAt = cached.savedAt
             // Historical/finished-only snapshots are immutable enough to serve from disk
             // across app restarts. Only live or still-changeable schedules need a request.
             // A past local date is served even if a stale row still says scheduled/live,
             // because re-requesting yesterday must not leave the screen empty when offline.
-            let snapshot = MemorySnapshot(matches: cached.matches, savedAt: cached.savedAt)
+            let snapshot = MemorySnapshot(matches: localizedCached, savedAt: cached.savedAt)
             let isHistoricalDate = date.map { $0 < Self.localQueryDate(containing: Date()) } ?? false
             if !cached.matches.isEmpty, isHistoricalDate || Self.canServeFromMemory(snapshot) {
-                storeMemorySnapshot(cached.matches, key: key, savedAt: cached.savedAt)
+                storeMemorySnapshot(localizedCached, key: key, savedAt: cached.savedAt)
                 isStale = false
                 isLoading = false
                 lastError = nil
@@ -173,12 +177,14 @@ final class FootballLiveStore: ObservableObject {
                dateLabel: Self.cacheDateLabel(date ?? Self.localQueryDate(containing: Date()))
            ) {
             guard requestGeneration == generation else { return }
-            let snapshot = MemorySnapshot(matches: cached.matches, savedAt: cached.savedAt)
+            let localizedCached = await localizedTeamNames(in: cached.matches)
+            guard requestGeneration == generation, activeCacheKey == key else { return }
+            let snapshot = MemorySnapshot(matches: localizedCached, savedAt: cached.savedAt)
             let isHistoricalDate = date.map { $0 < Self.localQueryDate(containing: Date()) } ?? false
-            if !cached.matches.isEmpty, isHistoricalDate || Self.canServeFromMemory(snapshot) {
-                matches = cached.matches
+            if !localizedCached.isEmpty, isHistoricalDate || Self.canServeFromMemory(snapshot) {
+                matches = localizedCached
                 lastReceivedAt = cached.savedAt
-                storeMemorySnapshot(cached.matches, key: key, savedAt: cached.savedAt)
+                storeMemorySnapshot(localizedCached, key: key, savedAt: cached.savedAt)
                 isStale = false
                 isLoading = false
                 lastError = nil
@@ -194,8 +200,12 @@ final class FootballLiveStore: ObservableObject {
                 let fetched = try await service.fetchScoreboards(leagueSlugs: slugs, date: date)
                 try Task.checkCancellation()
                 guard let self, self.generation == requestGeneration, self.activeCacheKey == key else { return }
+                // ESPN 整批结果到达后，一次批量读取插件本地球队映射；该 JS 入口不发起任何网络请求。
+                let localizedFetched = await self.localizedTeamNames(in: fetched)
+                try Task.checkCancellation()
+                guard self.generation == requestGeneration, self.activeCacheKey == key else { return }
                 // 整批与单场刷新共用同一个写入入口，避免两套合并逻辑产生状态分歧。
-                self.apply(fetched, source: .batch, revisionsAtRequestStart: matchRevisionsAtRequestStart)
+                self.apply(localizedFetched, source: .batch, revisionsAtRequestStart: matchRevisionsAtRequestStart)
                 let now = Date()
                 self.lastReceivedAt = now; self.isStale = false; self.isLoading = false; self.refreshTask = nil
                 self.storeMemorySnapshot(self.matches, key: key, savedAt: now)
@@ -215,6 +225,30 @@ final class FootballLiveStore: ObservableObject {
             }
         }
         await refreshTask?.value
+    }
+
+    /// 每次整批数据只把去重后的球队交给插件本地映射一次；未命中时保留 App 原有名称。
+    private func localizedTeamNames(in incoming: [FootballLiveMatch]) async -> [FootballLiveMatch] {
+        let teams = incoming.flatMap { [$0.homeTeam, $0.awayTeam] }
+        let names = await FootballLiveJSProvider.localizeTeams(teams)
+        let existingByTeamID = Dictionary(
+            matches.flatMap { [$0.homeTeam, $0.awayTeam] }.map { ($0.id, $0.pluginChineseName) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return incoming.map { original in
+            var match = original
+            if let chinese = names[match.homeTeam.id] {
+                match.homeTeam.pluginChineseName = chinese
+            } else if match.homeTeam.pluginChineseName == nil {
+                match.homeTeam.pluginChineseName = existingByTeamID[match.homeTeam.id] ?? nil
+            }
+            if let chinese = names[match.awayTeam.id] {
+                match.awayTeam.pluginChineseName = chinese
+            } else if match.awayTeam.pluginChineseName == nil {
+                match.awayTeam.pluginChineseName = existingByTeamID[match.awayTeam.id] ?? nil
+            }
+            return match
+        }
     }
 
     /// 切换日期/联赛时同步换上内存快照，避免先闪出“暂无赛事”再异步加载。
