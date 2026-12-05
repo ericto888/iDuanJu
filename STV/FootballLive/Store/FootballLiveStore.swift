@@ -133,6 +133,7 @@ final class FootballLiveStore: ObservableObject {
         var savedAt: Date
         var failedLeagueSlugs: Set<String>
         var retryNotBeforeByLeague: [String: Date]
+        var datePartitionSuccessAt: [String: Date]
     }
     private var memorySnapshots: [String: MemorySnapshot] = [:]
     private var failedLeagueSlugs: Set<String> = []
@@ -144,6 +145,8 @@ final class FootballLiveStore: ObservableObject {
         var retryNotBefore: Date
     }
     private var datePartitionFailures: [String: DatePartitionFailureState] = [:]
+    /// Last successful scoreboard response per league + UTC date partition.
+    private var datePartitionSuccessAt: [String: Date] = [:]
     private var datePartitionRefreshCounts: [UInt64: Int] = [:]
     private var persistedDatePartitionFailures: [String: FootballLiveDatePartitionFailureSnapshot] {
         datePartitionFailures.mapValues {
@@ -259,6 +262,7 @@ final class FootballLiveStore: ObservableObject {
             cacheKey: cacheKey,
             ttl: ttl,
             datePartitionFailures: persistedDatePartitionFailures,
+            datePartitionSuccessAt: datePartitionSuccessAt,
             now: now
         )
     }
@@ -424,6 +428,7 @@ final class FootballLiveStore: ObservableObject {
                 failedLeagueSlugs = snapshot.failedLeagueSlugs
                 leagueFailureMessages = [:]
                 leagueRetryNotBefore = snapshot.retryNotBeforeByLeague
+                datePartitionSuccessAt.merge(snapshot.datePartitionSuccessAt) { current, restored in max(current, restored) }
                 updateFreshnessState()
             } else {
                 matches = []; lastReceivedAt = nil; failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; updateFreshnessState()
@@ -433,7 +438,7 @@ final class FootballLiveStore: ObservableObject {
         // 已请求过的日期直接使用内存快照：直播中的比分和进行时间仍需刷新，
         // 已完场等不再变化的赛程不再重复请求。
         if !forceRefresh, let snapshot = memorySnapshots[key], !snapshot.matches.isEmpty,
-           Self.canServeFromMemory(snapshot) {
+           Self.canServeFromMemory(snapshot, leagueSlugs: slugs, date: date) {
             matches = snapshot.matches
             lastReceivedAt = snapshot.savedAt
             updateFreshnessState()
@@ -446,12 +451,21 @@ final class FootballLiveStore: ObservableObject {
             guard requestGeneration == generation else { return }
             matches = cached.matches
             lastReceivedAt = cached.savedAt
+            let cachePartitionKeys = date.map { ESPNFootballProvider.utcDaysCovering(localDate: $0).map { Self.utcDatePartitionKey(for: $0) } } ?? ["all"]
+            var restoredSuccessAt = cached.datePartitionSuccessAt ?? [:]
+            if restoredSuccessAt.isEmpty {
+                for slug in slugs { for dateKey in cachePartitionKeys { restoredSuccessAt[Self.datePartitionStateKey(leagueSlug: slug, utcDateKey: dateKey)] = cached.savedAt } }
+            }
+            datePartitionSuccessAt.merge(restoredSuccessAt) { current, restored in max(current, restored) }
             failedLeagueSlugs = cached.isStale ? Set(slugs) : []
             restoreDatePartitionFailures(cached.datePartitionFailures, leagueSlugs: slugs, date: date, isStale: cached.isStale)
             updateFreshnessState()
-            if !forceRefresh, !cached.isStale, !cached.matches.isEmpty {
-                // A fresh daily schedule can be reused after an app restart as well.
-                // The scheduler will independently refresh every displayed-live event.
+            let diskSnapshot = MemorySnapshot(matches: cached.matches, savedAt: cached.savedAt,
+                failedLeagueSlugs: failedLeagueSlugs, retryNotBeforeByLeague: leagueRetryNotBefore,
+                datePartitionSuccessAt: datePartitionSuccessAt)
+            if !forceRefresh, !cached.matches.isEmpty,
+               !Self.shouldRevalidate(diskSnapshot, leagueSlugs: slugs, date: date, now: Date()) {
+                // A cached snapshot is displayed immediately; only stale/active/failed partitions revalidate.
                 storeMemorySnapshot(cached.matches, key: key, savedAt: cached.savedAt)
                 isLoading = false
                 lastError = nil
@@ -744,6 +758,7 @@ final class FootballLiveStore: ObservableObject {
             recordLiveProgressObservations(incoming: accepted, previous: previous)
             for updated in matches { recordFinishObservation(updated) }
             datePartitionFailures[requestKey] = nil
+            datePartitionSuccessAt[requestKey] = Date()
             let remainingFailures = datePartitionFailureStates(for: leagueSlug, localDate: date)
             if remainingFailures.isEmpty {
                 failedLeagueSlugs.remove(leagueSlug)
@@ -910,8 +925,10 @@ final class FootballLiveStore: ObservableObject {
             return
         }
 
-        for dateKey in result.successfulDateKeys where dateKey != "all" {
-            datePartitionFailures[Self.datePartitionStateKey(leagueSlug: leagueSlug, utcDateKey: dateKey)] = nil
+        for dateKey in result.successfulDateKeys {
+            let stateKey = Self.datePartitionStateKey(leagueSlug: leagueSlug, utcDateKey: dateKey)
+            datePartitionFailures[stateKey] = nil
+            datePartitionSuccessAt[stateKey] = Date()
         }
         let failedDateKeysToRecord = Self.expandedFailedDateKeys(
             failedDateKeys: result.failedDateKeys,
@@ -1054,6 +1071,7 @@ final class FootballLiveStore: ObservableObject {
         failedLeagueSlugs = snapshot.failedLeagueSlugs
         leagueFailureMessages = [:]
         leagueRetryNotBefore = snapshot.retryNotBeforeByLeague
+        datePartitionSuccessAt.merge(snapshot.datePartitionSuccessAt) { current, restored in max(current, restored) }
         updateFreshnessState()
         isLoading = false
         lastError = !failedLeagueSlugs.isEmpty ? "部分联赛上次刷新失败" : (liveSnapshotStale ? "个别比赛单场纠偏失败，仍保留联赛 Scoreboard 数据" : nil)
@@ -1071,7 +1089,8 @@ final class FootballLiveStore: ObservableObject {
             matches: matches,
             savedAt: savedAt,
             failedLeagueSlugs: failedLeagueSlugs,
-            retryNotBeforeByLeague: retryNotBeforeByLeague
+            retryNotBeforeByLeague: retryNotBeforeByLeague,
+            datePartitionSuccessAt: datePartitionSuccessAt
         )
         let limit = 16
         guard memorySnapshots.count > limit else { return }
@@ -1531,11 +1550,28 @@ final class FootballLiveStore: ObservableObject {
 
     /// 判断某个日期能否直接用内存快照展示而不发起请求。
     /// 直播中的比分与进行时间必须继续刷新；含未开始比赛的日期在有效期内直接复用。
-    private static func canServeFromMemory(_ snapshot: MemorySnapshot) -> Bool {
-        // The daily fixture list is stable. Live scores/clocks are refreshed separately
-        // through event snapshots, so a healthy schedule snapshot can be reused without
-        // another full-league scoreboard request when returning to the match center.
-        snapshot.failedLeagueSlugs.isEmpty
+    /// Revalidate stale, active/live-window, or failed partitions while keeping the snapshot visible.
+    private static func canServeFromMemory(_ snapshot: MemorySnapshot, leagueSlugs: [String], date: Date?) -> Bool {
+        !shouldRevalidate(snapshot, leagueSlugs: leagueSlugs, date: date, now: Date())
+    }
+
+    private static func shouldRevalidate(_ snapshot: MemorySnapshot, leagueSlugs: [String], date: Date?, now: Date) -> Bool {
+        guard snapshot.failedLeagueSlugs.isEmpty else { return true }
+        let dateKeys = date.map { ESPNFootballProvider.utcDaysCovering(localDate: $0).map { utcDatePartitionKey(for: $0) } } ?? ["all"]
+        for slug in leagueSlugs {
+            for dateKey in dateKeys {
+                let key = "\(slug)|\(dateKey)"
+                let successAt = snapshot.datePartitionSuccessAt[key] ?? snapshot.savedAt
+                if now.timeIntervalSince(successAt) >= 60 { return true }
+            }
+        }
+        return snapshot.matches.contains { match in
+            let state = match.displayState(now: now)
+            if [.live, .halftime, .extraTime, .penalties].contains(state) { return true }
+            guard match.state == .scheduled, let kickoff = match.kickoffAt else { return false }
+            let untilKickoff = kickoff.timeIntervalSince(now)
+            return untilKickoff <= 15 * 60 && untilKickoff >= -15 * 60
+        }
     }
 
     static func utcDatePartitionKey(for date: Date) -> String {
