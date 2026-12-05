@@ -73,6 +73,7 @@ final class FootballLiveStore: ObservableObject {
     private let cache: FootballLiveCache
     private let providerID = ESPNFootballProvider.providerID
     private var generation: UInt64 = 0
+    private(set) var activeRefreshID = UUID().uuidString
     /// Per-fixture revisions prevent an older full-scoreboard response from overwriting
     /// a newer single-fixture refresh that completed while the full request was in flight.
     private var matchUpdateRevisions: [String: UInt64] = [:]
@@ -258,6 +259,8 @@ final class FootballLiveStore: ObservableObject {
 
         generation &+= 1
         let requestGeneration = generation
+        let refreshID = UUID().uuidString
+        activeRefreshID = refreshID
         let matchRevisionsAtRequestStart = matchUpdateRevisions
         refreshTask?.cancel()
         refreshTask = nil
@@ -313,6 +316,7 @@ final class FootballLiveStore: ObservableObject {
                 let fetched = try await service.fetchScoreboards(
                     leagueSlugs: slugs,
                     date: date,
+                    refreshID: refreshID,
                     onLeagueResult: { [weak self] slug, result, failure in
                         await self?.applyLeagueRefresh(
                             result,
@@ -379,12 +383,15 @@ final class FootballLiveStore: ObservableObject {
         }
 
         let requestGeneration = generation
+        let refreshID = UUID().uuidString
+        activeRefreshID = refreshID
         let revisionsAtRequestStart = matchUpdateRevisions
         isLoading = true
         do {
             let fetched = try await service.fetchScoreboards(
                 leagueSlugs: due,
                 date: date,
+                refreshID: refreshID,
                 onLeagueResult: { [weak self] slug, result, failure in
                     await self?.applyLeagueRefresh(
                         result,
@@ -453,7 +460,7 @@ final class FootballLiveStore: ObservableObject {
 
     /// Refresh one UTC date partition. Only that league/date slice is replaced on success;
     /// failures retain the previous slice and update only that partition's retry state.
-    func refreshDatePartition(leagueSlug: String, utcDateKey: String, selectedLeagueSlugs: [String], date: Date? = nil) async {
+    func refreshDatePartition(leagueSlug: String, utcDateKey: String, selectedLeagueSlugs: [String], date: Date? = nil, refreshID: String = UUID().uuidString) async {
         guard ESPNFootballProvider.isValidLeagueSlug(leagueSlug),
               selectedLeagueSlugs.contains(leagueSlug),
               utcDateKey.count == 8,
@@ -474,7 +481,7 @@ final class FootballLiveStore: ObservableObject {
         }
         datePartitionRefreshCount += 1
         do {
-            let result = try await service.fetchScoreboardPartition(leagueSlug: leagueSlug, utcDateKey: utcDateKey)
+            let result = try await service.fetchScoreboardPartition(leagueSlug: leagueSlug, utcDateKey: utcDateKey, refreshID: refreshID)
             try Task.checkCancellation()
             guard generation == requestGeneration, activeCacheKey == key else { return }
             if !result.responseMetadata.isEmpty { responseMetadataByLeague[leagueSlug] = result.responseMetadata }
