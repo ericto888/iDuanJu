@@ -196,7 +196,7 @@ enum ESPNFootballProviderError: Error {
     }
 }
 
-final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding, FootballLiveMatchDetailProviding, FootballLiveMatchSnapshotProviding, @unchecked Sendable {
+final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding, FootballLiveDatePartitionProviding, FootballLiveMatchDetailProviding, FootballLiveMatchSnapshotProviding, @unchecked Sendable {
     static let providerID = "espn"
     private static let requestLimiter = ESPNRequestLimiter(limit: 3)
     private static let conditionalResponseCache = ESPNConditionalResponseCache()
