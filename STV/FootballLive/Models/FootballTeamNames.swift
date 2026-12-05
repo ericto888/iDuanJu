@@ -283,15 +283,20 @@ enum FootballStatNames {
     ]
 }
 
-extension FootballLiveTeam {    private var localizedNames: (primary: String, english: String?) {
-        if let chinese = FootballTeamNameMap.chineseName(for: name, shortName: shortName) {
+extension FootballLiveTeam {
+    private var localizedNames: (primary: String, english: String?) {
+        let mapped = pluginChineseName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chinese = mapped?.isEmpty == false
+            ? mapped
+            : FootballTeamNameMap.chineseName(for: name, shortName: shortName)
+        if let chinese {
             let rawEnglish = (shortName?.isEmpty == false ? shortName : nil) ?? name
             return (chinese, rawEnglish == chinese ? nil : rawEnglish)
         }
         return (shortName ?? name, nil)
     }
 
-    /// 卡片 / 详情页的主标题：命中中文映射时用中文，否则维持英文短名。
+    /// 卡片 / 详情页优先显示插件确认的中文标准名，再回退 App 本地映射。
     var displayName: String { localizedNames.primary }
 
     /// 主标题为中文时展示在下方的小字英文原名。
