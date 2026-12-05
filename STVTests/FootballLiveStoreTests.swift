@@ -1278,6 +1278,39 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertTrue(merged.failedDateKeys.isEmpty)
     }
 
+    @MainActor
+    func testInitialProviderFailureIsAttributedToEveryUTCPartitionForSelectedLocalDate() async throws {
+        struct FailingProvider: FootballLiveScoreboardProviding {
+            func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] {
+                throw URLError(.timedOut)
+            }
+        }
+
+        let date = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-05T00:00:00Z"))
+        let expectedKeys = Set(
+            ESPNFootballProvider.utcDaysCovering(localDate: date)
+                .map { FootballLiveStore.utcDatePartitionKey(for: $0) }
+        )
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FootballInitialFailureTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FootballLiveStore(
+            service: ESPNFootballService(provider: FailingProvider()),
+            cache: FootballLiveCache(directory: directory)
+        )
+
+        await store.load(leagueSlugs: ["eng.1"], date: date, forceRefresh: true)
+
+        let failedKeys = store.failedDatePartitionsForScheduling(leagueSlugs: ["eng.1"])
+        XCTAssertEqual(
+            failedKeys,
+            Set(expectedKeys.map { "eng.1|\($0)" })
+        )
+        for key in expectedKeys {
+            XCTAssertGreaterThan(store.datePartitionFailureStreak(leagueSlug: "eng.1", utcDateKey: key), 0)
+        }
+    }
+
     func testFootballLiveCacheReadsVersionOneSnapshotWithoutRetryMetadata() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("FootballLiveLegacyCacheTests-\(UUID().uuidString)", isDirectory: true)
