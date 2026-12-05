@@ -613,34 +613,6 @@ final class FootballLiveStore: ObservableObject {
         }
     }
 
-    /// 已过开球时间但仍标记为未开始的赛事，逐场硬查一次。
-    /// 整批 scoreboard 可能整体被 CDN 缓存住：同一份响应里别的场次是新的，这一场却还是赛前状态，
-    /// 只靠整批刷新永远纠正不过来（详情页能正常显示，正是因为它走的是这条单场通道）。
-    func refreshKickedOffButScheduled(limit: Int = 2) async {
-        let now = Date()
-        let cooldown: TimeInterval = 90
-        let pending = matches.filter { match in
-            guard match.state == .scheduled, let kickoff = match.kickoffAt else { return false }
-            let elapsed = now.timeIntervalSince(kickoff)
-            guard elapsed >= 120 && elapsed <= 4 * 3600 else { return false }
-            return now.timeIntervalSince(lastScheduledCorrectionAt[match.id] ?? .distantPast) >= cooldown
-        }.sorted {
-            (lastScheduledCorrectionAt[$0.id] ?? .distantPast) < (lastScheduledCorrectionAt[$1.id] ?? .distantPast)
-        }
-
-        // Rotate through all overdue fixtures. A failed first pair must not starve
-        // the remaining matches on every scheduler tick.
-        for match in pending.prefix(max(0, limit)) {
-            guard let slug = match.leagueSlug else { continue }
-            lastScheduledCorrectionAt[match.id] = now
-            await refreshMatch(leagueSlug: slug, eventID: match.providerEventID, date: match.kickoffAt, force: true)
-            guard !Task.isCancelled else { return }
-        }
-        lastScheduledCorrectionAt = lastScheduledCorrectionAt.filter {
-            now.timeIntervalSince($0.value) < 4 * 3600
-        }
-    }
-
     private func performRefreshMatch(leagueSlug: String, eventID: String) async {
         do {
             // 真正的单场接口：只拉这一场的轻量载荷（实测 ~7KB），不再整联赛 scoreboard 假装单场刷新。
