@@ -85,6 +85,19 @@ final class FootballLiveStoreTests: XCTestCase {
         XCTAssertGreaterThan(first, 39.999)
     }
 
+    func testSnapshotFailureVisibilityExpiresAfterFifteenMinutes() {
+        let failedAt = Date(timeIntervalSince1970: 1_800_000_000)
+
+        XCTAssertTrue(FootballLiveStore.isSnapshotFailureVisible(
+            failedAt: failedAt,
+            now: failedAt.addingTimeInterval(14 * 60 + 59)
+        ))
+        XCTAssertFalse(FootballLiveStore.isSnapshotFailureVisible(
+            failedAt: failedAt,
+            now: failedAt.addingTimeInterval(15 * 60)
+        ))
+    }
+
     func testSnapshotFailureBackoffGrowsAndCaps() {
         XCTAssertEqual(FootballLiveStore.snapshotFailureBackoff(for: 1), 120)
         XCTAssertEqual(FootballLiveStore.snapshotFailureBackoff(for: 2), 240)
