@@ -2134,7 +2134,8 @@ struct FootballMatchDetailView: View {
                                 || isRestoringHeader
                                 || isClosingInlinePlayer
                         )
-                        .frame(width: 0, height: 0)
+                        .frame(width: 1, height: 1)
+                        .opacity(0)
                     }
                 }
                 .accessibilityIdentifier("football.detail.scrollView")
