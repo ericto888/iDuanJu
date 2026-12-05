@@ -1278,6 +1278,35 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertTrue(merged.failedDateKeys.isEmpty)
     }
 
+    func testFootballLiveCacheReadsVersionOneSnapshotWithoutRetryMetadata() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FootballLiveLegacyCacheTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let cacheKey = "eng.1|20261205|tz=UTC"
+        let now = Date()
+        let snapshot = FootballLiveCacheSnapshot(
+            schemaVersion: 1,
+            providerID: "espn",
+            cacheKey: cacheKey,
+            savedAt: now,
+            expiresAt: now.addingTimeInterval(600),
+            matches: [],
+            datePartitionFailures: nil
+        )
+        let raw = Data(("espn|scoreboard|" + cacheKey).utf8).base64EncodedString()
+        let safe = raw.replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "=", with: "")
+        let url = directory.appendingPathComponent(safe + ".json")
+        try JSONEncoder().encode(snapshot).write(to: url, options: .atomic)
+
+        let cache = FootballLiveCache(directory: directory)
+        let restored = await cache.read(providerID: "espn", cacheKey: cacheKey, now: now)
+        XCTAssertNotNil(restored)
+        XCTAssertTrue(restored?.datePartitionFailures.isEmpty ?? false)
+        await cache.removeAll()
+    }
+
     func testFootballLiveCachePersistsDatePartitionRetryState() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("FootballLiveCacheTests-\(UUID().uuidString)", isDirectory: true)
