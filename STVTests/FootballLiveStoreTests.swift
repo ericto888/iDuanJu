@@ -1243,29 +1243,42 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
     }
 
 
-    func testServiceFetchesExactlyOneUTCDatePartition() async throws {
+    func testServiceFetchesExactlyOneUTCDatePartitionAndPropagatesRefreshID() async throws {
         actor RequestRecorder {
-            private var requestedKeys: [String] = []
-            func record(_ key: String) { requestedKeys.append(key) }
-            func keys() -> [String] { requestedKeys }
+            private var calls: [String] = []
+            func record(_ value: String) { calls.append(value) }
+            func values() -> [String] { calls }
         }
-        struct Stub: FootballLiveScoreboardProviding, FootballLiveDatePartitionProviding {
+        struct Stub: FootballLiveScoreboardProviding, FootballLiveTraceableScoreboardProviding {
             let recorder: RequestRecorder
             func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] { [] }
+            func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult {
+                .success([])
+            }
+            func fetchScoreboardResult(leagueSlug: String, date: Date?, refreshID: String) async throws -> FootballLeagueScoreboardResult {
+                await recorder.record("local|\\(refreshID)")
+                return .success([])
+            }
             func fetchScoreboardResult(leagueSlug: String, utcDateKey: String) async throws -> FootballLeagueScoreboardResult {
-                await recorder.record(utcDateKey)
+                await recorder.record("utc|\\(utcDateKey)|legacy")
+                return .success([], successfulDateKeys: [utcDateKey])
+            }
+            func fetchScoreboardResult(leagueSlug: String, utcDateKey: String, refreshID: String) async throws -> FootballLeagueScoreboardResult {
+                await recorder.record("utc|\\(utcDateKey)|\\(refreshID)")
                 return .success([], successfulDateKeys: [utcDateKey])
             }
         }
 
         let recorder = RequestRecorder()
         let service = ESPNFootballService(provider: Stub(recorder: recorder))
-        let result = try await service.fetchScoreboardPartition(leagueSlug: "eng.1", utcDateKey: "20261204")
+        let result = try await service.fetchScoreboardPartition(
+            leagueSlug: "eng.1", utcDateKey: "20261204", refreshID: "refresh-test-001"
+        )
 
         XCTAssertTrue(result.isComplete)
         XCTAssertEqual(result.successfulDateKeys, ["20261204"])
-        let requestedKeys = await recorder.keys()
-        XCTAssertEqual(requestedKeys, ["20261204"])
+        let calls = await recorder.values()
+        XCTAssertEqual(calls, ["utc|20261204|refresh-test-001"])
     }
 
     @MainActor
