@@ -1452,6 +1452,7 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertEqual(FootballLiveStore.datePartitionBackoff(for: 9), 300)
     }
 
+    @MainActor
     func testSchedulerUsesPersistedRetryDeadlineWithoutAddingSecondBackoff() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let futureDeadline = now.addingTimeInterval(90)
