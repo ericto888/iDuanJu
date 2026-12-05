@@ -476,7 +476,8 @@ final class FootballLiveStore: ObservableObject {
         // A restored snapshot is the serving dataset. Revalidate only the UTC date
         // partitions that are stale, active/near kickoff, or past their failure backoff.
         // The initial no-cache path below still loads the selected leagues as a batch.
-        if !forceRefresh, !matches.isEmpty, date != nil {
+        if !forceRefresh, date != nil,
+           (!matches.isEmpty || hasKnownDatePartitions(leagueSlugs: slugs, date: date)) {
             let duePartitions = dueDatePartitions(leagueSlugs: slugs, date: date, now: Date())
             guard !duePartitions.isEmpty else {
                 isLoading = false
@@ -1583,6 +1584,17 @@ final class FootballLiveStore: ObservableObject {
 
     /// 判断某个日期能否直接用内存快照展示而不发起请求。
     /// 直播中的比分与进行时间必须继续刷新；含未开始比赛的日期在有效期内直接复用。
+    private func hasKnownDatePartitions(leagueSlugs: [String], date: Date?) -> Bool {
+        guard let date else { return false }
+        let dateKeys = ESPNFootballProvider.utcDaysCovering(localDate: date).map { Self.utcDatePartitionKey(for: $0) }
+        return leagueSlugs.allSatisfy { slug in
+            dateKeys.allSatisfy { dateKey in
+                let key = Self.datePartitionStateKey(leagueSlug: slug, utcDateKey: dateKey)
+                return datePartitionSuccessAt[key] != nil || datePartitionFailures[key] != nil
+            }
+        }
+    }
+
     /// Select only partitions that are eligible for revalidation. Failed partitions
     /// respect their independent Retry-After/backoff deadline instead of retrying on every activation.
     private func dueDatePartitions(leagueSlugs: [String], date: Date?, now: Date) -> [(String, String)] {
