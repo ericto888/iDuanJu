@@ -1303,11 +1303,15 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
             if await coalescer.waiterCount(for: "shared-request") == 1 { break }
             try await Task.sleep(nanoseconds: 5_000_000)
         }
+        let firstWaiterCount = await coalescer.waiterCount(for: "shared-request")
+        XCTAssertEqual(firstWaiterCount, 1)
         let second = Task { await coalescer.fetch(key: "shared-request", operation: operation) }
         for _ in 0..<100 {
             if await coalescer.waiterCount(for: "shared-request") == 2 { break }
             try await Task.sleep(nanoseconds: 5_000_000)
         }
+        let sharedWaiterCount = await coalescer.waiterCount(for: "shared-request")
+        XCTAssertEqual(sharedWaiterCount, 2)
 
         first.cancel()
         for _ in 0..<100 {
@@ -1346,6 +1350,8 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
             if await coalescer.waiterCount(for: "last-waiter") == 1 { break }
             try await Task.sleep(nanoseconds: 5_000_000)
         }
+        let lastWaiterCount = await coalescer.waiterCount(for: "last-waiter")
+        XCTAssertEqual(lastWaiterCount, 1)
         task.cancel()
         for _ in 0..<100 {
             let wasCancelled = await probe.wasCancelled()
