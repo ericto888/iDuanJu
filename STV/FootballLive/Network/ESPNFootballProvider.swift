@@ -166,6 +166,7 @@ private actor ESPNConditionalResponseCache {
     private var entries: [String: Entry] = [:]
 
     func entry(for key: String) -> Entry? { entries[key] }
+    func invalidate(for key: String) { entries[key] = nil }
 
     func store(_ entry: Entry, for key: String) {
         entries[key] = entry
@@ -454,6 +455,9 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
                     return candidate
                 }
                 if !diagnostics.incompleteEventIDs.isEmpty {
+                    await invalidateConditionalResponse(host: metadata?.host) { host in
+                        try Self.makeRequest(host: host, leagueSlug: leagueSlug, date: queryDates[index])
+                    }
                     failures.append(
                         "Mapped \(mapped.count) matches; \(diagnostics.incompleteEventIDs.count) fixture-shaped events incomplete"
                     )
@@ -467,6 +471,9 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
                     }
                 }
             } catch {
+                await invalidateConditionalResponse(host: metadata?.host) { host in
+                    try Self.makeRequest(host: host, leagueSlug: leagueSlug, date: queryDates[index])
+                }
                 failures.append("JSON decode failed: \(error)")
             }
         }
@@ -476,6 +483,16 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
             return .incomplete(matches, reason: failures.joined(separator: "; "), retryNotBefore: retryDates.max(), responseMetadata: responseMetadata)
         }
         return .success(matches, responseMetadata: responseMetadata)
+    }
+
+    private func invalidateConditionalResponse(
+        host: String?,
+        makeRequest: (URL) throws -> URLRequest
+    ) async {
+        guard let host, let hostURL = URL(string: "https://\(host)"),
+              let request = try? makeRequest(hostURL),
+              let key = request.url?.absoluteString else { return }
+        await Self.conditionalResponseCache.invalidate(for: key)
     }
 
     private static func preferredSnapshot(_ lhs: FootballLiveMatch, _ rhs: FootballLiveMatch) -> FootballLiveMatch {
@@ -556,7 +573,15 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         }
         // 观测时间取响应到达时刻：写入合并用它判断新旧，请求发起时刻会被先发后到的响应误导。
         let receivedAt = fetched.metadata.receivedAt
-        let payload = try JSONDecoder().decode(ESPNFootballDetailDTO.self, from: fetched.data)
+        let payload: ESPNFootballDetailDTO
+        do {
+            payload = try JSONDecoder().decode(ESPNFootballDetailDTO.self, from: fetched.data)
+        } catch {
+            await invalidateConditionalResponse(host: fetched.metadata.host) { host in
+                try Self.makeDetailRequest(host: host, leagueSlug: leagueSlug, eventID: eventID)
+            }
+            throw error
+        }
         return FootballLiveMatchDetailPayload(
             detail: ESPNFootballDetailMapper.map(payload, eventID: eventID, receivedAt: receivedAt),
             snapshot: ESPNFootballDetailMapper.snapshot(from: payload, receivedAt: receivedAt)
@@ -573,8 +598,19 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         }
         // 观测时间取响应到达时刻，保证乱序返回时以“谁先观测到”判定新旧。
         let receivedAt = fetched.metadata.receivedAt
-        let event = try JSONDecoder().decode(ESPNFootballScoreboardDTO.Event.self, from: fetched.data)
+        let event: ESPNFootballScoreboardDTO.Event
+        do {
+            event = try JSONDecoder().decode(ESPNFootballScoreboardDTO.Event.self, from: fetched.data)
+        } catch {
+            await invalidateConditionalResponse(host: fetched.metadata.host) { host in
+                try Self.makeSnapshotRequest(host: host, leagueSlug: leagueSlug, eventID: eventID)
+            }
+            throw error
+        }
         guard let snapshot = ESPNFootballMapper.snapshot(from: event, receivedAt: receivedAt) else {
+            await invalidateConditionalResponse(host: fetched.metadata.host) { host in
+                try Self.makeSnapshotRequest(host: host, leagueSlug: leagueSlug, eventID: eventID)
+            }
             throw ESPNFootballProviderError.invalidResponse
         }
         return snapshot
