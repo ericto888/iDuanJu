@@ -737,7 +737,7 @@ struct FootballLiveHomeView: View {
                     to: Calendar.current.startOfDay(for: now)
                 ) ?? now.addingTimeInterval(300)
                 let periodicCheck = now.addingTimeInterval(300)
-                let wakeAt = min(nextTransition, nextMidnight, periodicCheck)
+                let wakeAt = min(nextTransition, min(nextMidnight, periodicCheck))
                 let sleepSeconds = max(0.1, wakeAt.timeIntervalSince(now))
 
                 do {
