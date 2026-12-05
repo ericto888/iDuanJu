@@ -83,22 +83,17 @@ enum FootballStatNames {
 }
 
 extension FootballLiveTeam {
-    private var localizedNames: (primary: String, english: String?) {
+    /// 插件提供并确认中文名时显示中文；否则直接回退到 ESPN 原始英文名。
+    var displayName: String {
         let mapped = pluginChineseName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let chinese = mapped?.isEmpty == false
-            ? mapped
-            : FootballTeamNameMap.chineseName(for: name, shortName: shortName)
-        if let chinese {
-            let rawEnglish = (shortName?.isEmpty == false ? shortName : nil) ?? name
-            return (chinese, rawEnglish == chinese ? nil : rawEnglish)
-        }
-        return (shortName ?? name, nil)
+        guard let mapped, !mapped.isEmpty else { return name }
+        return mapped
     }
 
-    /// 卡片 / 详情页优先显示插件确认的中文标准名，再回退 App 本地映射。
-    var displayName: String { localizedNames.primary }
-
-    /// 主标题为中文时展示在下方的小字英文原名。
-    var displayEnglishName: String? { localizedNames.english }
+    /// 只有插件中文名存在时才额外显示 ESPN 英文短名。
+    var displayEnglishName: String? {
+        guard displayName != name else { return nil }
+        let english = (shortName?.isEmpty == false ? shortName : nil) ?? name
+        return english == displayName ? nil : english
+    }
 }
- 
