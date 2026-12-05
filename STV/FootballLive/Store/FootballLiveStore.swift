@@ -473,6 +473,39 @@ final class FootballLiveStore: ObservableObject {
             }
         }
 
+        // A restored snapshot is the serving dataset. Revalidate only the UTC date
+        // partitions that are stale, active/near kickoff, or past their failure backoff.
+        // The initial no-cache path below still loads the selected leagues as a batch.
+        if !forceRefresh, !matches.isEmpty, date != nil {
+            let duePartitions = dueDatePartitions(leagueSlugs: slugs, date: date, now: Date())
+            guard !duePartitions.isEmpty else {
+                isLoading = false
+                return
+            }
+            isLoading = false
+            var offset = 0
+            while offset < duePartitions.count, !Task.isCancelled {
+                let end = min(offset + 3, duePartitions.count)
+                let batch = Array(duePartitions[offset..<end])
+                offset = end
+                await withTaskGroup(of: Void.self) { group in
+                    for (slug, utcDateKey) in batch {
+                        group.addTask { [weak self] in
+                            await self?.refreshDatePartition(
+                                leagueSlug: slug,
+                                utcDateKey: utcDateKey,
+                                selectedLeagueSlugs: slugs,
+                                date: date,
+                                refreshID: refreshID
+                            )
+                        }
+                    }
+                    await group.waitForAll()
+                }
+            }
+            return
+        }
+
         isLoading = true
         lastError = nil
         let service = self.service
@@ -1550,6 +1583,37 @@ final class FootballLiveStore: ObservableObject {
 
     /// 判断某个日期能否直接用内存快照展示而不发起请求。
     /// 直播中的比分与进行时间必须继续刷新；含未开始比赛的日期在有效期内直接复用。
+    /// Select only partitions that are eligible for revalidation. Failed partitions
+    /// respect their independent Retry-After/backoff deadline instead of retrying on every activation.
+    private func dueDatePartitions(leagueSlugs: [String], date: Date?, now: Date) -> [(String, String)] {
+        guard let date else { return [] }
+        let dateKeys = ESPNFootballProvider.utcDaysCovering(localDate: date).map { Self.utcDatePartitionKey(for: $0) }
+        var due: [(String, String)] = []
+        for slug in leagueSlugs {
+            for dateKey in dateKeys {
+                let key = Self.datePartitionStateKey(leagueSlug: slug, utcDateKey: dateKey)
+                if let failure = datePartitionFailures[key] {
+                    if failure.retryNotBefore <= now { due.append((slug, dateKey)) }
+                    continue
+                }
+                let lastSuccess = datePartitionSuccessAt[key] ?? lastReceivedAt ?? .distantPast
+                let partitionMatches = matches.filter {
+                    $0.leagueSlug == slug && $0.kickoffAt.map { Self.utcDatePartitionKey(for: $0) } == dateKey
+                }
+                let activeOrNearKickoff = partitionMatches.contains { match in
+                    if [.live, .halftime, .extraTime, .penalties].contains(match.displayState(now: now)) { return true }
+                    guard match.state == .scheduled, let kickoff = match.kickoffAt else { return false }
+                    let untilKickoff = kickoff.timeIntervalSince(now)
+                    return untilKickoff <= 15 * 60 && untilKickoff >= -15 * 60
+                }
+                if now.timeIntervalSince(lastSuccess) >= 60 || activeOrNearKickoff {
+                    due.append((slug, dateKey))
+                }
+            }
+        }
+        return due
+    }
+
     /// Revalidate stale, active/live-window, or failed partitions while keeping the snapshot visible.
     private static func canServeFromMemory(_ snapshot: MemorySnapshot, leagueSlugs: [String], date: Date?) -> Bool {
         !shouldRevalidate(snapshot, leagueSlugs: leagueSlugs, date: date, now: Date())
