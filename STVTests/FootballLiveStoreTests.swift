@@ -32,6 +32,31 @@ final class FootballLiveStoreTests: XCTestCase {
         ))
     }
 
+    func testOverlappingScoreboardCallsCoalescePerLeagueAndDate() async throws {
+        actor Counter {
+            private(set) var calls = 0
+            func record() { calls += 1 }
+            func value() -> Int { calls }
+        }
+        struct Stub: FootballLiveScoreboardProviding {
+            let counter: Counter
+            func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] {
+                await counter.record()
+                try await Task.sleep(nanoseconds: 80_000_000)
+                return []
+            }
+        }
+
+        let counter = Counter()
+        let service = ESPNFootballService(provider: Stub(counter: counter))
+        async let first = service.fetchScoreboards(leagueSlugs: ["eng.1"])
+        async let second = service.fetchScoreboards(leagueSlugs: ["eng.1"])
+        let _ = try await (first, second)
+
+        let calls = await counter.value()
+        XCTAssertEqual(calls, 1)
+    }
+
     func testLeaguePollingJitterIsDeterministicAndDoesNotDelayDeadline() {
         let first = FootballLiveScheduler.jitteredDelay(45, leagueSlug: "eng.1")
         let second = FootballLiveScheduler.jitteredDelay(45, leagueSlug: "eng.1")
