@@ -290,10 +290,10 @@
 
 | 阶段 | 内容 | 当前状态 |
 |---|---|---|
-| Phase 0 稳定化 | 修测试编译、失败状态清理、失败作用域隔离、UI stale 语义 | 未完成 |
-| Phase 1 新鲜度模型 | per-league/per-event 时间戳、内容指纹、条件请求、结构化错误 | 未完成 |
-| Phase 2 刷新架构 | Scoreboard 为主 + 单场纠偏 + per-event 退避 + 请求预算 | 已完成主体，缺预算/事件级调度 |
-| Phase 3 展示正确性 | 单一 ticker、时钟插值、分级 stale、延迟开球文案 | 部分完成 |
+| Phase 0 稳定化 | 测试签名源码修复、失败状态清理、失败作用域隔离、UI stale 语义 | 源码修改已完成；编译/测试未验证 |
+| Phase 1 新鲜度模型 | per-event 观测/变化时间、来源、ETag/304、响应完整性 | 基础能力已实现；持久化/指标与结构化错误待完善 |
+| Phase 2 刷新架构 | Scoreboard 主链路、EventRefreshState、令牌桶、抖动、in-flight 去重 | 主体已实现；仍需静态复核与真机观测 |
+| Phase 3 展示正确性 | ticker 降频、时钟插值、分级 stale、延迟开球文案 | 延迟开球文案已修；ticker/时钟插值待完成 |
 | Phase 4 度量与决策 | 全链路日志、指标、Scoreboard vs Snapshot 对照 | 未完成 |
 | Phase 5 规模化 | 服务端聚合 + WebSocket/SSE，或商业实时数据源 | 可选 |
 
@@ -302,7 +302,8 @@
 ### P0：阻塞验证/合并
 
 1. **测试目标编译失败**
-   - 位置：`STVTests/FootballLiveMapperTests.swift` 第 632、647、660、676 行。
+   - 位置：`STVTests/FootballLiveMapperTests.swift` 原第 632、647、660、676 行。
+   - 当前状态：四处源码调用已补 `periodNumber:`；由于本轮按约束未运行编译/测试，测试 target 是否可编译仍未验证。
    - 原因：`FootballLiveStore.isStale` 已新增 `periodNumber:` 参数，但这些调用仍使用旧签名。
    - 影响：`STVTests` 整个 target 无法编译，新增测试全部无法运行。
    - 修复方向：补齐参数，并把“测试 target 可编译”加入 CI。
@@ -313,32 +314,32 @@
    - 位置：`FootballLiveStore.liveSnapshotFailures`、`applyLeagueRefresh`、`apply(.batch)` 清理逻辑。
    - 原因：只在单场成功或整批成功时清理；逐联赛分区成功不清理；已完场/不再异常的 event 也不清理。
    - 影响：`isStale` 可能长期为真，缓存 TTL 长期为 0，用户持续看到陈旧提示。
-   - 修复方向：联赛 Scoreboard 成功时按联赛清理全部 event 失败；失败 key 只对当前异常 event 生效；增加时间戳过期。
+   - 当前状态：逐联赛 Scoreboard 成功按联赛清理 Snapshot 失败 key；失败提示仅针对当前查询中的 event，并在 15 分钟后过期。EventRefreshState 的失败退避独立保留，不会因一次健康 Scoreboard 轮询被清零。
 
 3. **`isStale` 语义混用**
    - 位置：Store 多处 `isStale = ...`，Views 中的失败提示与缓存提示。
    - 原因：一个布尔值同时表示赛程失败、单场失败、内容陈旧。
    - 影响：提示文案、重试动作、缓存策略无法分别处理。
-   - 修复方向：拆成 `scheduleStale`、`liveSnapshotStale`、`freshness`。
+   - 当前状态：已拆为 `scheduleStale`、`liveSnapshotStale`，并以 `isStale` 作为兼容聚合值；内容时间戳已记录，完整 freshness enum/分级策略仍待完善。
 
 4. **`activate` 与 `load` 的 stale 计算不一致**
    - 位置：`FootballLiveStore.activate`。
    - 原因：切回内存快照时只考虑联赛失败，未考虑单场失败。
-   - 修复方向：统一从新鲜度模型派生。
+   - 当前状态：`load`、`activate`、分区刷新和单场刷新统一调用 `updateFreshnessState()` 派生聚合状态。
 
 ### P2：扩展性/性能/体验
 
 5. **无请求预算与确定性抖动**
    - 原因：每个到期联赛 20 秒整批刷新，多联赛时请求集中。
-   - 修复方向：全局令牌桶 + 抖动 + 429 自动降速；预算不因手动刷新突破。
+   - 当前状态：已加入 24 请求/分钟、4 个突发令牌、并发 3 的全局令牌桶；429 自动降速并逐步恢复，预算速率持久化；联赛稳定抖动只提前不延后截止时间。
 
 6. **纠偏层缺 per-event 调度**
    - 原因：所有异常 event 共用 120 秒冷却，没有按失败次数、优先级独立退避。
-   - 修复方向：事件级 `nextDueAt`、`failureStreak`、冷却与优先级队列。
+   - 当前状态：已加入 EventRefreshState 的 `nextDueAt`、`failureStreak`，按 120/240/480/900 秒退避；自动/手动每轮分别最多 2/5 场。
 
 7. **开球 mismatch 窗口仍为 4 小时**
    - 原因：长期 scheduled 的异常比赛会持续进入纠偏候选。
-   - 修复方向：窗口缩到开球后 10–15 分钟；窗口内 scheduled 使用更长退避；每轮限制纠偏数量。
+   - 当前状态：Snapshot mismatch 窗口已收窄至开球后 15 分钟，并限制每轮纠偏数量。
 
 8. **1 秒全页 ticker**
    - 原因：`displayNow` 每秒变化，整个首页与所有可见卡片重算。
@@ -346,7 +347,7 @@
 
 9. **缺少条件请求与内容指纹**
    - 原因：虽然采集了 ETag/Age，但没有 304 校验；`sourceUpdatedAt` 仍为 nil。
-   - 修复方向：条件 GET、`lastChangedAt`、内容指纹；区分请求成功与数据推进。
+   - 当前状态：已加入 ETag/Last-Modified 条件 GET、304 响应体复用与不完整响应失效；EventRefreshState 区分 `lastObservedAt`、`lastChangedAt`、`lastSource`。条件响应体目前仅进程内缓存。
 
 10. **赛程缓存策略仍偏粗**
     - 原因：非空赛程 24 小时 TTL。
@@ -354,7 +355,7 @@
 
 11. **延迟开球可能被展示为直播**
     - 原因：`displayState` 在开球 30 秒后把 scheduled 提升为 live。
-    - 修复方向：区分“已到开球、数据待确认”和“上游确认直播”，避免显示“直播中 + 空比分”。
+    - 当前状态：首页与详情页已区分“已开球 · 等待数据”和上游确认直播；分类仍按开球时间自动进入直播分组。
 
 ### P3：清理与一致性
 
@@ -362,7 +363,7 @@
 13. `lastError` 可能为空但 `isStale` 为 true，建议从结构化失败状态生成。
 14. DEBUG UI 测试 fixture 未实现 Snapshot provider，长时间运行/开球窗口场景可能进入失败状态。
 15. 失败信息会互相覆盖，建议按“赛程/直播”作用域分组展示。
-16. 无 per-league in-flight 去重，未来新增调用方可能产生重复 Scoreboard 请求。
+16. 当前已在 Service 层按实例/联赛/日期合并重叠 Scoreboard 请求；仍需验证取消语义和快速下拉的单 follow-up 上限。
 
 ### 已由本轮远端提交解决/缓解的问题
 
