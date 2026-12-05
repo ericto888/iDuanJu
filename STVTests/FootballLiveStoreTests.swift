@@ -1243,6 +1243,30 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
     }
 
 
+    func testServiceFetchesExactlyOneUTCDatePartition() async throws {
+        actor RequestRecorder {
+            private var requestedKeys: [String] = []
+            func record(_ key: String) { requestedKeys.append(key) }
+            func keys() -> [String] { requestedKeys }
+        }
+        struct Stub: FootballLiveScoreboardProviding, FootballLiveDatePartitionProviding {
+            let recorder: RequestRecorder
+            func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] { [] }
+            func fetchScoreboardResult(leagueSlug: String, utcDateKey: String) async throws -> FootballLeagueScoreboardResult {
+                await recorder.record(utcDateKey)
+                return .success([], successfulDateKeys: [utcDateKey])
+            }
+        }
+
+        let recorder = RequestRecorder()
+        let service = ESPNFootballService(provider: Stub(recorder: recorder))
+        let result = try await service.fetchScoreboardPartition(leagueSlug: "eng.1", utcDateKey: "20261204")
+
+        XCTAssertTrue(result.isComplete)
+        XCTAssertEqual(result.successfulDateKeys, ["20261204"])
+        XCTAssertEqual(await recorder.keys(), ["20261204"])
+    }
+
     @MainActor
     func testDatePartitionBackoffGrowsAndCaps() {
         XCTAssertEqual(FootballLiveStore.datePartitionBackoff(for: 1), 30)
