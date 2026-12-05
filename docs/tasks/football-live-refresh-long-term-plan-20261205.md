@@ -760,3 +760,20 @@
 - `3f9e426c0c73255d737f6245b2f56c38d274b0e1` — 清理日期请求诊断代码缩进。
 
 因此当前 refreshID 已覆盖赛事比分首页的首次 Scoreboard、UTC 日期重试、单场 snapshot 纠偏，以及赛事详情加载；非刷新型诊断/探测接口不纳入首页刷新 ID 生命周期。
+
+### 第十三轮：诊断链路与缓存兼容静态审查
+
+- `a9fc4a60e037ef9f1b4470c5f9237aa314df9ba8` — Service 增加可追踪的详情和单场 snapshot Provider 协议；Store 将同一逻辑 refreshID 传入详情和单场纠偏请求，覆盖 ESPN 的三个主要数据通道。
+- `957ec269e9cd30c4a08c6f6397a2909a4652e1c7` — 修复 Service 并发调度中首批三个联赛与后续联赛使用不同 coalescer key 的问题；统一为 Service scope + league + date，且不把 refreshID 放入去重键，避免同一 scoreboard 物理请求被拆分。
+- `e6fb5d14f19ca8b97ce213c5c71fb1392e9ef06d` — HTTP 非 2xx 响应在 Provider 层记录 refreshID、端点标签、Host、耗时、HTTP 状态和响应字节数；429 的每次尝试也纳入诊断。
+- `c9e444f8c46107a24398d797d7265f32473795f1` — 日期失败状态加入缓存快照后，仍允许读取 schema v1 的旧比分和详情缓存；写入继续使用当前 schema v2。
+- `c729da6c2d5a8817947bfb98473b0762296883ea` — 增加 schema v1 缓存读取回归测试源码。
+
+**当前静态审查发现与边界：**
+1. scoreboard 首次整批、UTC 日期分区、match detail、单场 snapshot 均可沿用同一个逻辑 refreshID；Coalescer 合并时以真正发起网络请求的物理请求 refreshID 为准。
+2. Coalescer key 已统一，refreshID 不参与 key；不同逻辑刷新对同一 league/date 的重叠请求可复用同一个物理请求。
+3. HTTP 非 2xx 已有结构化日志字段，但失败响应尚未统一保存为 `ESPNResponseMetadata` 样本，因此 Store 的 P50/P95 仍只基于成功响应；失败耗时通过 Provider 日志单独观察。
+4. schema v1 旧缓存兼容已补读路径与测试源码；需要运行 XCTest 才能确认旧 JSON 的 Codable 解码和清理路径。
+5. ESPN 辅助端点（如联赛目录/诊断探测）并非全部纳入 Store 的 refreshID 生命周期；它们不参与首页 scoreboard 日期调度。若后续要求所有 ESPN 流量统一追踪，再单独扩展。
+
+**验证状态不变：** 本轮仍未运行 XCTest、Swift 编译、模拟器、IPA 或 GitHub Actions。以上均为代码静态修改和审查结果，不代表构建通过。
