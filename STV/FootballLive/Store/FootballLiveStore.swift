@@ -736,12 +736,16 @@ final class FootballLiveStore: ObservableObject {
             let accepted = applySnapshot(snapshot, leagueSlug: leagueSlug)
             if let matchID = previousMatch?.id {
                 var state = eventRefreshStates[matchID] ?? EventRefreshState()
-                state.lastObservedAt = snapshot.receivedAt
-                state.lastSource = .snapshot
+                let isNewestObservation = snapshot.receivedAt >= (state.lastObservedAt ?? .distantPast)
+                if isNewestObservation {
+                    state.lastObservedAt = snapshot.receivedAt
+                    state.lastSource = .snapshot
+                }
                 state.failureStreak = 0
                 state.nextDueAt = Date().addingTimeInterval(120)
                 if accepted,
                    let previousMatch,
+                   snapshot.receivedAt >= previousMatch.receivedAt,
                    let updatedMatch = matches.first(where: { $0.id == matchID }),
                    Self.hasMeaningfulProgress(from: previousMatch, to: updatedMatch) {
                     state.lastChangedAt = snapshot.receivedAt
@@ -1055,10 +1059,13 @@ final class FootballLiveStore: ObservableObject {
         let previousByID = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         for candidate in incoming {
             var state = eventRefreshStates[candidate.id] ?? EventRefreshState()
-            state.lastObservedAt = max(state.lastObservedAt ?? .distantPast, candidate.receivedAt)
-            state.lastSource = .scoreboard
+            let isNewestObservation = candidate.receivedAt >= (state.lastObservedAt ?? .distantPast)
+            if isNewestObservation {
+                state.lastObservedAt = candidate.receivedAt
+                state.lastSource = .scoreboard
+            }
             if let old = previousByID[candidate.id] {
-                let responseIsAcceptable = !Self.isStale(
+                let responseIsAcceptable = candidate.receivedAt >= old.receivedAt && !Self.isStale(
                     state: candidate.state,
                     periodNumber: candidate.periodNumber,
                     elapsedSeconds: candidate.elapsedSeconds,
