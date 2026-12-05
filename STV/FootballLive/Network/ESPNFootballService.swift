@@ -306,10 +306,25 @@ final class ESPNFootballService: Sendable {
 
     private static func isRetryableFailure(_ message: String) -> Bool {
         if message.contains("rateLimited") || message.contains("httpStatus(429)") { return false }
-        guard let marker = message.range(of: "httpStatus("),
-              let end = message[marker.upperBound...].firstIndex(of: ")"),
-              let status = Int(message[marker.upperBound..<end]) else { return true }
-        return status == 408 || status >= 500
+
+        let pattern = #"httpStatus\((\d{3})\)"#
+        let expression = try? NSRegularExpression(pattern: pattern)
+        let fullRange = NSRange(message.startIndex..<message.endIndex, in: message)
+        let statuses = (expression?.matches(in: message, range: fullRange) ?? []).compactMap { match -> Int? in
+            guard let range = Range(match.range(at: 1), in: message) else { return nil }
+            return Int(message[range])
+        }
+        if statuses.contains(408) || statuses.contains(where: { $0 >= 500 }) {
+            return true
+        }
+        guard !statuses.isEmpty else { return true }
+
+        // A permanent HTTP error in one UTC date must not suppress retry for a
+        // separate date that failed due to a transient transport problem.
+        return [
+            "network", "connection", "offline", "timeout", "timed out",
+            "NSURLErrorDomain", "temporarily"
+        ].contains { message.localizedCaseInsensitiveContains($0) }
     }
 
     /// A retry may succeed for a different UTC date than the first attempt.
