@@ -201,7 +201,7 @@ enum ESPNFootballProviderError: Error {
     }
 }
 
-final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveTraceableScoreboardProviding, FootballLiveMatchDetailProviding, FootballLiveMatchSnapshotProviding, @unchecked Sendable {
+final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveTraceableScoreboardProviding, FootballLiveTraceableMatchDetailProviding, FootballLiveTraceableMatchSnapshotProviding, @unchecked Sendable {
     static let providerID = "espn"
     private static let requestLimiter = ESPNRequestLimiter(limit: 3)
     private static let conditionalResponseCache = ESPNConditionalResponseCache()
@@ -699,9 +699,13 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
     }
 
     func fetchMatchDetail(leagueSlug: String, eventID: String) async throws -> FootballLiveMatchDetailPayload {
+        try await fetchMatchDetail(leagueSlug: leagueSlug, eventID: eventID, refreshID: UUID().uuidString)
+    }
+
+    func fetchMatchDetail(leagueSlug: String, eventID: String, refreshID: String) async throws -> FootballLiveMatchDetailPayload {
         guard Self.isValidLeagueSlug(leagueSlug) else { throw ESPNFootballProviderError.invalidLeagueSlug }
         guard Self.isValidEventID(eventID), !hosts.isEmpty else { throw ESPNFootballProviderError.invalidEventID }
-        let fetched = try await fetchData { host in
+        let fetched = try await fetchData(refreshID: refreshID) { host in
             try Self.makeDetailRequest(host: host, leagueSlug: leagueSlug, eventID: eventID)
         }
         // 观测时间取响应到达时刻：写入合并用它判断新旧，请求发起时刻会被先发后到的响应误导。
@@ -724,9 +728,13 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveT
     /// 真正的单场刷新：`/scoreboard/{eventID}` 只返回这一场（实测约 7KB），
     /// 用它替代“拉整个联赛 scoreboard 再筛一场”，也避免 dates= 查询命中 CDN 旧响应。
     func fetchMatchSnapshot(leagueSlug: String, eventID: String) async throws -> FootballLiveMatchSnapshot {
+        try await fetchMatchSnapshot(leagueSlug: leagueSlug, eventID: eventID, refreshID: UUID().uuidString)
+    }
+
+    func fetchMatchSnapshot(leagueSlug: String, eventID: String, refreshID: String) async throws -> FootballLiveMatchSnapshot {
         guard Self.isValidLeagueSlug(leagueSlug) else { throw ESPNFootballProviderError.invalidLeagueSlug }
         guard Self.isValidEventID(eventID), !hosts.isEmpty else { throw ESPNFootballProviderError.invalidEventID }
-        let fetched = try await fetchData { host in
+        let fetched = try await fetchData(refreshID: refreshID) { host in
             try Self.makeSnapshotRequest(host: host, leagueSlug: leagueSlug, eventID: eventID)
         }
         // 观测时间取响应到达时刻，保证乱序返回时以“谁先观测到”判定新旧。
