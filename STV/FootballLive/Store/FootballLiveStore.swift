@@ -1613,7 +1613,7 @@ final class FootballLiveStore: ObservableObject {
 
     private static func isOrderedBefore(_ lhs: FootballLiveMatch, _ rhs: FootballLiveMatch) -> Bool {
         switch (lhs.kickoffAt, rhs.kickoffAt) {
-        case let (a?, b?): return a < b
+        case let (a?, b?) where a != b: return a < b
         case (_?, nil): return true
         case (nil, _?): return false
         default: return lhs.id < rhs.id
