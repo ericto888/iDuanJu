@@ -631,6 +631,7 @@ final class FootballLiveMapperTests: XCTestCase {
         oldRegularTime.receivedAt = receivedAt.addingTimeInterval(10)
         XCTAssertTrue(FootballLiveStore.isStale(
             state: oldRegularTime.state,
+            periodNumber: oldRegularTime.periodNumber,
             elapsedSeconds: oldRegularTime.elapsedSeconds,
             receivedAt: oldRegularTime.receivedAt,
             against: penalties
@@ -646,6 +647,7 @@ final class FootballLiveMapperTests: XCTestCase {
         oldSecondHalf.receivedAt = receivedAt.addingTimeInterval(20)
         XCTAssertTrue(FootballLiveStore.isStale(
             state: oldSecondHalf.state,
+            periodNumber: oldSecondHalf.periodNumber,
             elapsedSeconds: oldSecondHalf.elapsedSeconds,
             receivedAt: oldSecondHalf.receivedAt,
             against: extraTime
@@ -659,6 +661,7 @@ final class FootballLiveMapperTests: XCTestCase {
         secondHalf.receivedAt = receivedAt.addingTimeInterval(30)
         XCTAssertFalse(FootballLiveStore.isStale(
             state: secondHalf.state,
+            periodNumber: secondHalf.periodNumber,
             elapsedSeconds: secondHalf.elapsedSeconds,
             receivedAt: secondHalf.receivedAt,
             against: halftime
@@ -675,6 +678,7 @@ final class FootballLiveMapperTests: XCTestCase {
         correctedScore.receivedAt = receivedAt.addingTimeInterval(40)
         XCTAssertFalse(FootballLiveStore.isStale(
             state: correctedScore.state,
+            periodNumber: correctedScore.periodNumber,
             elapsedSeconds: correctedScore.elapsedSeconds,
             receivedAt: correctedScore.receivedAt,
             against: beforeVAR
