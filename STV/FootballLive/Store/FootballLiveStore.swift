@@ -126,17 +126,12 @@ final class FootballLiveStore: ObservableObject {
     }
 
     private func clearSnapshotFailures(forLeagueSlug leagueSlug: String) {
+        // Clear the visible failure for this league, but preserve each event's retry
+        // streak/deadline until the event itself progresses or its Snapshot succeeds.
         liveSnapshotFailures = Self.clearingSnapshotFailures(
             forLeagueSlug: leagueSlug,
             from: liveSnapshotFailures
         )
-        let leagueMatchIDs = Set(matches.filter { $0.leagueSlug == leagueSlug }.map(\.id))
-        for matchID in leagueMatchIDs {
-            guard var state = eventRefreshStates[matchID] else { continue }
-            state.failureStreak = 0
-            state.nextDueAt = nil
-            eventRefreshStates[matchID] = state
-        }
     }
 
     static func snapshotFailureBackoff(for failureStreak: Int) -> TimeInterval {
