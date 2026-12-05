@@ -119,8 +119,8 @@ final class FootballLiveScheduler {
                 let dueSlugs = slugs.filter { (states[$0]?.nextDueAt ?? .distantFuture) <= now }
                 guard !dueSlugs.isEmpty else { continue }
                 // Daily fixtures are effectively static after the first scoreboard load.
-                // For leagues with displayed-live matches, refresh each live event through its
-                // lightweight snapshot endpoint instead of re-downloading the whole league schedule.
+                // For leagues with displayed-live or kickoff-window matches, refresh each event through
+                // its lightweight snapshot endpoint instead of re-downloading the whole league schedule.
                 let dynamicDueSlugs = dueSlugs.filter { slug in
                     Self.hasRefreshableMatch(store.matches.filter { $0.leagueSlug == slug }, now: now)
                 }
