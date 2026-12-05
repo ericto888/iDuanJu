@@ -29,7 +29,8 @@ enum FootballLiveJSProvider {
                 installed.manifest.version,
                 team.id,
                 FootballTeamNameMap.normalize(team.name),
-                FootballTeamNameMap.normalize(team.shortName ?? "")
+                FootballTeamNameMap.normalize(team.shortName ?? ""),
+                FootballTeamNameMap.normalize(team.abbreviation ?? "")
             ].joined(separator: "|")
         }
 
@@ -51,7 +52,8 @@ enum FootballLiveJSProvider {
             [
                 "id": team.id,
                 "name": team.name,
-                "shortName": team.shortName ?? ""
+                "shortName": team.shortName ?? "",
+                "abbreviation": team.abbreviation ?? ""
             ]
         }
         do {
