@@ -300,7 +300,7 @@ final class ESPNFootballService: Sendable {
                         }
                         guard !Task.isCancelled else { return (slugIndex, nil, "cancelled") }
 
-                    return (slugIndex, outcome.0, outcome.1)
+                        return (slugIndex, outcome.0, outcome.1)
                     }
                 }
             }
