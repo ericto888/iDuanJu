@@ -267,7 +267,8 @@ struct HomeFeedPage: View {
                     // Lazy: boards below the fold are neither built nor requested until they are scrolled to.
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if let first = boards.first { HomeHeroSection(feed: BoardCache.shared.feed(first), board: first).id(first.id) }
-                        if source == .hongguo { HomeContinueSection() }
+                        // 继续观看只跟随默认首屏来源展示，避免每个来源页重复同一条全局列表。
+                        if isPrimary { HomeContinueSection() }
                         sections(boards)
                     }
                     .id(boardCache.revision)
