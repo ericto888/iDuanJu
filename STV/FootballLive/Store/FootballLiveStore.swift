@@ -367,10 +367,13 @@ final class FootballLiveStore: ObservableObject {
             leagueFailureMessages = leagueFailureMessages.filter { !due.contains($0.key) }
             leagueFailureMessages.merge(fetched.failureMessages) { _, new in new }
             updateFreshnessState()
-            lastError = leagueFailureMessages.isEmpty ? nil : leagueFailureMessages
+            let partitionError = leagueFailureMessages
                 .sorted { $0.key < $1.key }
                 .map { "\($0.key): \($0.value)" }
                 .joined(separator: "; ")
+            lastError = !partitionError.isEmpty
+                ? partitionError
+                : (liveSnapshotStale ? "个别比赛单场纠偏失败，仍保留联赛 Scoreboard 数据。" : nil)
             let now = Date()
             lastReceivedAt = now
             isLoading = false
@@ -487,10 +490,13 @@ final class FootballLiveStore: ObservableObject {
         leagueRetryNotBefore[leagueSlug] = nil
         clearSnapshotFailures(forLeagueSlug: leagueSlug)
         updateFreshnessState()
-        lastError = leagueFailureMessages.isEmpty ? nil : leagueFailureMessages
+        let partitionError = leagueFailureMessages
             .sorted { $0.key < $1.key }
             .map { "\($0.key): \($0.value)" }
             .joined(separator: "; ")
+        lastError = !partitionError.isEmpty
+            ? partitionError
+            : (liveSnapshotStale ? "个别比赛单场纠偏失败，仍保留联赛 Scoreboard 数据。" : nil)
         lastReceivedAt = Date()
     }
 
