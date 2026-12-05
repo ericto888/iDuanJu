@@ -156,6 +156,29 @@ private struct ESPNFetchedResponse {
     let metadata: ESPNResponseMetadata
 }
 
+private actor ESPNConditionalResponseCache {
+    struct Entry: Sendable {
+        let data: Data
+        let metadata: ESPNResponseMetadata
+    }
+
+    private let maximumEntries = 128
+    private var entries: [String: Entry] = [:]
+
+    func entry(for key: String) -> Entry? { entries[key] }
+
+    func store(_ entry: Entry, for key: String) {
+        entries[key] = entry
+        guard entries.count > maximumEntries else { return }
+        let overflow = entries.count - maximumEntries
+        let oldest = entries
+            .sorted { $0.value.metadata.receivedAt < $1.value.metadata.receivedAt }
+            .prefix(overflow)
+            .map(\.key)
+        for key in oldest { entries[key] = nil }
+    }
+}
+
 enum ESPNFootballProviderError: Error {
     case invalidLeagueSlug
     case invalidEventID
@@ -173,6 +196,7 @@ enum ESPNFootballProviderError: Error {
 final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding, FootballLiveMatchDetailProviding, FootballLiveMatchSnapshotProviding, @unchecked Sendable {
     static let providerID = "espn"
     private static let requestLimiter = ESPNRequestLimiter(limit: 3)
+    private static let conditionalResponseCache = ESPNConditionalResponseCache()
     private let session: URLSession
     private let hosts: [URL]
 
@@ -693,10 +717,36 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         makeRequest: (URL) throws -> URLRequest,
         isRetry: Bool = false
     ) async throws -> ESPNFetchedResponse {
-        let request = try makeRequest(host)
+        var request = try makeRequest(host)
+        let cacheKey = request.url?.absoluteString
+        let cachedEntry = if let cacheKey {
+            await Self.conditionalResponseCache.entry(for: cacheKey)
+        } else {
+            nil
+        }
+        if let entityTag = cachedEntry?.metadata.entityTag {
+            request.setValue(entityTag, forHTTPHeaderField: "If-None-Match")
+        }
+        if let lastModified = cachedEntry?.metadata.lastModified {
+            request.setValue(Self.httpDateString(lastModified), forHTTPHeaderField: "If-Modified-Since")
+        }
         let (data, response) = try await performRequest(request)
         guard let http = response as? HTTPURLResponse else {
             throw ESPNFootballProviderError.invalidResponse
+        }
+        if http.statusCode == 304 {
+            guard let cacheKey, let cachedEntry else {
+                throw ESPNFootballProviderError.invalidResponse
+            }
+            let metadata = Self.mergingResponseMetadata(
+                Self.responseMetadata(from: http),
+                fallback: cachedEntry.metadata
+            )
+            await Self.conditionalResponseCache.store(
+                ESPNConditionalResponseCache.Entry(data: cachedEntry.data, metadata: metadata),
+                for: cacheKey
+            )
+            return ESPNFetchedResponse(data: cachedEntry.data, metadata: metadata)
         }
         guard (200..<300).contains(http.statusCode) else {
             if http.statusCode == 429 {
@@ -716,7 +766,38 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
             }
             throw ESPNFootballProviderError.httpStatus(http.statusCode)
         }
-        return ESPNFetchedResponse(data: data, metadata: Self.responseMetadata(from: http))
+        let metadata = Self.responseMetadata(from: http)
+        if let cacheKey {
+            await Self.conditionalResponseCache.store(
+                ESPNConditionalResponseCache.Entry(data: data, metadata: metadata),
+                for: cacheKey
+            )
+        }
+        return ESPNFetchedResponse(data: data, metadata: metadata)
+    }
+
+    private static func httpDateString(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        return formatter.string(from: date)
+    }
+
+    private static func mergingResponseMetadata(
+        _ current: ESPNResponseMetadata,
+        fallback: ESPNResponseMetadata
+    ) -> ESPNResponseMetadata {
+        ESPNResponseMetadata(
+            host: current.host ?? fallback.host,
+            receivedAt: current.receivedAt,
+            serverDate: current.serverDate ?? fallback.serverDate,
+            lastModified: current.lastModified ?? fallback.lastModified,
+            ageSeconds: current.ageSeconds ?? fallback.ageSeconds,
+            entityTag: current.entityTag ?? fallback.entityTag,
+            cacheControl: current.cacheControl ?? fallback.cacheControl,
+            cacheStatus: current.cacheStatus ?? fallback.cacheStatus
+        )
     }
 
     private static func responseMetadata(from response: HTTPURLResponse) -> ESPNResponseMetadata {
@@ -799,7 +880,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         request.setValue("iDuanJu/FootballLive", forHTTPHeaderField: "User-Agent")
         // URLCache is disabled, but ESPN sits behind a CDN. Ask intermediaries
         // to revalidate rather than serving a still-fresh cached scoreboard object.
-        request.setValue("no-cache, no-store, max-age=0", forHTTPHeaderField: "Cache-Control")
+        request.setValue("no-cache, max-age=0", forHTTPHeaderField: "Cache-Control")
         request.setValue("no-cache", forHTTPHeaderField: "Pragma")
         return request
     }
