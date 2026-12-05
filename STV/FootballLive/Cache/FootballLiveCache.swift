@@ -69,7 +69,7 @@ actor FootballLiveCache {
         let url = fileURL(providerID: providerID, cacheKey: cacheKey, kind: "scoreboard")
         guard let data = try? Data(contentsOf: url),
               let snapshot = try? JSONDecoder().decode(FootballLiveCacheSnapshot.self, from: data),
-              snapshot.schemaVersion == schemaVersion,
+              (1...schemaVersion).contains(snapshot.schemaVersion),
               snapshot.providerID == providerID,
               snapshot.cacheKey == cacheKey else { return nil }
         return FootballLiveCacheEntry(
@@ -103,7 +103,7 @@ actor FootballLiveCache {
         let url = fileURL(providerID: providerID, cacheKey: key, kind: "detail")
         guard let data = try? Data(contentsOf: url),
               let snapshot = try? JSONDecoder().decode(FootballLiveDetailCacheSnapshot.self, from: data),
-              snapshot.schemaVersion == schemaVersion,
+              (1...schemaVersion).contains(snapshot.schemaVersion),
               snapshot.providerID == providerID, snapshot.cacheKey == key else { return nil }
         return FootballLiveDetailCacheEntry(detail: snapshot.detail, savedAt: snapshot.savedAt,
                                             expiresAt: snapshot.expiresAt, isStale: now >= snapshot.expiresAt)
@@ -140,11 +140,11 @@ actor FootballLiveCache {
             let savedAt: Date
             let expiresAt: Date
             if let snapshot = try? JSONDecoder().decode(FootballLiveCacheSnapshot.self, from: data),
-               snapshot.schemaVersion == schemaVersion {
+               (1...schemaVersion).contains(snapshot.schemaVersion) {
                 savedAt = snapshot.savedAt
                 expiresAt = snapshot.expiresAt
             } else if let snapshot = try? JSONDecoder().decode(FootballLiveDetailCacheSnapshot.self, from: data),
-                      snapshot.schemaVersion == schemaVersion {
+                      (1...schemaVersion).contains(snapshot.schemaVersion) {
                 savedAt = snapshot.savedAt
                 expiresAt = snapshot.expiresAt
             } else {
