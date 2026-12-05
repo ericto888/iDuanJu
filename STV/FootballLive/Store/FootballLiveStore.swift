@@ -961,6 +961,9 @@ final class FootballLiveStore: ObservableObject {
 
         guard let result else {
             let message = failure ?? "Scoreboard response incomplete"
+            // Cancellation is a control-flow outcome, not a provider failure.
+            // Keep the existing partition snapshot and its retry metadata untouched.
+            guard message != "cancelled" else { return }
             print("[FootballLive][Store] refreshID=\(refreshID) league=\(leagueSlug) failed=\(message)")
             if message != "cancelled", let date {
                 let dateKeys = ESPNFootballProvider.utcDaysCovering(localDate: date).map { Self.utcDatePartitionKey(for: $0) }
