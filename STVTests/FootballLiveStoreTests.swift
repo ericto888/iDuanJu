@@ -1240,6 +1240,7 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertEqual(FootballLiveStore.datePartitionBackoff(for: 9), 300)
     }
 
+    @MainActor
     func testSchedulerExpandsDeviceLocalDaysIntoUTCPartitionsIncludingDST() throws {
         func instant(_ value: String) throws -> Date {
             try XCTUnwrap(ISO8601DateFormatter().date(from: value))
