@@ -1243,6 +1243,41 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
     }
 
 
+    func testRetryAttemptMergeRetainsDifferentFailedUTCDatePartitions() {
+        let first = FootballLeagueScoreboardResult.incomplete(
+            [], reason: "first attempt failed Dec 04",
+            failedDateKeys: ["20261204"]
+        )
+        let second = FootballLeagueScoreboardResult.incomplete(
+            [], reason: "retry failed Dec 05",
+            failedDateKeys: ["20261205"]
+        )
+
+        let merged = ESPNFootballService.mergingIncompleteAttempts(first, second)
+
+        XCTAssertFalse(merged.isComplete)
+        XCTAssertEqual(merged.failedDateKeys, ["20261204", "20261205"])
+    }
+
+    func testRetryAttemptMergeClearsOnlyDatesConfirmedByEitherAttempt() {
+        let first = FootballLeagueScoreboardResult.incomplete(
+            [], reason: "Dec 04 failed; Dec 05 unavailable",
+            successfulDateKeys: ["20261205"],
+            failedDateKeys: ["20261204"]
+        )
+        let second = FootballLeagueScoreboardResult.incomplete(
+            [], reason: "Dec 04 recovered; Dec 05 failed",
+            successfulDateKeys: ["20261204"],
+            failedDateKeys: ["20261205"]
+        )
+
+        let merged = ESPNFootballService.mergingIncompleteAttempts(first, second)
+
+        XCTAssertTrue(merged.isComplete)
+        XCTAssertEqual(merged.successfulDateKeys, ["20261204", "20261205"])
+        XCTAssertTrue(merged.failedDateKeys.isEmpty)
+    }
+
     func testFootballLiveCachePersistsDatePartitionRetryState() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("FootballLiveCacheTests-\(UUID().uuidString)", isDirectory: true)
