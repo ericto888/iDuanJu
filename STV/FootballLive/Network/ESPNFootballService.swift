@@ -192,6 +192,10 @@ final class ESPNFootballService: Sendable {
         }
 
         try Task.checkCancellation()
+        for (index, result, failure) in results {
+            await onLeagueResult?(slugs[index], result, failure)
+        }
+
         var matchesByID: [String: FootballLiveMatch] = [:]
         var successful = Set<String>()
         var failed: Set<String> = []
@@ -272,7 +276,6 @@ final class ESPNFootballService: Sendable {
                     }
                     guard !Task.isCancelled else { return (slugIndex, nil, "cancelled") }
 
-                    await onLeagueResult?(slug, outcome.0, outcome.1)
                     return (slugIndex, outcome.0, outcome.1)
                 }
             }
@@ -298,8 +301,7 @@ final class ESPNFootballService: Sendable {
                         }
                         guard !Task.isCancelled else { return (slugIndex, nil, "cancelled") }
 
-                        await onLeagueResult?(slug, outcome.0, outcome.1)
-                        return (slugIndex, outcome.0, outcome.1)
+                    return (slugIndex, outcome.0, outcome.1)
                     }
                 }
             }
