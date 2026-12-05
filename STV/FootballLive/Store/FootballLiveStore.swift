@@ -387,6 +387,7 @@ final class FootballLiveStore: ObservableObject {
                             leagueSlug: slug,
                             key: key,
                             requestGeneration: requestGeneration,
+                            date: date,
                             refreshID: refreshID,
                             revisionsAtRequestStart: matchRevisionsAtRequestStart
                         )
@@ -463,6 +464,7 @@ final class FootballLiveStore: ObservableObject {
                         leagueSlug: slug,
                         key: key,
                         requestGeneration: requestGeneration,
+                        date: date,
                         refreshID: refreshID,
                         revisionsAtRequestStart: revisionsAtRequestStart
                     )
@@ -680,6 +682,7 @@ final class FootballLiveStore: ObservableObject {
         leagueSlug: String,
         key: String,
         requestGeneration: UInt64,
+        date: Date?,
         refreshID: String,
         revisionsAtRequestStart: [String: UInt64]
     ) {
@@ -688,10 +691,26 @@ final class FootballLiveStore: ObservableObject {
         if let result { recordResponseMetadata(result.responseMetadata, leagueSlug: leagueSlug) }
 
         guard let result else {
-            print("[FootballLive][Store] refreshID=\(refreshID) league=\(leagueSlug) failed=\(failure ?? "scoreboard response incomplete")")
+            let message = failure ?? "Scoreboard response incomplete"
+            print("[FootballLive][Store] refreshID=\(refreshID) league=\(leagueSlug) failed=\(message)")
+            if message != "cancelled", let date {
+                let dateKeys = ESPNFootballProvider.utcDaysCovering(localDate: date).map(Self.utcDatePartitionKey(for:))
+                for dateKey in dateKeys {
+                    let stateKey = Self.datePartitionStateKey(leagueSlug: leagueSlug, utcDateKey: dateKey)
+                    let streak = (datePartitionFailures[stateKey]?.failureStreak ?? 0) + 1
+                    datePartitionFailures[stateKey] = DatePartitionFailureState(
+                        failureStreak: streak,
+                        message: message,
+                        retryNotBefore: Date().addingTimeInterval(Self.datePartitionBackoff(for: streak))
+                    )
+                }
+                let failures = datePartitionFailures.filter { $0.key.hasPrefix("\(leagueSlug)|") }
+                leagueRetryNotBefore[leagueSlug] = failures.values.map(\.retryNotBefore).max()
+            } else {
+                leagueRetryNotBefore[leagueSlug] = nil
+            }
             failedLeagueSlugs.insert(leagueSlug)
-            leagueFailureMessages[leagueSlug] = failure ?? "Scoreboard response incomplete"
-            leagueRetryNotBefore[leagueSlug] = nil
+            leagueFailureMessages[leagueSlug] = message
             updateFreshnessState()
             lastError = leagueFailureMessages
                 .sorted { $0.key < $1.key }
