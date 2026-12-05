@@ -677,3 +677,9 @@
 - `3fa5c85dd2bd532572a406000734b6934a22b8cd`、`6d31dfc38c6278fbb05a6636e8c656f282475a08` — Store 日期刷新加载态改为引用计数，避免多个日期并发时第一个完成的请求提前关闭加载态；旧 generation 的任务结束也会释放计数，但不能清除新 generation 的加载态。
 - `3b7a58ab099137188109a149d9dc908c56aa099d` — Scheduler 对到期 UTC 日期按最多 3 个一组并发刷新，与 ESPN Service 现有三路并发预算对齐；日期刷新结束后再统一更新各自的调度状态。
 - `28bb3580dd09dae4b67be68f5ffd3455fdc8ce32` — 移除单个日期完成时提前清空共享加载态的路径，统一由引用计数收尾。
+
+**第十一轮最终收敛补充：**
+- `c266d8563ba5aa23c4db267725f38bd2e1030397`、`f2b7cd821db905fe9bec6f26e3eb56fc27f0c28d` — 新增 Service 单 UTC 日期调用契约测试源码，并避免 XCTest async autoclosure 用法。
+- `dae70c90370faa816acc6f8a90c885e359f9ed6f` — Scheduler 使用日期级 30/60/120/240/300 秒退避，不再误用原联赛级 60 秒起步策略。
+- `ec0976b60d69cf3cf3b7f0804983f37cad12453e` — 旧联赛级 retry deadline 汇总日期级最晚截止时间，保持兼容状态与日期级调度一致。
+- `808b295bf2434f5e1812cebb8f2c4f55a867d516` — 补记前述日期级并发、缓存保留及日期编码审查结论。
