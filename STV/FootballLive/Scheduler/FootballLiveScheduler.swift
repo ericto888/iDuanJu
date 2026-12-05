@@ -67,12 +67,12 @@ final class FootballLiveScheduler {
                 if !Task.isCancelled { self?.loopTask = nil }
             }
             await store.load(leagueSlugs: slugs, date: selectedDate)
-            let initiallyLiveSlugs = slugs.filter { slug in
-                Self.hasDisplayedLiveMatch(store.matches.filter { $0.leagueSlug == slug }, now: Date())
+            let initiallyRefreshableSlugs = slugs.filter { slug in
+                Self.hasRefreshableMatch(store.matches.filter { $0.leagueSlug == slug }, now: Date())
             }
-            if !initiallyLiveSlugs.isEmpty {
-                // Do not leave a persisted live score on screen until the first timer tick.
-                await store.refreshLiveMatches(leagueSlugs: initiallyLiveSlugs)
+            if !initiallyRefreshableSlugs.isEmpty {
+                // Refresh persisted live fixtures and matches reaching kickoff immediately on activation.
+                await store.refreshLiveMatches(leagueSlugs: initiallyRefreshableSlugs)
             }
             var states: [String: LeagueScheduleState] = [:]
             let initialNow = Date()
@@ -121,10 +121,10 @@ final class FootballLiveScheduler {
                 // Daily fixtures are effectively static after the first scoreboard load.
                 // For leagues with displayed-live matches, refresh each live event through its
                 // lightweight snapshot endpoint instead of re-downloading the whole league schedule.
-                let liveDueSlugs = dueSlugs.filter { slug in
-                    Self.hasDisplayedLiveMatch(store.matches.filter { $0.leagueSlug == slug }, now: now)
+                let dynamicDueSlugs = dueSlugs.filter { slug in
+                    Self.hasRefreshableMatch(store.matches.filter { $0.leagueSlug == slug }, now: now)
                 }
-                let scoreboardDueSlugs = dueSlugs.filter { !liveDueSlugs.contains($0) }
+                let scoreboardDueSlugs = dueSlugs.filter { !dynamicDueSlugs.contains($0) }
                 if !scoreboardDueSlugs.isEmpty {
                     await store.refreshLeaguePartitions(
                         scoreboardDueSlugs,
@@ -132,8 +132,10 @@ final class FootballLiveScheduler {
                         date: selectedDate
                     )
                 }
-                if !liveDueSlugs.isEmpty {
-                    await store.refreshLiveMatches(leagueSlugs: liveDueSlugs)
+                if !dynamicDueSlugs.isEmpty {
+                    // This includes scheduled fixtures entering kickoff, not only matches
+                    // already classified as live by the display-state threshold.
+                    await store.refreshLiveMatches(leagueSlugs: dynamicDueSlugs)
                 }
                 guard !Task.isCancelled else { break }
 
@@ -188,6 +190,15 @@ final class FootballLiveScheduler {
                 }
 
             }
+        }
+    }
+
+    private static func hasRefreshableMatch(_ matches: [FootballLiveMatch], now: Date) -> Bool {
+        matches.contains { match in
+            if hasDisplayedLiveMatch([match], now: now) { return true }
+            guard match.state == .scheduled, let kickoff = match.kickoffAt else { return false }
+            let elapsed = now.timeIntervalSince(kickoff)
+            return elapsed >= -10 && elapsed <= 4 * 3600
         }
     }
 
@@ -266,14 +277,14 @@ final class FootballLiveScheduler {
         for match in matches where match.state == .scheduled {
             guard let kickoff = match.kickoffAt else { continue }
             if kickoff > now {
-                // 开球前 10s 以内时至少再睡 10s，保证醒来时 ESPN 已开出状态而非恰好踩在开球秒。
+                // Wake shortly after the scheduled kickoff and request the single-event endpoint.
                 cap = min(cap, max(10, kickoff.timeIntervalSince(now) + 10))
             } else {
-                // 刚过开球、展示态尚未切到进行中的窗口（开球后 2 分钟）：
-                // 在切换点醒来一次，配合单场接口把“未开始”卡片尽快纠正。
-                let untilDisplayLive = kickoff.addingTimeInterval(120).timeIntervalSince(now) + 5
+                // If ESPN still reports scheduled, check again as soon as the 30s
+                // display-state grace window expires; do not wait for a full schedule interval.
+                let untilDisplayLive = kickoff.addingTimeInterval(35).timeIntervalSince(now)
                 if untilDisplayLive > 0 {
-                    cap = min(cap, max(10, untilDisplayLive))
+                    cap = min(cap, max(5, untilDisplayLive))
                 }
             }
         }
