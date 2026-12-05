@@ -90,6 +90,7 @@ final class FootballLiveStore: ObservableObject {
     @Published private(set) var liveSnapshotStale = false
     /// Last observed HTTP cache headers per league, retained for diagnosing stale CDN responses.
     @Published private(set) var responseMetadataByLeague: [String: [ESPNResponseMetadata]] = [:]
+    @Published private(set) var responseMetadataByDatePartition: [String: [ESPNResponseMetadata]] = [:]
 
     private let service: ESPNFootballService
     private let cache: FootballLiveCache
@@ -811,6 +812,15 @@ final class FootballLiveStore: ObservableObject {
         }
     }
 
+    static func responseDatePartitionKey(leagueSlug: String, requestLabel: String?) -> String? {
+        guard let requestLabel else { return nil }
+        let prefix = "scoreboard:\(leagueSlug):"
+        guard requestLabel.hasPrefix(prefix) else { return nil }
+        let dateKey = String(requestLabel.dropFirst(prefix.count))
+        guard dateKey.count == 8, dateKey.allSatisfy(\.isNumber) else { return nil }
+        return "\(leagueSlug)|\(dateKey)"
+    }
+
     private func recordResponseMetadata(_ metadata: [ESPNResponseMetadata], leagueSlug: String) {
         guard !metadata.isEmpty else { return }
         var history = Array((responseMetadataByLeague[leagueSlug] ?? []).suffix(50))
@@ -821,12 +831,29 @@ final class FootballLiveStore: ObservableObject {
         responseMetadataByLeague[leagueSlug] = boundedHistory
 
         let durations = boundedHistory.compactMap(\.durationMilliseconds).sorted()
-        guard !durations.isEmpty else { return }
-        let p50 = durations[max(0, Int(ceil(Double(durations.count) * 0.50)) - 1)]
-        let p95 = durations[max(0, Int(ceil(Double(durations.count) * 0.95)) - 1)]
-        let cached = boundedHistory.filter(\.isLikelyCached).count
         let refreshIDs = Set(metadata.compactMap(\.refreshID)).sorted()
-        print("[FootballLive][Diagnostics] league=\(leagueSlug) refreshIDs=\(refreshIDs.joined(separator: ",")) samples=\(durations.count) p50Ms=\(p50) p95Ms=\(p95) cacheBacked=\(cached)")
+        if !durations.isEmpty {
+            let p50 = durations[max(0, Int(ceil(Double(durations.count) * 0.50)) - 1)]
+            let p95 = durations[max(0, Int(ceil(Double(durations.count) * 0.95)) - 1)]
+            let cached = boundedHistory.filter(\.isLikelyCached).count
+            print("[FootballLive][Diagnostics] league=\(leagueSlug) refreshIDs=\(refreshIDs.joined(separator: ",")) samples=\(durations.count) p50Ms=\(p50) p95Ms=\(p95) cacheBacked=\(cached)")
+        }
+
+        for item in metadata {
+            guard let partitionKey = Self.responseDatePartitionKey(
+                leagueSlug: leagueSlug, requestLabel: item.requestLabel
+            ) else { continue }
+            var partitionHistory = Array((responseMetadataByDatePartition[partitionKey] ?? []).suffix(50))
+            if !partitionHistory.contains(item) { partitionHistory.append(item) }
+            let boundedPartitionHistory = Array(partitionHistory.suffix(50))
+            responseMetadataByDatePartition[partitionKey] = boundedPartitionHistory
+            let partitionDurations = boundedPartitionHistory.compactMap(\.durationMilliseconds).sorted()
+            guard !partitionDurations.isEmpty else { continue }
+            let p50 = partitionDurations[max(0, Int(ceil(Double(partitionDurations.count) * 0.50)) - 1)]
+            let p95 = partitionDurations[max(0, Int(ceil(Double(partitionDurations.count) * 0.95)) - 1)]
+            let cacheBacked = boundedPartitionHistory.filter(\.isLikelyCached).count
+            print("[FootballLive][Diagnostics] partition=\(partitionKey) refreshID=\(item.refreshID ?? "unknown") samples=\(partitionDurations.count) p50Ms=\(p50) p95Ms=\(p95) cacheBacked=\(cacheBacked)")
+        }
     }
 
     /// Publish a league partition immediately when its request completes. Other
