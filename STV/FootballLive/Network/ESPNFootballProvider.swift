@@ -649,14 +649,14 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
                     try Self.makeRequest(host: host, leagueSlug: leagueSlug, date: queryDates[index])
                 }
                 let metadata = fetched.metadata
-                print("[FootballLive][ESPN] refreshID=\\(refreshID) league=\\(leagueSlug) utcDate=\\(dateKey) durationMs=\\(metadata.durationMilliseconds ?? -1) http=\\(metadata.statusCode ?? -1) bytes=\\(metadata.responseBytes ?? 0) cache=\\(metadata.cacheDisposition ?? "unknown") age=\\(metadata.ageSeconds ?? -1)")
+                print("[FootballLive][ESPN] refreshID=\(refreshID) league=\(leagueSlug) utcDate=\(dateKey) durationMs=\(metadata.durationMilliseconds ?? -1) http=\(metadata.statusCode ?? -1) bytes=\(metadata.responseBytes ?? 0) cache=\(metadata.cacheDisposition ?? "unknown") age=\(metadata.ageSeconds ?? -1)")
                 values.append((index, fetched.data, nil, nil, metadata))
             } catch is CancellationError {
                 values.append((index, nil, "cancelled", nil, nil))
                 break
             } catch {
                 let duration = Int(max(0, (ProcessInfo.processInfo.systemUptime - requestStartedAt) * 1_000))
-                print("[FootballLive][ESPN] refreshID=\\(refreshID) league=\\(leagueSlug) utcDate=\\(dateKey) durationMs=\\(duration) failed=\\(String(describing: error))")
+                print("[FootballLive][ESPN] refreshID=\(refreshID) league=\(leagueSlug) utcDate=\(dateKey) durationMs=\(duration) failed=\(String(describing: error))")
                 let retryAt = (error as? ESPNFootballProviderError)?.retryNotBefore
                 values.append((index, nil, String(describing: error), retryAt, nil))
             }
