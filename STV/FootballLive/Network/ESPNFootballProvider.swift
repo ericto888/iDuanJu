@@ -567,12 +567,18 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
     /// Rebuild that calendar date at local midnight, then enumerate every UTC date
     /// touched by the exact local-day interval. Calendar arithmetic (not +86,400s)
     /// preserves 23/25-hour days when the device timezone enters or leaves DST.
-    private static func utcDaysCovering(localDate date: Date) -> [Date] {
+    /// ESPN accepts UTC YYYYMMDD date partitions, but the requested day is the
+    /// device's local calendar day. Expand its exact local-midnight interval into
+    /// every UTC date touched by that interval (including 23/25-hour DST days).
+    static func utcDaysCovering(
+        localDate date: Date,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> [Date] {
         var utcCalendar = Calendar(identifier: .gregorian)
         utcCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
 
         var localCalendar = Calendar(identifier: .gregorian)
-        localCalendar.timeZone = TimeZone.autoupdatingCurrent
+        localCalendar.timeZone = timeZone
         let components = utcCalendar.dateComponents([.year, .month, .day], from: date)
         guard let localStart = localCalendar.date(from: components),
               let localNextStart = localCalendar.date(byAdding: .day, value: 1, to: localStart) else {
