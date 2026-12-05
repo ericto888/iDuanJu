@@ -434,10 +434,14 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
         var failures: [String] = []
         var retryDates: [Date] = []
         var responseMetadata: [ESPNResponseMetadata] = []
+        var successfulDateKeys = Set<String>()
+        var failedDateKeys = Set<String>()
         for (index, data, failure, retryAt, metadata) in batches {
+            let dateKey = Self.scoreboardDateKey(queryDates[index])
             if let retryAt { retryDates.append(retryAt) }
             if let metadata { responseMetadata.append(metadata) }
             if let failure {
+                failedDateKeys.insert(dateKey)
                 failures.append("UTC date \(queryDates[index].map { ISO8601DateFormatter().string(from: $0) } ?? "unspecified"): \(failure)")
                 continue
             }
@@ -457,6 +461,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
                     return candidate
                 }
                 if !diagnostics.incompleteEventIDs.isEmpty {
+                    failedDateKeys.insert(dateKey)
                     await invalidateConditionalResponse(host: metadata?.host) { host in
                         try Self.makeRequest(host: host, leagueSlug: leagueSlug, date: queryDates[index])
                     }
@@ -465,6 +470,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
                     )
                     continue
                 }
+                successfulDateKeys.insert(dateKey)
                 for match in mapped {
                     if let current = matchesByID[match.id] {
                         matchesByID[match.id] = Self.preferredSnapshot(current, match)
@@ -473,6 +479,7 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
                     }
                 }
             } catch {
+                failedDateKeys.insert(dateKey)
                 await invalidateConditionalResponse(host: metadata?.host) { host in
                     try Self.makeRequest(host: host, leagueSlug: leagueSlug, date: queryDates[index])
                 }
@@ -482,9 +489,25 @@ final class ESPNFootballProvider: FootballLiveScoreboardProviding, FootballLiveD
 
         let matches = Array(matchesByID.values)
         guard failures.isEmpty else {
-            return .incomplete(matches, reason: failures.joined(separator: "; "), retryNotBefore: retryDates.max(), responseMetadata: responseMetadata)
+            return .incomplete(
+                matches,
+                reason: failures.joined(separator: "; "),
+                retryNotBefore: retryDates.max(),
+                responseMetadata: responseMetadata,
+                successfulDateKeys: successfulDateKeys,
+                failedDateKeys: failedDateKeys
+            )
         }
-        return .success(matches, responseMetadata: responseMetadata)
+        return .success(matches, responseMetadata: responseMetadata, successfulDateKeys: successfulDateKeys)
+    }
+
+    private static func scoreboardDateKey(_ date: Date?) -> String {
+        guard let date else { return "all" }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        guard let year = parts.year, let month = parts.month, let day = parts.day else { return "all" }
+        return String(format: "%04d%02d%02d", year, month, day)
     }
 
     private func invalidateConditionalResponse(
