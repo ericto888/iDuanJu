@@ -500,6 +500,7 @@ final class FootballLiveStore: ObservableObject {
             )
             matches = Self.recordingFinishObservation(merged, previous: previous, known: finishObservations)
                 .sorted(by: Self.isOrderedBefore)
+            recordLiveProgressObservations(incoming: accepted, previous: previous)
             for updated in matches { recordFinishObservation(updated) }
             datePartitionFailures[requestKey] = nil
             let remainingFailures = datePartitionFailures.filter { $0.key.hasPrefix("\(leagueSlug)|") }
