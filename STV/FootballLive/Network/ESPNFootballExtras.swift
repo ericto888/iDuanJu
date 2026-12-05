@@ -8,8 +8,9 @@ enum ESPNFootballExtras {
     struct FootballStandingRow: Identifiable, Hashable, Sendable {
         var rank: Int
         var teamID: String
-        var name: String          // 已本地化为中文（无映射时回退 ESPN 原名）
+        var name: String          // 展示名：插件中文名优先，无映射时回退 ESPN 原名
         var englishName: String?
+        var shortName: String?
         var logoURL: URL?
         var played: Int?
         var wins: Int?
@@ -363,7 +364,8 @@ enum ESPNFootballExtrasMapper {
         let entries = (payload.children ?? []).compactMap { $0.standings?.entries }.flatMap { $0 }
         return entries.enumerated().compactMap { offset, entry -> ESPNFootballExtras.FootballStandingRow? in
             guard let id = entry.team?.id, !id.isEmpty else { return nil }
-            let english = entry.team?.displayName
+            let english = entry.team?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let shortName = entry.team?.shortDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines)
             let stat: (String) -> Int? = { name in
                 entry.stats?.first { $0.name == name }?.displayValue.flatMap { Int($0) }
             }
@@ -372,6 +374,7 @@ enum ESPNFootballExtrasMapper {
                 teamID: id,
                 name: english ?? "",
                 englishName: english,
+                shortName: shortName,
                 logoURL: entry.team?.logos?.first?.href.flatMap { URL(string: $0) },
                 played: stat("gamesPlayed"),
                 wins: stat("wins"),
