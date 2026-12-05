@@ -1148,6 +1148,52 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
     }
 
 
+    func testServicePublishesOnlyMergedRetryResultToStoreCallback() async throws {
+        actor AttemptCounter {
+            private var count = 0
+            func next() -> Int { count += 1; return count }
+        }
+        actor CallbackRecorder {
+            private var values: [(Bool, Set<String>, Set<String>)] = []
+            func record(_ result: FootballLeagueScoreboardResult?) {
+                values.append((result?.isComplete ?? false, result?.successfulDateKeys ?? [], result?.failedDateKeys ?? []))
+            }
+            func snapshot() -> [(Bool, Set<String>, Set<String>)] { values }
+        }
+        struct Stub: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding {
+            let counter: AttemptCounter
+            func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] { [] }
+            func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult {
+                if await counter.next() == 1 {
+                    return .incomplete(
+                        [], reason: "first attempt partial",
+                        successfulDateKeys: ["20261204"],
+                        failedDateKeys: ["20261205"]
+                    )
+                }
+                return .incomplete(
+                    [], reason: "retry complementary partial",
+                    successfulDateKeys: ["20261205"],
+                    failedDateKeys: ["20261204"]
+                )
+            }
+        }
+
+        let callbacks = CallbackRecorder()
+        let service = ESPNFootballService(provider: Stub(counter: AttemptCounter()))
+        let batch = try await service.fetchScoreboards(
+            leagueSlugs: ["eng.1"],
+            onLeagueResult: { _, result, _ in await callbacks.record(result) }
+        )
+        let recorded = await callbacks.snapshot()
+
+        XCTAssertTrue(batch.isComplete)
+        XCTAssertEqual(recorded.count, 1)
+        XCTAssertTrue(recorded[0].0)
+        XCTAssertEqual(recorded[0].1, ["20261204", "20261205"])
+        XCTAssertTrue(recorded[0].2.isEmpty)
+    }
+
     func testRetryCombinesComplementarySuccessfulUTCDatePartitions() async throws {
         actor AttemptCounter {
             private var count = 0
