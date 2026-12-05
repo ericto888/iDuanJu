@@ -393,7 +393,7 @@ final class ESPNFootballService: Sendable {
     func fetchScoreboardPartition(leagueSlug: String, utcDateKey: String) async throws -> FootballLeagueScoreboardResult {
         guard ESPNFootballProvider.isValidLeagueSlug(leagueSlug),
               utcDateKey.count == 8,
-              utcDateKey.allSatisfy(\.isNumber) else {
+              utcDateKey.allSatisfy({ $0.isNumber }) else {
             throw ESPNFootballProviderError.invalidResponse
         }
         guard let partitionProvider = provider as? FootballLiveDatePartitionProviding else {
