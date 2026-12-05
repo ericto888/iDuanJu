@@ -154,17 +154,6 @@ final class FootballLiveStore: ObservableObject {
         }
     }
 
-    private func failures(forLeagueSlug leagueSlug: String, localDate: Date?) -> [String: DatePartitionFailureState] {
-        let allowedDateKeys = localDate.map {
-            Set(ESPNFootballProvider.utcDaysCovering(localDate: $0).map { Self.utcDatePartitionKey(for: $0) })
-        }
-        return datePartitionFailures.filter { entry in
-            guard entry.key.hasPrefix("\(leagueSlug)|") else { return false }
-            guard let allowedDateKeys else { return true }
-            return allowedDateKeys.contains(String(entry.key.dropFirst(leagueSlug.count + 1)))
-        }
-    }
-
     private func restoreDatePartitionFailures(
         _ persisted: [String: FootballLiveDatePartitionFailureSnapshot],
         leagueSlugs: [String],
@@ -534,7 +523,7 @@ final class FootballLiveStore: ObservableObject {
                             retryNotBefore: failedAt.addingTimeInterval(Self.datePartitionBackoff(for: streak))
                         )
                     }
-                    let failures = self.failures(forLeagueSlug: slug, localDate: date)
+                    let failures = self.datePartitionFailureStates(for: slug, localDate: date)
                     self.leagueRetryNotBefore[slug] = failures.values.map(\.retryNotBefore).max()
                 }
                 self.updateFreshnessState()
@@ -644,7 +633,7 @@ final class FootballLiveStore: ObservableObject {
                         retryNotBefore: failedAt.addingTimeInterval(Self.datePartitionBackoff(for: streak))
                     )
                 }
-                let failures = failures(forLeagueSlug: slug, localDate: date)
+                let failures = datePartitionFailureStates(for: slug, localDate: date)
                 leagueRetryNotBefore[slug] = failures.values.map(\.retryNotBefore).max()
             }
             updateFreshnessState()
@@ -704,7 +693,7 @@ final class FootballLiveStore: ObservableObject {
                     retryNotBefore: retryAt
                 )
                 failedLeagueSlugs.insert(leagueSlug)
-                let leagueFailures = failures(forLeagueSlug: leagueSlug, localDate: date)
+                let leagueFailures = datePartitionFailureStates(for: leagueSlug, localDate: date)
                 leagueFailureMessages[leagueSlug] = leagueFailures.values.map(\.message).sorted().joined(separator: "; ")
                 leagueRetryNotBefore[leagueSlug] = leagueFailures.values.map(\.retryNotBefore).max()
                 updateFreshnessState()
@@ -746,7 +735,7 @@ final class FootballLiveStore: ObservableObject {
             recordLiveProgressObservations(incoming: accepted, previous: previous)
             for updated in matches { recordFinishObservation(updated) }
             datePartitionFailures[requestKey] = nil
-            let remainingFailures = failures(forLeagueSlug: leagueSlug, localDate: date)
+            let remainingFailures = datePartitionFailureStates(for: leagueSlug, localDate: date)
             if remainingFailures.isEmpty {
                 failedLeagueSlugs.remove(leagueSlug)
                 leagueFailureMessages[leagueSlug] = nil
@@ -776,7 +765,7 @@ final class FootballLiveStore: ObservableObject {
                 failureStreak: streak, message: String(describing: error), retryNotBefore: retryAt
             )
             failedLeagueSlugs.insert(leagueSlug)
-            let leagueFailures = failures(forLeagueSlug: leagueSlug, localDate: date)
+            let leagueFailures = datePartitionFailureStates(for: leagueSlug, localDate: date)
             leagueFailureMessages[leagueSlug] = leagueFailures.values.map(\.message).sorted().joined(separator: "; ")
             leagueRetryNotBefore[leagueSlug] = leagueFailures.values.map(\.retryNotBefore).max()
             updateFreshnessState()
@@ -871,7 +860,7 @@ final class FootballLiveStore: ObservableObject {
                         retryNotBefore: Date().addingTimeInterval(Self.datePartitionBackoff(for: streak))
                     )
                 }
-                let failures = failures(forLeagueSlug: leagueSlug, localDate: date)
+                let failures = datePartitionFailureStates(for: leagueSlug, localDate: date)
                 leagueRetryNotBefore[leagueSlug] = failures.values.map(\.retryNotBefore).max()
             } else {
                 leagueRetryNotBefore[leagueSlug] = nil
@@ -983,7 +972,7 @@ final class FootballLiveStore: ObservableObject {
                 (state.lastAttemptAt.map { Date().timeIntervalSince($0) < 4 * 3600 } ?? true)
         }
 
-        let remainingDateFailures = failures(forLeagueSlug: leagueSlug, localDate: date)
+        let remainingDateFailures = datePartitionFailureStates(for: leagueSlug, localDate: date)
         let hasUnpartitionedFailure = date == nil && !result.isComplete && (result.failedDateKeys.contains("all") || result.failedDateKeys.isEmpty)
         if remainingDateFailures.isEmpty && !hasUnpartitionedFailure {
             failedLeagueSlugs.remove(leagueSlug)
