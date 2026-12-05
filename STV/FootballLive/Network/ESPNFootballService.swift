@@ -169,43 +169,13 @@ final class ESPNFootballService: Sendable {
             return FootballLiveScoreboardBatch(matches: [], successfulLeagueSlugs: [], failedLeagueSlugs: [], failureMessages: [:], retryNotBefore: nil)
         }
 
-        var results = await fetchLeagues(indices: Array(slugs.indices), slugs: slugs, date: date, refreshID: refreshID)
-        let retryIndices: [Int] = results.compactMap { item -> Int? in
-            let resultFailure = item.1?.failureMessage ?? item.2
-            let hasRetryableDateFailure = item.1.map { result in
-                result.failureMessagesByDateKey.isEmpty
-                    ? (resultFailure.map(Self.isRetryableFailure) ?? true)
-                    : result.failureMessagesByDateKey.values.contains(where: Self.isRetryableFailure)
-            } ?? (resultFailure.map(Self.isRetryableFailure) ?? true)
-            guard item.1?.isComplete != true, hasRetryableDateFailure else { return nil }
-            return item.0
-        }
-        if !retryIndices.isEmpty, !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 700_000_000)
-            try Task.checkCancellation()
-            let retried = await fetchLeagues(indices: retryIndices, slugs: slugs, date: date, refreshID: refreshID)
-            var byIndex = Dictionary(uniqueKeysWithValues: results.map { ($0.0, $0) })
-            for item in retried {
-                if let previous = byIndex[item.0] {
-                    if previous.1 != nil && item.1 == nil { continue }
-                    if let oldResult = previous.1, let newResult = item.1,
-                       !oldResult.isComplete, !newResult.isComplete {
-                        byIndex[item.0] = (
-                            item.0,
-                            Self.mergingIncompleteAttempts(oldResult, newResult),
-                            nil
-                        )
-                        continue
-                    }
-                    if let oldResult = previous.1, oldResult.isComplete,
-                       item.1?.isComplete != true {
-                        continue
-                    }
-                }
-                byIndex[item.0] = item
-            }
-            results = slugs.indices.compactMap { byIndex[$0] }
-        }
+        let results = await fetchLeagues(
+            indices: Array(slugs.indices),
+            slugs: slugs,
+            date: date,
+            refreshID: refreshID,
+            onLeagueResult: onLeagueResult
+        )
 
         try Task.checkCancellation()
         var matchesByID: [String: FootballLiveMatch] = [:]
@@ -243,15 +213,11 @@ final class ESPNFootballService: Sendable {
             guard let result = $0.1 else { return false }
             return !result.isComplete && !result.successfulDateKeys.isEmpty
         }
-        if successful.isEmpty && !hasUsablePartialResults {
+        if successful.isEmpty && !hasUsablePartialResults && onLeagueResult == nil {
             let detail = failureMessages.sorted { $0.key < $1.key }
                 .map { "\($0.key): \($0.value)" }.joined(separator: "; ")
             throw NSError(domain: "FootballLive.ESPN", code: -1,
                           userInfo: [NSLocalizedDescriptionKey: detail.isEmpty ? "All league scoreboards failed" : detail])
-        }
-
-        for (index, result, failure) in results {
-            await onLeagueResult?(slugs[index], result, failure)
         }
 
         return FootballLiveScoreboardBatch(
@@ -267,12 +233,9 @@ final class ESPNFootballService: Sendable {
         indices: [Int],
         slugs: [String],
         date: Date?,
-        refreshID: String
+        refreshID: String,
+        onLeagueResult: (@Sendable (String, FootballLeagueScoreboardResult?, String?) async -> Void)?
     ) async -> [(Int, FootballLeagueScoreboardResult?, String?)] {
-        let provider = self.provider
-        let coalescer = self.inFlightScoreboards
-        let scopeID = self.requestScopeID
-        let dateKey = date.map { String(Int($0.timeIntervalSince1970)) } ?? "all"
         let concurrency = maximumConcurrentLeagues
         return await withTaskGroup(
             of: (Int, FootballLeagueScoreboardResult?, String?).self,
@@ -283,23 +246,19 @@ final class ESPNFootballService: Sendable {
                 let slugIndex = indices[nextIndex]
                 nextIndex += 1
                 group.addTask {
-                    let slug = slugs[slugIndex]
-                    let key = "\(scopeID)|\(slug)|\(dateKey)"
-                    let outcome = await coalescer.fetch(key: key) {
-                        let item = await Self.fetchLeague(provider: provider, index: slugIndex, slug: slug, date: date, refreshID: refreshID)
-                        return (item.1, item.2)
+                    let item = await self.fetchLeagueWithRetry(
+                        index: slugIndex, slug: slugs[slugIndex], date: date, refreshID: refreshID
+                    )
+                    if !Task.isCancelled {
+                        await onLeagueResult?(slugs[slugIndex], item.1, item.2)
                     }
-                    guard !Task.isCancelled else { return (slugIndex, nil, "cancelled") }
-
-                    return (slugIndex, outcome.0, outcome.1)
+                    return item
                 }
             }
 
             var collected: [(Int, FootballLeagueScoreboardResult?, String?)] = []
             while let item = await group.next() {
                 collected.append(item)
-                // Do not keep feeding new leagues into a cancelled parent task.
-                // The task group cancels outstanding children and waits for them to exit.
                 if Task.isCancelled {
                     group.cancelAll()
                     break
@@ -308,20 +267,67 @@ final class ESPNFootballService: Sendable {
                     let slugIndex = indices[nextIndex]
                     nextIndex += 1
                     group.addTask {
-                        let slug = slugs[slugIndex]
-                        let key = "\(scopeID)|\(slug)|\(dateKey)"
-                        let outcome = await coalescer.fetch(key: key) {
-                            let item = await Self.fetchLeague(provider: provider, index: slugIndex, slug: slug, date: date, refreshID: refreshID)
-                            return (item.1, item.2)
+                        let value = await self.fetchLeagueWithRetry(
+                            index: slugIndex, slug: slugs[slugIndex], date: date, refreshID: refreshID
+                        )
+                        if !Task.isCancelled {
+                            await onLeagueResult?(slugs[slugIndex], value.1, value.2)
                         }
-                        guard !Task.isCancelled else { return (slugIndex, nil, "cancelled") }
-
-                        return (slugIndex, outcome.0, outcome.1)
+                        return value
                     }
                 }
             }
             return collected.sorted { $0.0 < $1.0 }
         }
+    }
+
+    private func fetchLeagueWithRetry(
+        index: Int,
+        slug: String,
+        date: Date?,
+        refreshID: String
+    ) async -> (Int, FootballLeagueScoreboardResult?, String?) {
+        let key = "\(requestScopeID)|\(slug)|\(date.map { String(Int($0.timeIntervalSince1970)) } ?? "all")"
+        let first = await inFlightScoreboards.fetch(key: key) {
+            let item = await Self.fetchLeague(
+                provider: self.provider, index: index, slug: slug, date: date, refreshID: refreshID
+            )
+            return (item.1, item.2)
+        }
+        guard !Task.isCancelled else { return (index, nil, "cancelled") }
+
+        let failure = first.0?.failureMessage ?? first.1
+        let retryable = first.0.map { result in
+            result.failureMessagesByDateKey.isEmpty
+                ? (failure.map(Self.isRetryableFailure) ?? true)
+                : result.failureMessagesByDateKey.values.contains(where: Self.isRetryableFailure)
+        } ?? (failure.map(Self.isRetryableFailure) ?? true)
+        guard first.0?.isComplete != true, retryable else {
+            return (index, first.0, first.1)
+        }
+
+        do {
+            try await Task.sleep(nanoseconds: 700_000_000)
+            try Task.checkCancellation()
+        } catch {
+            return (index, nil, "cancelled")
+        }
+        let second = await inFlightScoreboards.fetch(key: key) {
+            let item = await Self.fetchLeague(
+                provider: self.provider, index: index, slug: slug, date: date, refreshID: refreshID
+            )
+            return (item.1, item.2)
+        }
+        guard !Task.isCancelled else { return (index, nil, "cancelled") }
+
+        if first.0 != nil && second.0 == nil { return (index, first.0, first.1) }
+        if let old = first.0, let new = second.0, !old.isComplete, !new.isComplete {
+            return (index, Self.mergingIncompleteAttempts(old, new), nil)
+        }
+        if let old = first.0, old.isComplete, second.0?.isComplete != true {
+            return (index, old, first.1)
+        }
+        return (index, second.0, second.1)
     }
 
     private static func fetchLeague(
