@@ -1164,6 +1164,7 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         actor AttemptCounter {
             private var count = 0
             func next() -> Int { count += 1; return count }
+            func value() -> Int { count }
         }
         actor CallbackRecorder {
             private var values: [(Bool, Set<String>, Set<String>)] = []
@@ -1432,7 +1433,93 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
             Set(expectedKeys.map { "eng.1|\($0)" })
         )
         for key in expectedKeys {
-            XCTAssertGreaterThan(store.datePartitionFailureStreak(leagueSlug: "eng.1", utcDateKey: key), 0)
+            XCTAssertEqual(
+                store.datePartitionFailureStreak(leagueSlug: "eng.1", utcDateKey: key),
+                1,
+                "A fully failed league refresh must be counted once after its retry is exhausted"
+            )
+        }
+    }
+
+    @MainActor
+    func testPartialDateFailureIncrementsOnlyFailedPartitionOnce() async throws {
+        struct PartialProvider: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding {
+            let successfulKey: String?
+            let failedKey: String
+
+            func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] { [] }
+            func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult {
+                .incomplete(
+                    [], reason: "httpStatus(400): selected UTC date unavailable",
+                    successfulDateKeys: successfulKey.map { [$0] } ?? [],
+                    failedDateKeys: [failedKey]
+                )
+            }
+        }
+
+        let date = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-05T00:00:00Z"))
+        let keys = ESPNFootballProvider.utcDaysCovering(localDate: date)
+            .map { FootballLiveStore.utcDatePartitionKey(for: $0) }
+        let failedKey = try XCTUnwrap(keys.last)
+        let successfulKey = keys.count > 1 ? keys.first : nil
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FootballPartialFailureTests-\\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FootballLiveStore(
+            service: ESPNFootballService(provider: PartialProvider(successfulKey: successfulKey, failedKey: failedKey)),
+            cache: FootballLiveCache(directory: directory)
+        )
+
+        await store.load(leagueSlugs: ["eng.1"], date: date, forceRefresh: true)
+
+        XCTAssertEqual(store.datePartitionFailureStreak(leagueSlug: "eng.1", utcDateKey: failedKey), 1)
+        if let successfulKey {
+            XCTAssertEqual(store.datePartitionFailureStreak(leagueSlug: "eng.1", utcDateKey: successfulKey), 0)
+        }
+    }
+
+    @MainActor
+    func testIntermediateFailureFollowedByCompleteRetryDoesNotIncrementStoreFailureStreak() async throws {
+        actor AttemptCounter {
+            private var count = 0
+            func next() -> Int { count += 1; return count }
+        }
+        struct RetryProvider: FootballLiveScoreboardProviding, FootballLiveDetailedScoreboardProviding {
+            let counter: AttemptCounter
+            let dateKeys: Set<String>
+
+            func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] { [] }
+            func fetchScoreboardResult(leagueSlug: String, date: Date?) async throws -> FootballLeagueScoreboardResult {
+                if await counter.next() == 1 {
+                    return .incomplete(
+                        [], reason: "temporary network failure",
+                        failedDateKeys: dateKeys
+                    )
+                }
+                return .success([], successfulDateKeys: dateKeys)
+            }
+        }
+
+        let date = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-05T00:00:00Z"))
+        let dateKeys = Set(
+            ESPNFootballProvider.utcDaysCovering(localDate: date)
+                .map { FootballLiveStore.utcDatePartitionKey(for: $0) }
+        )
+        let counter = AttemptCounter()
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FootballRetryRecoveryTests-\\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FootballLiveStore(
+            service: ESPNFootballService(provider: RetryProvider(counter: counter, dateKeys: dateKeys)),
+            cache: FootballLiveCache(directory: directory)
+        )
+
+        await store.load(leagueSlugs: ["eng.1"], date: date, forceRefresh: true)
+
+        XCTAssertEqual(await counter.value(), 2)
+        XCTAssertTrue(store.failedDatePartitionsForScheduling(leagueSlugs: ["eng.1"]).isEmpty)
+        for key in dateKeys {
+            XCTAssertEqual(store.datePartitionFailureStreak(leagueSlug: "eng.1", utcDateKey: key), 0)
         }
     }
 
