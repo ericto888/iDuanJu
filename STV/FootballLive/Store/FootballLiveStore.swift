@@ -537,7 +537,8 @@ final class FootballLiveStore: ObservableObject {
                 accepted: accepted, current: matches, leagueSlug: leagueSlug,
                 successfulDateKeys: [utcDateKey], replaceWholeLeague: false
             )
-            print("[FootballLive][Store] refreshID=\(refreshID) league=\(leagueSlug) utcDate=\(utcDateKey) added=\(addedCount) updated=\(updatedCount) removed=\(removedCount) total=\(accepted.count)")
+            let diagnosticRefreshID = result.responseMetadata.compactMap(\.refreshID).first ?? refreshID
+            print("[FootballLive][Store] refreshID=\(diagnosticRefreshID) league=\(leagueSlug) utcDate=\(utcDateKey) added=\(addedCount) updated=\(updatedCount) removed=\(removedCount) total=\(accepted.count)")
             matches = Self.recordingFinishObservation(merged, previous: previous, known: finishObservations)
                 .sorted(by: Self.isOrderedBefore)
             recordLiveProgressObservations(incoming: accepted, previous: previous)
@@ -603,8 +604,8 @@ final class FootballLiveStore: ObservableObject {
 
         let durations = boundedHistory.compactMap(\.durationMilliseconds).sorted()
         guard !durations.isEmpty else { return }
-        let p50 = durations[(durations.count - 1) * 50 / 100]
-        let p95 = durations[(durations.count - 1) * 95 / 100]
+        let p50 = durations[max(0, Int(ceil(Double(durations.count) * 0.50)) - 1)]
+        let p95 = durations[max(0, Int(ceil(Double(durations.count) * 0.95)) - 1)]
         let cached = boundedHistory.filter(\.isLikelyCached).count
         let refreshIDs = Set(metadata.compactMap(\.refreshID)).sorted()
         print("[FootballLive][Diagnostics] league=\(leagueSlug) refreshIDs=\(refreshIDs.joined(separator: ",")) samples=\(durations.count) p50Ms=\(p50) p95Ms=\(p95) cacheBacked=\(cached)")
@@ -707,7 +708,8 @@ final class FootballLiveStore: ObservableObject {
                 old.elapsedSeconds != candidate.elapsedSeconds || old.displayClock != candidate.displayClock
         }.count
         let removedCount = replacedPrevious.filter { !acceptedIDs.contains($0.id) }.count
-        print("[FootballLive][Store] refreshID=\(refreshID) league=\(leagueSlug) dates=\(result.successfulDateKeys.sorted().joined(separator: ",")) added=\(addedCount) updated=\(updatedCount) removed=\(removedCount) total=\(accepted.count)")
+        let diagnosticRefreshID = result.responseMetadata.compactMap(\.refreshID).first ?? refreshID
+        print("[FootballLive][Store] refreshID=\(diagnosticRefreshID) league=\(leagueSlug) dates=\(result.successfulDateKeys.sorted().joined(separator: ",")) added=\(addedCount) updated=\(updatedCount) removed=\(removedCount) total=\(accepted.count)")
         let merged = Self.mergingLeagueDatePartitions(
             accepted: accepted,
             current: matches,
