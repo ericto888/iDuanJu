@@ -645,7 +645,7 @@ struct FootballLiveHomeView: View {
                     forceRefresh: true,
                     userInitiated: true
                 )
-                await store.refreshLiveMatches(leagueSlugs: selectedSlugs, force: true)
+                await store.refreshLiveMatches(leagueSlugs: selectedSlugs)
             }
 
             homeFixedHeader
