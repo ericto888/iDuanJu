@@ -566,9 +566,26 @@ final class FootballLiveStore: ObservableObject {
             isLoading = false
         } catch {
             guard generation == requestGeneration, activeCacheKey == key else { return }
-            for slug in due where !failedLeagueSlugs.contains(slug) {
+            let failureMessage = String(describing: error)
+            let failedDateKeys = Self.expandedFailedDateKeys(
+                failedDateKeys: ["all"], successfulDateKeys: [],
+                isComplete: false, localDate: date
+            )
+            let failedAt = Date()
+            for slug in due {
                 failedLeagueSlugs.insert(slug)
-                leagueFailureMessages[slug] = String(describing: error)
+                leagueFailureMessages[slug] = failureMessage
+                for dateKey in failedDateKeys {
+                    let stateKey = Self.datePartitionStateKey(leagueSlug: slug, utcDateKey: dateKey)
+                    let streak = (datePartitionFailures[stateKey]?.failureStreak ?? 0) + 1
+                    datePartitionFailures[stateKey] = DatePartitionFailureState(
+                        failureStreak: streak,
+                        message: failureMessage,
+                        retryNotBefore: failedAt.addingTimeInterval(Self.datePartitionBackoff(for: streak))
+                    )
+                }
+                let failures = datePartitionFailures.filter { $0.key.hasPrefix("\(slug)|") }
+                leagueRetryNotBefore[slug] = failures.values.map(\.retryNotBefore).max()
             }
             updateFreshnessState()
             lastError = leagueFailureMessages.values.sorted().joined(separator: "; ")
@@ -707,7 +724,7 @@ final class FootballLiveStore: ObservableObject {
             lastError = leagueFailureMessages[leagueSlug]
             let failedAt = Date()
             storeMemorySnapshot(matches, key: key, savedAt: failedAt, failedLeagueSlugs: failedLeagueSlugs, retryNotBeforeByLeague: leagueRetryNotBefore)
-            await writeCacheSnapshot(matches: matches, cacheKey: key, ttl: 0, now: failedAt)
+            await writeCacheSnapshot(matches: matches, cacheKey: key, ttl: Self.cacheTTL(for: matches), now: failedAt)
         }
     }
 
