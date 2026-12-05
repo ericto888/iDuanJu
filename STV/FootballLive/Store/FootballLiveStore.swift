@@ -425,6 +425,10 @@ final class FootballLiveStore: ObservableObject {
         refreshTask = nil
         refreshTaskCacheKey = nil
         refreshFollowUpRequested = false
+        initialBatchPublishTask?.cancel()
+        initialBatchPublishTask = nil
+        initialBatchPublicationKey = nil
+        stagedInitialBatchMatches = nil
         let queryChanged = activeCacheKey != key
         activeCacheKey = key
         if queryChanged {
@@ -579,6 +583,9 @@ final class FootballLiveStore: ObservableObject {
                 // Superseded request.
             } catch {
                 guard let self, self.generation == requestGeneration else { return }
+                if batchInitialResults {
+                    self.finishInitialBatchPublication(key: key, requestGeneration: requestGeneration)
+                }
                 let failureMessage = String(describing: error)
                 if self.lastError == nil { self.lastError = failureMessage }
                 self.failedLeagueSlugs.formUnion(slugs)
