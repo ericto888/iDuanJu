@@ -751,3 +751,12 @@
 **诊断统计口径补充：**
 - `15d55df9d9adcc30c70df592cfc358d561801bd8` — 成功响应耗时改为覆盖完整 scoreboard fetch，包括备用 Host 切换和 429 等待/重试，而不是只统计最终 Host 的单次请求。
 - `fd0b87854191e14b05df8007c20053f447bd8a37` — Store 合并多次尝试返回的响应元数据时按 Equatable 去重，避免首次不完整响应在 retry 聚合回调中重复计入 P50/P95 样本。
+
+**refreshID 覆盖范围继续扩展：**
+- `bd7b0503845bfe0a8a5cb7d5a3aa45b190e6178c`、`7b54fc0688913ded443f140c70dc420793cede54` — Service/Provider 增加详情和单场 snapshot 的 traceable 接口。
+- `2c0a2da2ec37cf89160c2dc98bab7b1b9884471e` — Store 将详情加载 token 及直播单场纠偏 refreshID 传入 Service。
+- `ae95ffcbdf2eeed8f2c0e45af498bedd4d79d4bf` — Scheduler 的初次刷新复用 Store 当前 refreshID；周期性日期刷新将同一 refreshID 继续传给单场纠偏层。
+- `a9fc4a60e037ef9f1b4470c5f9237aa314df9ba8` — Provider 将 scoreboard、detail、snapshot 统一经过带 refreshID 的 HTTP 诊断出口，记录成功/失败、host、耗时、HTTP 状态、payload 字节数和缓存处理。
+- `3f9e426c0c73255d737f6245b2f56c38d274b0e1` — 清理日期请求诊断代码缩进。
+
+因此当前 refreshID 已覆盖赛事比分首页的首次 Scoreboard、UTC 日期重试、单场 snapshot 纠偏，以及赛事详情加载；非刷新型诊断/探测接口不纳入首页刷新 ID 生命周期。
