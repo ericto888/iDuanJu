@@ -1105,6 +1105,18 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
             Set(merged.map(\.id)),
             Set(["new-successful-date", "old-failed-date", "old-undated", "other-league"])
         )
+
+        let emptySuccessfulDate = FootballLiveStore.mergingLeagueDatePartitions(
+            accepted: [],
+            current: [oldSuccessful, oldFailed, oldUndated, otherLeague],
+            leagueSlug: "eng.1",
+            successfulDateKeys: ["20261204"],
+            replaceWholeLeague: false
+        )
+        XCTAssertEqual(
+            Set(emptySuccessfulDate.map(\.id)),
+            Set(["old-failed-date", "old-undated", "other-league"])
+        )
     }
 
     func testPartialUTCDateResultStillPublishesItsSuccessfulDateMatches() async throws {
