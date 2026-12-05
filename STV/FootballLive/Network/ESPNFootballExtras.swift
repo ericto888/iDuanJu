@@ -123,7 +123,7 @@ enum ESPNFootballExtras {
         guard var components = URLComponents(string: "\(webAPIBase)/apis/v2/sports/soccer/\(leagueSlug)/standings") else {
             throw ESPNFootballProviderError.invalidLeagueSlug
         }
-        components.queryItems = [URLQueryItem(name: "lang", value: "zh")]
+        components.queryItems = [URLQueryItem(name: "lang", value: "en")]
         var request = URLRequest(url: components.url!)
         request.httpMethod = "GET"
         request.timeoutInterval = 12
