@@ -694,3 +694,31 @@
 - `ec0976b60d69cf3cf3b7f0804983f37cad12453e` — 兼容联赛级 retry deadline 汇总对应联赛的日期级最晚截止时间。
 
 **下一阶段仍按原方案推进：** refreshID 全链路贯通；日期级请求诊断（耗时、HTTP 状态、响应大小、缓存命中、结果变化）；日期失败状态跨重启策略；Coalescer 多 waiter 独立取消回归覆盖；最后做完整静态审查。未运行 XCTest/编译/构建。
+
+### 第十二轮：refreshID、ESPN 诊断、失败状态持久化与并发回归
+
+**本轮主要提交：**
+- `f9c188ffc3a6dbaad052da15aa7359e9f1ed5993` — 修复日期分区并发刷新最后一个请求结束后没有清除 `isLoading` 的问题。
+- `6fe31bdfe690bd4a9d2232ca865e0f4508deac60` — 日期刷新计数改为按 generation 隔离，旧查询退出不会影响新查询的 loading 状态。
+- `89261ed3b05163eb90e97bd98ab27f0f1c70901b`、`70a94d0e2e6c78ed28fb22d48f345ac4b648f027`、`423de21186c167f5323309b583fe83fc6c0584f6`、`6ecd1b98538e45356b8617b5d73c05cdc4a6bd03` — refreshID 从 Store/Scheduler 传入 Service 和 Provider，覆盖首次联赛/日期请求及单 UTC 日期重试，并写入 HTTP 请求头 `X-iDuanJu-Refresh-ID`。
+- `660bf9b465a71dcce57466adb6123b9b4bed28e0`、`d972b957f97905a54b83e0e31c5d86145ade379c`、`90b4371b3b65a5c72be752938ed36dc15179652e` — 响应元数据增加 refreshID、耗时、HTTP 状态、响应/复用 payload 字节数和缓存处理方式；请求日志记录成功/失败及 UTC 日期；304 重新验证识别为使用缓存 payload。
+- `ad0c4b9e043c5b9d8927d2bb1f3cc9af9e0ffbdf`、`7582e1d3c32ac083c18fad048d2fe7b2c26b739b`、`5388f615a0c22524dfeca790f3719ac0101cc7ac` — Store 记录每次成功合并的赛事新增/更新/移除数量，并按联赛最近 50 个响应统计 P50/P95 延迟和 cache-backed 数量；共用请求时以真实物理响应的 refreshID 关联诊断。
+- `eeba52b0a72bdb824390aac2b85fa8e2a2e7a90a`、`127e3644e0ffbbf046226c466fa059be6210a7b9`、`934188d20978ca445dbf2f1be6cd261813f90879` — 增加 Coalescer waiter 计数测试入口，以及一个等待者取消不应取消共享请求、最后一个等待者离开应取消底层请求的回归测试源码。
+- `1e5351b2d05c20835f2e9feaec03bd11e64c0373`、`b354768925c2d5c299f7d5127139023e200d4f46`、`5ffbcecd7165408a64209648e56a46259eb5531c`、`c4e86641a5172d303cd8db5d26535ed63f7345dd`、`558b3029c65ab1d97e19d2ec32e449fc982403d4`、`a9d92ede7dcb9e87a0f0621f1b569e4833f6d1dc`、`95513930270f9291b721623183a34e617c147f93`、`226e0409269a5723e7f1454e878fda2c2278d54e` — 日期级失败 streak、错误详情和 retryNotBefore 随比分缓存快照持久化；从磁盘恢复时只恢复当前本地日期覆盖的 UTC 分区，并保留旧缓存 schema 兼容；增加缓存往返测试源码。
+
+**本轮设计约束与审查说明：**
+1. Coalescer 仍按 Service scope + 联赛 + 日期合并重叠请求，不把 refreshID 加入去重键，避免牺牲已有的并发请求合并能力。若多个逻辑刷新共享同一个物理请求，诊断使用实际发出 HTTP 请求的 refreshID。
+2. 最近 50 条诊断记录有界保留；P50/P95 仅统计成功获得响应元数据的请求，失败请求单独记录错误和耗时。
+3. 304 的 `responseBytes` 表示交给解码层的缓存 payload 大小，不代表 304 网络响应体字节数；`cacheDisposition=revalidated-304` 明确区分网络 200 与条件缓存重新验证。
+4. 日期级失败状态随 scoreboard snapshot 写入磁盘；旧 schema 没有该字段时按空状态解码。过期但仍在保留期内的 snapshot 可以恢复失败状态，避免重启后立刻忘记退避窗口。
+5. 日期刷新 loading 计数按 generation 独立，防止旧任务结束时影响新查询；最后一个当前 generation 的日期请求才关闭共享 loading。
+6. 日志只包含随机 refreshID、联赛 slug、UTC 日期、耗时、HTTP/缓存指标及赛事变化计数，不输出球队个人信息或请求认证信息。
+
+**尚未完成：**
+- 首次整批请求在 Provider 层直接抛错时，失败仍可能只能按联赛级兼容状态处理，尚未把无法返回 `failedDateKeys` 的网络异常精确归属到所有预期 UTC 日期。
+- 失败日志目前在 Provider 请求层记录错误和耗时；HTTP 非 2xx 错误的结构化状态码/响应体大小尚未统一写入 `ESPNResponseMetadata`。
+- refreshID 当前覆盖 ESPN scoreboard 首次加载和日期分区重试链；详情、单场 snapshot 纠偏及其他 ESPN 辅助端点尚未全部纳入同一个上下文。
+- Coalescer 测试源码已补，但尚未运行；仍需完整静态审查测试隔离、取消时序和 actor 隔离。
+- 仍需复核日期失败恢复时与过期缓存、时区切换、跨日期查询切换的组合行为。
+
+**验证边界：** 本轮仍只提交源码和测试源码，未运行 XCTest、Swift 编译、模拟器、IPA 或 GitHub Actions。不得宣称编译或运行通过。
