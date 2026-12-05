@@ -1593,7 +1593,7 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
     }
 
     @MainActor
-    func testCompleteLocalDayResponseDoesNotReplaceWholeLeague() {
+    func testCompleteLocalDayResponseDoesNotReplaceWholeLeague() throws {
         XCTAssertFalse(
             FootballLiveStore.shouldReplaceWholeLeague(
                 successfulDateKeys: ["20261204", "20261205"]
@@ -1602,6 +1602,25 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertTrue(
             FootballLiveStore.shouldReplaceWholeLeague(successfulDateKeys: ["all"])
         )
+
+        let formatter = ISO8601DateFormatter()
+        var oldSelectedDate = makeMatch("old-selected-date")
+        oldSelectedDate.kickoffAt = try XCTUnwrap(formatter.date(from: "2026-12-04T12:00:00Z"))
+        var oldOtherDate = makeMatch("old-other-date")
+        oldOtherDate.kickoffAt = try XCTUnwrap(formatter.date(from: "2026-12-06T12:00:00Z"))
+        var incoming = makeMatch("new-selected-date")
+        incoming.kickoffAt = try XCTUnwrap(formatter.date(from: "2026-12-04T13:00:00Z"))
+
+        let merged = FootballLiveStore.mergingLeagueDatePartitions(
+            accepted: [incoming],
+            current: [oldSelectedDate, oldOtherDate],
+            leagueSlug: "eng.1",
+            successfulDateKeys: ["20261204", "20261205"],
+            replaceWholeLeague: FootballLiveStore.shouldReplaceWholeLeague(
+                successfulDateKeys: ["20261204", "20261205"]
+            )
+        )
+        XCTAssertEqual(Set(merged.map(\\.id)), Set(["new-selected-date", "old-other-date"]))
     }
 
     @MainActor
