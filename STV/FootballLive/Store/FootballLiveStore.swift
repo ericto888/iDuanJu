@@ -62,7 +62,7 @@ final class FootballLiveStore: ObservableObject {
     private var userLoadingCount = 0
     @Published private(set) var lastError: String?
     @Published private(set) var lastReceivedAt: Date?
-    @Published private(set) var isStale = false
+    @Published private(set) var updateFreshnessState()
     /// Freshness is tracked by responsibility so an event correction failure cannot poison schedule caching.
     @Published private(set) var scheduleStale = false
     @Published private(set) var liveSnapshotStale = false
@@ -148,7 +148,7 @@ final class FootballLiveStore: ObservableObject {
             refreshTask = nil
             refreshFollowUpRequested = false
             matches = []; matchUpdateRevisions.removeAll(); activeCacheKey = nil; lastReceivedAt = nil
-            failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; liveSnapshotFailures.removeAll(); lastError = nil; isStale = false; isLoading = false
+            failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; liveSnapshotFailures.removeAll(); lastError = nil; updateFreshnessState(); isLoading = false
             return
         }
         let key = Self.makeCacheKey(slugs: slugs, date: date)
@@ -192,7 +192,7 @@ final class FootballLiveStore: ObservableObject {
                 leagueRetryNotBefore = snapshot.retryNotBeforeByLeague
                 updateFreshnessState()
             } else {
-                matches = []; lastReceivedAt = nil; failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; isStale = false
+                matches = []; lastReceivedAt = nil; failedLeagueSlugs = []; leagueFailureMessages = [:]; leagueRetryNotBefore = [:]; updateFreshnessState()
             }
         }
 
@@ -466,7 +466,7 @@ final class FootballLiveStore: ObservableObject {
         failedLeagueSlugs = snapshot.failedLeagueSlugs
         leagueFailureMessages = [:]
         leagueRetryNotBefore = snapshot.retryNotBeforeByLeague
-        isStale = !snapshot.failedLeagueSlugs.isEmpty
+        updateFreshnessState()
         isLoading = false
         lastError = failedLeagueSlugs.isEmpty ? nil : "部分联赛上次刷新失败"
     }
