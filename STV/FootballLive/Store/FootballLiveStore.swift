@@ -137,15 +137,22 @@ final class FootballLiveStore: ObservableObject {
         return Set(failures.filter { !$0.hasPrefix(prefix) })
     }
 
-    private func clearSnapshotFailures(forLeagueSlug leagueSlug: String) {
-        // Clear the visible failure for this league, but preserve each event's retry
-        // streak/deadline until the event itself progresses or its Snapshot succeeds.
-        liveSnapshotFailures = Self.clearingSnapshotFailures(
-            forLeagueSlug: leagueSlug,
-            from: liveSnapshotFailures
-        )
+    private func clearSnapshotFailures(forLeagueSlug leagueSlug: String, successfulDateKeys: Set<String>? = nil) {
+        // Clear only failures superseded by the successful league/date partitions.
+        // Event retry streaks remain independent until that event progresses or succeeds.
         let prefix = "\(leagueSlug)#"
-        liveSnapshotFailureAt = liveSnapshotFailureAt.filter { !$0.key.hasPrefix(prefix) }
+        func isSuperseded(_ key: String) -> Bool {
+            guard key.hasPrefix(prefix) else { return false }
+            guard let successfulDateKeys else { return true }
+            if successfulDateKeys.contains("all") { return true }
+            let eventID = String(key.dropFirst(prefix.count))
+            guard let match = matches.first(where: {
+                $0.leagueSlug == leagueSlug && $0.providerEventID == eventID
+            }), let kickoff = match.kickoffAt else { return false }
+            return successfulDateKeys.contains(Self.utcDatePartitionKey(for: kickoff))
+        }
+        liveSnapshotFailures = Set(liveSnapshotFailures.filter { !isSuperseded($0) })
+        liveSnapshotFailureAt = liveSnapshotFailureAt.filter { !isSuperseded($0.key) }
     }
 
     static func isSnapshotFailureVisible(
@@ -440,14 +447,23 @@ final class FootballLiveStore: ObservableObject {
             responseMetadataByLeague[leagueSlug] = result.responseMetadata
         }
 
-        guard let result, result.isComplete else {
+        guard let result else {
             failedLeagueSlugs.insert(leagueSlug)
-            leagueFailureMessages[leagueSlug] = result?.failureMessage ?? failure ?? "Scoreboard response incomplete"
-            if let retryAt = result?.retryNotBefore {
-                leagueRetryNotBefore[leagueSlug] = retryAt
-            } else {
-                leagueRetryNotBefore[leagueSlug] = nil
-            }
+            leagueFailureMessages[leagueSlug] = failure ?? "Scoreboard response incomplete"
+            leagueRetryNotBefore[leagueSlug] = nil
+            updateFreshnessState()
+            lastError = leagueFailureMessages
+                .sorted { $0.key < $1.key }
+                .map { "\($0.key): \($0.value)" }
+                .joined(separator: "; ")
+            return
+        }
+
+        let replacesWholeLeague = result.isComplete || result.successfulDateKeys.contains("all")
+        guard replacesWholeLeague || !result.successfulDateKeys.isEmpty else {
+            failedLeagueSlugs.insert(leagueSlug)
+            leagueFailureMessages[leagueSlug] = result.failureMessage ?? failure ?? "Scoreboard response incomplete"
+            leagueRetryNotBefore[leagueSlug] = result.retryNotBefore
             updateFreshnessState()
             lastError = leagueFailureMessages
                 .sorted { $0.key < $1.key }
@@ -463,7 +479,8 @@ final class FootballLiveStore: ObservableObject {
             revisionsAtRequestStart: revisionsAtRequestStart,
             revisionsNow: matchUpdateRevisions
         )
-        let accepted = preserved.map { candidate -> FootballLiveMatch in
+        let accepted = preserved.compactMap { candidate -> FootballLiveMatch? in
+            guard candidate.leagueSlug == leagueSlug else { return nil }
             guard let current = match(id: candidate.id) else { return candidate }
             guard !Self.isStale(
                 state: candidate.state,
@@ -475,28 +492,37 @@ final class FootballLiveStore: ObservableObject {
             return current.mergingScoreboardUpdate(candidate)
         }
 
-        // A valid empty response clears only this league; all other league partitions
-        // stay on screen until their own result arrives.
-        let otherLeagues = matches.filter { $0.leagueSlug != leagueSlug }
-        let mergedByID = Dictionary(
-            (otherLeagues + accepted).map { ($0.id, $0) },
-            uniquingKeysWith: { _, latest in latest }
-        )
+        // A complete response replaces the league. A partial response replaces only
+        // its successful UTC-date partitions and retains the previous failed dates.
         let previous = matches
+        let merged = Self.mergingLeagueDatePartitions(
+            accepted: accepted,
+            current: matches,
+            leagueSlug: leagueSlug,
+            successfulDateKeys: result.successfulDateKeys,
+            replaceWholeLeague: replacesWholeLeague
+        )
         matches = Self.recordingFinishObservation(
-            Array(mergedByID.values),
+            merged,
             previous: previous,
             known: finishObservations
         ).sorted(by: Self.isOrderedBefore)
-        recordLiveProgressObservations(incoming: incoming, previous: previous)
+        recordLiveProgressObservations(incoming: accepted, previous: previous)
         for updated in matches { recordFinishObservation(updated) }
         let retainedIDs = Set(matches.map(\\.id))
         matchUpdateRevisions = matchUpdateRevisions.filter { retainedIDs.contains($0.key) }
 
-        failedLeagueSlugs.remove(leagueSlug)
-        leagueFailureMessages[leagueSlug] = nil
-        leagueRetryNotBefore[leagueSlug] = nil
-        clearSnapshotFailures(forLeagueSlug: leagueSlug)
+        if result.isComplete {
+            failedLeagueSlugs.remove(leagueSlug)
+            leagueFailureMessages[leagueSlug] = nil
+            leagueRetryNotBefore[leagueSlug] = nil
+            clearSnapshotFailures(forLeagueSlug: leagueSlug)
+        } else {
+            failedLeagueSlugs.insert(leagueSlug)
+            leagueFailureMessages[leagueSlug] = result.failureMessage ?? failure ?? "部分 UTC 日期赛程刷新失败"
+            leagueRetryNotBefore[leagueSlug] = result.retryNotBefore
+            clearSnapshotFailures(forLeagueSlug: leagueSlug, successfulDateKeys: result.successfulDateKeys)
+        }
         updateFreshnessState()
         let partitionError = leagueFailureMessages
             .sorted { $0.key < $1.key }
@@ -990,6 +1016,39 @@ final class FootballLiveStore: ObservableObject {
         // through event snapshots, so a healthy schedule snapshot can be reused without
         // another full-league scoreboard request when returning to the match center.
         snapshot.failedLeagueSlugs.isEmpty
+    }
+
+    static func utcDatePartitionKey(for date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d%02d%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    /// Replace only successful UTC date partitions from a partial league response.
+    /// Failed-date fixtures and undated fixtures remain visible until their partition succeeds.
+    static func mergingLeagueDatePartitions(
+        accepted: [FootballLiveMatch],
+        current: [FootballLiveMatch],
+        leagueSlug: String,
+        successfulDateKeys: Set<String>,
+        replaceWholeLeague: Bool
+    ) -> [FootballLiveMatch] {
+        let retained = current.filter { match in
+            guard match.leagueSlug == leagueSlug else { return true }
+            guard !replaceWholeLeague else { return false }
+            guard let kickoff = match.kickoffAt else { return true }
+            return !successfulDateKeys.contains(utcDatePartitionKey(for: kickoff))
+        }
+        let incoming = accepted.filter { match in
+            guard match.leagueSlug == leagueSlug else { return false }
+            guard !replaceWholeLeague else { return true }
+            guard let kickoff = match.kickoffAt else { return false }
+            return successfulDateKeys.contains(utcDatePartitionKey(for: kickoff))
+        }
+        return Array(
+            Dictionary((retained + incoming).map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest }).values
+        )
     }
 
     static func matches(onLocalDate date: Date, from matches: [FootballLiveMatch], calendar: Calendar = .current) -> [FootballLiveMatch] {
