@@ -230,9 +230,6 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
     var wanted: [Int: String] = [:]
     /// Seconds played without a stall since the item opened.
     var steady = 0.0
-    /// Consecutive seconds where playback advances while the inline video surface is unhealthy.
-    var blackScreenSeconds = 0.0
-    var surfaceRecoveryAttempted = false
     /// Where a file stopped long before its end.
     var earlyEnd: (index: Int, at: Double)?
     var nextPrepared = false
