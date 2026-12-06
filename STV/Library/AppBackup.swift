@@ -1781,7 +1781,6 @@ enum AppBackup {
             if let v = hp.showNovelTab { writeBoolDefaultIfChanged(v, current: gate.showNovelTab, key: "stv.home.showNovel", into: d) }
             if let v = hp.showMusicTab { writeBoolDefaultIfChanged(v, current: gate.showMusicTab, key: "stv.home.showMusic", into: d) }
             if let v = hp.showTVBoxTab { writeBoolDefaultIfChanged(v, current: gate.showTVBoxTab, key: "stv.home.showTVBox", into: d) }
-            if let v = hp.showFootballLiveTab { writeBoolDefaultIfChanged(v, current: gate.showFootballLiveTab, key: "stv.home.showFootballLive", into: d) }
             if let v = hp.enableCMS { writeBoolDefaultIfChanged(v, current: gate.enableCMS, key: "stv.sources.enableCMS", into: d) }
             if let v = hp.adultChannels { writeBoolDefaultIfChanged(v, current: gate.adultChannels, key: "stv.sources.adultChannels", into: d) }
             if let v = hp.adultManga { writeBoolDefaultIfChanged(v, current: gate.adultManga, key: "stv.sources.adultManga", into: d) }
