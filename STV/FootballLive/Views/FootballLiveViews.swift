@@ -1167,15 +1167,18 @@ struct FootballMatchCard: View {
             let chineseLeagueName = FootballLeagueOption.localizedName(
                 for: match.leagueSlug, fallback: englishLeagueName
             )
-            Text(
-                chineseLeagueName == englishLeagueName
-                    ? englishLeagueName
-                    : "\(chineseLeagueName) · \(englishLeagueName)"
-            )
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(STVTheme.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(chineseLeagueName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(STVTheme.secondary)
+                    .lineLimit(1)
+                if chineseLeagueName != englishLeagueName {
+                    Text(englishLeagueName)
+                        .font(.caption2)
+                        .foregroundStyle(STVTheme.tertiary)
+                        .lineLimit(1)
+                }
+            }
             if let season = match.seasonLabel {
                 Text(season)
                     .font(.caption2.monospacedDigit())
