@@ -215,6 +215,7 @@ final class MPVMetalView: UIView {
         refitTask = nil
         suspendedForBackground = false
         resumeAfterBackground = false
+        state.write { $0.backgroundSuspended = false }
         mounted = false
         if let cont = loadContinuation {
             loadContinuation = nil
@@ -722,6 +723,7 @@ final class MPVMetalView: UIView {
         refitTask?.cancel()
         suspendedForBackground = false
         resumeAfterBackground = false
+        state.write { $0.backgroundSuspended = false }
         mounted = false
         state.write {
             $0.accepting = false
