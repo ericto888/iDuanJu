@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import UIKit
 import zlib
 
 /// Tiny loopback HTTP server (127.0.0.1, random port) for SupJav-style HLS:
@@ -48,10 +49,15 @@ final class LocalHLSProxy: @unchecked Sendable {
     static let shared = LocalHLSProxy()
 
     private let queue = DispatchQueue(label: "stv.hlsproxy")
+    private let probeQueue = DispatchQueue(label: "stv.hlsproxy.probe")
+    /// Serialises listener start / restart / health-check so concurrent callers never race and drop a bound port.
+    private let startGate = NSLock()
     private let lock = NSLock()
     private var listener: NWListener?
     private var port: UInt16 = 0
     private var preferredPort: UInt16 = 0
+    private var wanted = false
+    private var lifecycleObservers: [NSObjectProtocol] = []
     private var nextSeq: UInt64 = 0
     /// token → route (one token per resolved stream).
     private var routes: [String: Route] = [:]
@@ -254,6 +260,75 @@ final class LocalHLSProxy: @unchecked Sendable {
     /// 0 while the server has not been needed.
     var boundPort: Int { lock.lock(); defer { lock.unlock() }; return Int(port) }
 
+    /// True when a loopback proxy URL still points to this listener and a registered route.
+    func isLiveProxyURL(_ url: URL) -> Bool {
+        guard url.host == "127.0.0.1" else { return true }
+        guard let token = Self.token(of: url.absoluteString) else { return true }
+        let currentPort = boundPort
+        guard currentPort > 0, url.port == currentPort else { return false }
+        return route(token) != nil
+    }
+
+    /// True if a route token is currently registered.
+    func hasRoute(_ token: String) -> Bool { route(token) != nil }
+
+    /// Extracts the decoded upstream URL from a proxy URL (?u=<base64>).
+    static func upstreamURL(of proxied: String) -> String? {
+        guard let components = URLComponents(string: proxied),
+              let raw = components.queryItems?.first(where: { $0.name == "u" })?.value else { return nil }
+        return unb64(raw)
+    }
+
+    /// Verifies the loopback listener and rebinds it if iOS revoked its socket while backgrounded.
+    @discardableResult
+    func ensureListening() -> UInt16? {
+        startGate.lock()
+        let snapshot = locked { (listener, port, wanted) }
+        guard snapshot.2 else {
+            startGate.unlock()
+            return nil
+        }
+        if let current = snapshot.0, snapshot.1 != 0 {
+            if probeHealth(port: snapshot.1) {
+                startGate.unlock()
+                return snapshot.1
+            }
+            let detached = locked { () -> NWListener? in
+                guard listener === current else { return nil }
+                listener = nil
+                port = 0
+                return current
+            }
+            detached?.stateUpdateHandler = nil
+            detached?.cancel()
+        }
+        startGate.unlock()
+        return start()
+    }
+
+    func ensureListeningAsync() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            _ = self?.ensureListening()
+        }
+    }
+
+    deinit {
+        for observer in lifecycleObservers { NotificationCenter.default.removeObserver(observer) }
+        let current = locked { () -> NWListener? in
+            wanted = false
+            defer { listener = nil; port = 0 }
+            return listener
+        }
+        current?.stateUpdateHandler = nil
+        current?.cancel()
+    }
+
+    private func locked<T>(_ body: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body()
+    }
+
     func setPosition(_ token: String, _ seconds: Double) { route(token)?.prefetcher?.setPosition(seconds) }
 
     func setPaused(_ token: String, _ paused: Bool) { route(token)?.prefetcher?.setPaused(paused) }
@@ -280,38 +355,125 @@ final class LocalHLSProxy: @unchecked Sendable {
     }
 
     private func start() -> UInt16? {
-        lock.lock()
-        if port != 0 { defer { lock.unlock() }; return port }
-        let savedPort = preferredPort
-        lock.unlock()
-        if savedPort != 0, let p = bindListener(port: NWEndpoint.Port(rawValue: savedPort) ?? .any) {
-            return p
+        startGate.lock()
+        defer { startGate.unlock() }
+        let (existingPort, savedPort) = locked { () -> (UInt16, UInt16) in
+            wanted = true
+            return (listener != nil ? port : 0, preferredPort)
         }
-        return bindListener(port: .any)
+        if existingPort != 0 { return existingPort }
+        watchLifecycle()
+        if savedPort != 0, let target = NWEndpoint.Port(rawValue: savedPort) {
+            for attempt in 0..<3 {
+                if let bound = bindListener(port: target, allowReuse: true) { return bound }
+                if attempt < 2 { Thread.sleep(forTimeInterval: 0.1) }
+            }
+        }
+        return bindListener(port: .any, allowReuse: true)
     }
 
-    private func bindListener(port targetPort: NWEndpoint.Port) -> UInt16? {
-        let params = NWParameters.tcp
-        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: targetPort)
-        params.allowLocalEndpointReuse = true
-        guard let l = try? NWListener(using: params) else { return nil }
+    private func bindListener(port targetPort: NWEndpoint.Port, allowReuse: Bool) -> UInt16? {
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let parameters = NWParameters(tls: nil, tcp: tcp)
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: targetPort)
+        parameters.allowLocalEndpointReuse = allowReuse
+        guard let newListener = try? NWListener(using: parameters) else { return nil }
         let ready = DispatchSemaphore(value: 0)
-        l.stateUpdateHandler = { [weak self] state in
+        final class ReadyBox: @unchecked Sendable { var ok = false; var waiting = true }
+        let box = ReadyBox()
+        newListener.stateUpdateHandler = { [weak self, weak newListener] state in
             switch state {
-            case .ready: ready.signal()
-            case .failed, .cancelled:
-                ready.signal()
-                // iOS tears the socket down after long backgrounding; next start() rebinds to `preferredPort`.
-                self?.lock.lock(); if self?.listener === l { self?.listener = nil; self?.port = 0 }; self?.lock.unlock()
+            case .ready:
+                if box.waiting { box.ok = true; box.waiting = false; ready.signal() }
+            case .waiting, .failed, .cancelled:
+                if box.waiting {
+                    box.waiting = false
+                    ready.signal()
+                } else if let self, let newListener {
+                    self.lost(newListener)
+                }
             default: break
             }
         }
-        l.newConnectionHandler = { [weak self] c in self?.serve(c) }
-        l.start(queue: queue)
+        newListener.newConnectionHandler = { [weak self] connection in self?.serve(connection) }
+        newListener.start(queue: queue)
         _ = ready.wait(timeout: .now() + 3)
-        guard let p = l.port?.rawValue, p != 0 else { l.cancel(); return nil }
-        lock.lock(); listener = l; port = p; preferredPort = p; lock.unlock()
-        return p
+        let isReady = queue.sync { box.waiting = false; return box.ok }
+        guard isReady, let bound = newListener.port?.rawValue, bound != 0 else {
+            newListener.stateUpdateHandler = nil
+            newListener.cancel()
+            return nil
+        }
+        locked { listener = newListener; port = bound; preferredPort = bound }
+        return bound
+    }
+
+    private func lost(_ failedListener: NWListener) {
+        let shouldRestart = locked { () -> Bool in
+            guard listener === failedListener else { return false }
+            listener = nil
+            port = 0
+            return wanted
+        }
+        failedListener.stateUpdateHandler = nil
+        failedListener.cancel()
+        if shouldRestart {
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                _ = self?.start()
+            }
+        }
+    }
+
+    private func watchLifecycle() {
+        let needsInstall = locked { lifecycleObservers.isEmpty }
+        guard needsInstall else { return }
+        let center = NotificationCenter.default
+        let foreground = center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.ensureListeningAsync()
+        }
+        let active = center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.ensureListeningAsync()
+        }
+        locked {
+            if lifecycleObservers.isEmpty {
+                lifecycleObservers = [foreground, active]
+            } else {
+                center.removeObserver(foreground)
+                center.removeObserver(active)
+            }
+        }
+    }
+
+    private func probeHealth(port targetPort: UInt16) -> Bool {
+        guard let endpointPort = NWEndpoint.Port(rawValue: targetPort) else { return false }
+        let connection = NWConnection(host: "127.0.0.1", port: endpointPort, using: .tcp)
+        let answered = DispatchSemaphore(value: 0)
+        final class ProbeFlag: @unchecked Sendable { var done = false; var ok = false }
+        let flag = ProbeFlag()
+        let complete: (Bool) -> Void = { success in
+            guard !flag.done else { return }
+            flag.done = true
+            flag.ok = success
+            answered.signal()
+        }
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .ready:
+                connection.send(content: Data("GET /_health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".utf8), completion: .idempotent)
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 128) { data, _, _, _ in
+                    complete(data?.isEmpty == false)
+                }
+            case .failed, .cancelled:
+                complete(false)
+            default: break
+            }
+        }
+        connection.start(queue: probeQueue)
+        _ = answered.wait(timeout: .now() + 1.0)
+        let healthy = probeQueue.sync { flag.done = true; return flag.ok }
+        connection.cancel()
+        return healthy
     }
 
     // MARK: Connection
@@ -349,6 +511,7 @@ final class LocalHLSProxy: @unchecked Sendable {
         #endif
         let comps = target.split(separator: "?", maxSplits: 1).map(String.init)
         let segs = comps[0].split(separator: "/").map(String.init)
+        if comps[0] == "/_health" { return reply(c, 200, "text/plain", Data("ok".utf8)) }
         if segs.count == 2, segs[0] == "tg" {
             guard let td = route("tg-\(Self.tdFileId(segs[1]))")?.td else { return reply(c, 404, "text/plain", Data()) }
             return await serveTD(c, td, range: rangeHeader, head: parts[0] == "HEAD")
