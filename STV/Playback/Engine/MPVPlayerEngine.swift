@@ -127,9 +127,6 @@ final class MPVMetalView: UIView {
             var accepting = true
             var awaitingStartFile = false
             var activeEntryID: Int64 = 0
-            /// Reject delayed START_FILE events belonging to the previous playlist item.
-            var minEntryID: Int64 = 0
-            var backgroundSuspended = false
         }
         private let lock = NSLock()
         private var v = Values()
@@ -215,7 +212,6 @@ final class MPVMetalView: UIView {
         refitTask = nil
         suspendedForBackground = false
         resumeAfterBackground = false
-        state.write { $0.backgroundSuspended = false }
         mounted = false
         if let cont = loadContinuation {
             loadContinuation = nil
@@ -259,48 +255,30 @@ final class MPVMetalView: UIView {
     }
 
     private func handleDidEnterBackground() {
-        guard !shuttingDown, !suspendedForBackground, let handle = mpv else { return }
+        guard !shuttingDown, mounted, !suspendedForBackground, let handle = mpv else { return }
         refitTask?.cancel()
         suspendedForBackground = true
-        state.write { $0.backgroundSuspended = true }
-        resumeAfterBackground = mounted && !cachedPaused
+        resumeAfterBackground = !cachedPaused
         let currentVid = getStringProperty("vid") ?? "auto"
         savedVidForBackground = (currentVid == "no" || currentVid.isEmpty) ? "auto" : currentVid
-        // Tear down MoltenVK/Metal VO synchronously on `videoQueue` before iOS revokes background GPU access,
-        // preventing any queued `scheduleVideoRefit` from re-enabling Metal in background (permanent black screen).
-        let teardownBlock = {
-            var pauseFlag: Int32 = 1
-            _ = mpv_set_property(handle, "pause", MPV_FORMAT_FLAG, &pauseFlag)
-            _ = mpv_set_property_string(handle, "vid", "no")
-        }
-        if DispatchQueue.getSpecific(key: Self.videoQueueKey) != nil {
-            teardownBlock()
-        } else {
-            videoQueue.sync(execute: teardownBlock)
-        }
+        // Tear down MoltenVK/Metal VO and pause before iOS revokes background GPU access,
+        // preventing frozen video / A-V desync after lock-screen unlock.
+        var pauseFlag: Int32 = 1
+        _ = mpv_set_property(handle, "pause", MPV_FORMAT_FLAG, &pauseFlag)
+        _ = mpv_set_property_string(handle, "vid", "no")
     }
 
     private func restoreFromBackgroundIfNeeded() {
-        guard !shuttingDown, let handle = mpv else { return }
-        if !suspendedForBackground {
-            // Defensive recovery: if `vid` ever got stuck on `"no"` while active in foreground, restore it.
-            if mounted, getStringProperty("vid") == "no" {
-                recoverVideoSurface()
-            }
-            return
-        }
+        guard !shuttingDown, suspendedForBackground, let handle = mpv else { return }
         suspendedForBackground = false
-        state.write { $0.backgroundSuspended = false }
-        let restoreVid = savedVidForBackground == "no" ? "auto" : savedVidForBackground
-        let isMounted = mounted
-        let shouldResume = isMounted && (resumeAfterBackground || !cachedPaused)
-        let seekPos: Double? = (isMounted && cachedDuration > 0) ? max(0, cachedTime) : nil
-        if isMounted {
-            hostView.setNeedsLayout()
-            hostView.layoutIfNeeded()
-        }
+        guard mounted else { return }
+        hostView.setNeedsLayout()
+        hostView.layoutIfNeeded()
+        let restoreVid = savedVidForBackground
+        let shouldResume = resumeAfterBackground || !cachedPaused
+        let seekPos: Double? = cachedDuration > 0 ? max(0, cachedTime) : nil
         videoQueue.async { [weak self] in
-            guard let self, !self.shuttingDown, !self.state.read({ $0.backgroundSuspended }) else { return }
+            guard let self, !self.shuttingDown else { return }
             _ = mpv_set_property_string(handle, "vid", restoreVid)
             if let seekPos {
                 Self.runCommand(handle, ["seek", String(format: "%.3f", seekPos), "absolute+exact"])
@@ -336,9 +314,6 @@ final class MPVMetalView: UIView {
         setOpt("ao", "audiounit")
         setOpt("audio-channels", "auto-safe")
         setOpt("audio-pitch-correction", "yes")
-        setOpt("video-sync", "audio")
-        setOpt("autosync", "30")
-        setOpt("audio-stream-silence", "yes")
         setOpt("framedrop", "vo")
         setOpt("keep-open", "yes")
         setOpt("pause", "yes")
@@ -391,7 +366,6 @@ final class MPVMetalView: UIView {
                 case MPV_EVENT_START_FILE:
                     let start = event.data.assumingMemoryBound(to: mpv_event_start_file.self).pointee
                     state.write {
-                        guard start.playlist_entry_id > $0.minEntryID else { return }
                         $0.awaitingStartFile = false
                         $0.activeEntryID = start.playlist_entry_id
                     }
@@ -617,7 +591,6 @@ final class MPVMetalView: UIView {
         if suspendedForBackground {
             suspendedForBackground = false
             resumeAfterBackground = false
-            state.write { $0.backgroundSuspended = false }
             _ = mpv_set_property_string(handle, "vid", "auto")
         }
 
@@ -641,11 +614,9 @@ final class MPVMetalView: UIView {
             }
             self.loadContinuation = cont
             let target = u.isFileURL ? u.path : u.absoluteString
-            let previousPlaylistID = Int64(self.getIntProperty("playlist/0/id") ?? 0)
             self.state.write {
                 $0.accepting = false
                 $0.awaitingStartFile = true
-                $0.minEntryID = max($0.minEntryID, max($0.activeEntryID, previousPlaylistID))
             }
             let rc = self.command(["loadfile", target, "replace"])
             if rc < 0, let pending = self.loadContinuation {
@@ -723,7 +694,6 @@ final class MPVMetalView: UIView {
         refitTask?.cancel()
         suspendedForBackground = false
         resumeAfterBackground = false
-        state.write { $0.backgroundSuspended = false }
         mounted = false
         state.write {
             $0.accepting = false
@@ -759,43 +729,9 @@ final class MPVMetalView: UIView {
             guard let handle = self.mpv else { return }
             let activeVid = self.getStringProperty("vid") ?? "auto"
             self.videoQueue.async { [weak self] in
-                guard let self, !self.shuttingDown, !self.state.read({ $0.backgroundSuspended }) else { return }
+                guard let self, !self.shuttingDown else { return }
                 _ = mpv_set_property_string(handle, "vid", "no")
-                guard !self.shuttingDown, !self.state.read({ $0.backgroundSuspended }) else { return }
                 _ = mpv_set_property_string(handle, "vid", activeVid == "no" ? "auto" : activeVid)
-            }
-        }
-    }
-
-    var isVideoSurfaceHealthy: Bool {
-        guard !suspendedForBackground, mounted, hostView.window != nil else { return true }
-        let active = state.read { v in
-            v.accepting && v.playbackStarted && !v.paused && !v.pausedForCache && !v.coreIdle && !v.eofReached
-        }
-        guard active else { return true }
-        if getStringProperty("vid") == "no" { return false }
-        if cachedSize.width <= 0 || !hostView.hasValidDrawableSize { return false }
-        return true
-    }
-
-    func recoverVideoSurface() {
-        guard !shuttingDown, !suspendedForBackground, mounted, let handle = mpv else { return }
-        hostView.isHidden = false
-        hostView.alpha = 1
-        hostView.setNeedsLayout()
-        hostView.layoutIfNeeded()
-        let seekPos: Double? = cachedDuration > 0 ? max(0, cachedTime) : nil
-        let activeVid = getStringProperty("vid") ?? "auto"
-        let expectedEntryID = state.read { $0.activeEntryID }
-        videoQueue.async { [weak self] in
-            guard let self, !self.shuttingDown,
-                  self.state.read({ !$0.backgroundSuspended && $0.activeEntryID == expectedEntryID }) else { return }
-            _ = mpv_set_property_string(handle, "vid", "no")
-            guard !self.shuttingDown,
-                  self.state.read({ !$0.backgroundSuspended && $0.activeEntryID == expectedEntryID }) else { return }
-            _ = mpv_set_property_string(handle, "vid", activeVid == "no" ? "auto" : activeVid)
-            if let seekPos {
-                Self.runCommand(handle, ["seek", String(format: "%.3f", seekPos), "absolute+exact"])
             }
         }
     }
