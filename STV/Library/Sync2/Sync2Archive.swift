@@ -55,7 +55,6 @@ enum Sync2Archive {
         return Sync2Codec.canonicalJSON(root)
     }
 
-
     private static func portableData(_ portable: AppBackup.PortableData?) throws -> Data {
         guard let portable else { return Data("null".utf8) }
         let encoder = JSONEncoder()
