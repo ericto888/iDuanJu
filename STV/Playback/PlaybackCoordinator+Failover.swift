@@ -121,6 +121,8 @@ extension PlaybackCoordinator {
         hasFirstFrame = false
         waitingForMedia = wantsPlayback
         steady = 0
+        blackScreenSeconds = 0
+        surfaceRecoveryAttempted = false
         nextPrepared = false
         if (attempts[i]?.failures ?? 0) == 0 { openedAt = Date() }
         seekHold = nil
