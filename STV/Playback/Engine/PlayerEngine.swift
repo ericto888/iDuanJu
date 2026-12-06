@@ -99,6 +99,10 @@ struct MediaTrack: Identifiable, Hashable, Sendable {
     var hasRenderedFrame: Bool { get }
     /// True when a video source opened and began advancing audio, yet dropped or lacks a decodable video track (e.g. HEVC in MPEG-TS HLS on AVPlayer).
     var droppedVideoTrack: Bool { get }
+    /// False when an active inline video session loses its rendered surface while playback continues.
+    var isVideoSurfaceHealthy: Bool { get }
+    /// Attempts in-place recovery without reopening the episode.
+    func recoverVideoSurface()
     var isWaiting: Bool { get }
     var isPaused: Bool { get }
     var muted: Bool { get set }
@@ -132,6 +136,8 @@ struct MediaTrack: Identifiable, Hashable, Sendable {
 extension PlayerEngine {
     var hasRenderedFrame: Bool { !isWaiting && !isPaused && presentationSize.width > 0 }
     var droppedVideoTrack: Bool { false }
+    var isVideoSurfaceHealthy: Bool { true }
+    func recoverVideoSurface() {}
     func setSharpen(_ level: Int) {}
     func setSdrToHdr(_ enabled: Bool) {}
 }
