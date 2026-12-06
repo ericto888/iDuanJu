@@ -786,10 +786,13 @@ final class MPVMetalView: UIView {
         hostView.layoutIfNeeded()
         let seekPos: Double? = cachedDuration > 0 ? max(0, cachedTime) : nil
         let activeVid = getStringProperty("vid") ?? "auto"
+        let expectedEntryID = state.read { $0.activeEntryID }
         videoQueue.async { [weak self] in
-            guard let self, !self.shuttingDown, !self.state.read({ $0.backgroundSuspended }) else { return }
+            guard let self, !self.shuttingDown,
+                  self.state.read({ !$0.backgroundSuspended && $0.activeEntryID == expectedEntryID }) else { return }
             _ = mpv_set_property_string(handle, "vid", "no")
-            guard !self.shuttingDown, !self.state.read({ $0.backgroundSuspended }) else { return }
+            guard !self.shuttingDown,
+                  self.state.read({ !$0.backgroundSuspended && $0.activeEntryID == expectedEntryID }) else { return }
             _ = mpv_set_property_string(handle, "vid", activeVid == "no" ? "auto" : activeVid)
             if let seekPos {
                 Self.runCommand(handle, ["seek", String(format: "%.3f", seekPos), "absolute+exact"])
