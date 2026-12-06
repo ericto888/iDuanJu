@@ -39,14 +39,22 @@ enum Sync2Archive {
     // MARK: 导出
 
     private static func prefsData(_ archive: AppBackup.Archive) throws -> Data {
+        // Strip large segment fields on a shallow struct copy before encoding to avoid serializing multi-MB blobs just to discard them.
+        var stripped = archive
+        stripped.portable = nil
+        stripped.pluginFiles = [:]
+        stripped.tvboxFiles = [:]
+        stripped.novelFiles = [:]
+        stripped.legadoSourcesBase64 = nil
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        guard var root = try JSONSerialization.jsonObject(with: encoder.encode(archive)) as? [String: Any] else {
+        guard var root = try JSONSerialization.jsonObject(with: encoder.encode(stripped)) as? [String: Any] else {
             throw Sync2Error.corrupt("归档无法序列化")
         }
         for key in segmentKeys { root.removeValue(forKey: key) }
         return Sync2Codec.canonicalJSON(root)
     }
+
 
     private static func portableData(_ portable: AppBackup.PortableData?) throws -> Data {
         guard let portable else { return Data("null".utf8) }
