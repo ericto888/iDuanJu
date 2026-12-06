@@ -115,8 +115,10 @@ extension PlaybackCoordinator {
     func handlePiPDidStop() {
         let wasRestoring = restoringPiP
         pipActive = false
-        restoringPiP = false
+        // Notify the owner before clearing this flag: it uses the restore state
+        // to choose the longer grace period while SwiftUI reclaims the detail route.
         onPiPDidStop?()
+        restoringPiP = false
         waitsForPiPRestoreCompletion = false
         clockAnchor = nil
         // A software source or fallback can replace the PiP content during an episode load.
