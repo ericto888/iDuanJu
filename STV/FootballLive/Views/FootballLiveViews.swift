@@ -1163,10 +1163,19 @@ struct FootballMatchCard: View {
     private var competitionHeader: some View {
         HStack(spacing: 7) {
             competitionLogo
-            Text(FootballLeagueOption.localizedName(for: match.leagueSlug, fallback: match.competitionDisplayName ?? match.competition.name))
+            let englishLeagueName = match.competitionDisplayName ?? match.competition.name
+            let chineseLeagueName = FootballLeagueOption.localizedName(
+                for: match.leagueSlug, fallback: englishLeagueName
+            )
+            Text(
+                chineseLeagueName == englishLeagueName
+                    ? englishLeagueName
+                    : "\(chineseLeagueName) · \(englishLeagueName)"
+            )
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(STVTheme.secondary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
             if let season = match.seasonLabel {
                 Text(season)
                     .font(.caption2.monospacedDigit())
