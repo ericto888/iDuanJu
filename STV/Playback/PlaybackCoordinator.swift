@@ -313,6 +313,11 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
     @Published var pipActive = false
     @Published var pipError: String?
     @Published var restoringPiP = false
+    /// Optional owner hooks for features that retain a playback session across PiP navigation.
+    var onPiPRestoreUI: (() -> Bool)?
+    var onPiPWillStart: (() -> Void)?
+    var onPiPDidStop: (() -> Void)?
+    var waitsForPiPRestoreCompletion = false
     /// Short post-PiP-stop grace window so a late AVKit `rate = 0` notification right after restore cannot pause playback.
     var pipRestoreGraceUntil: Date = .distantPast
     /// True if `didEnterBackground()` auto-paused before an automatic PiP start callback arrived.
