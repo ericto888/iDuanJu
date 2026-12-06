@@ -601,6 +601,9 @@ struct JSVideoProvider: SiteProvider {
     }
 
     func detail(_ s: HGSeries) async throws -> HGSeriesDetail {
+        if PluginStore.snapshot(pluginID)?.manifest.type == .live {
+            return try await FootballLiveJSProvider.detail(s, pluginID: pluginID)
+        }
         var arguments: [String: Any] = ["id": s.seriesId]
         if let match = s.liveMatch {
             var home: [String: Any] = ["name": match.home.name]
@@ -775,8 +778,23 @@ struct JSVideoProvider: SiteProvider {
     }
 
     func resolve(_ s: HGSeries, _ ep: HGEpisode) async throws -> HGResolvedVideo {
-        let o = try await PluginRuntime.call(pluginID, "play", ["line": ep.page ?? "", "episodeId": ep.vid, "id": s.seriesId]) as? [String: Any] ?? [:]
         guard let rec = PluginStore.snapshot(pluginID) else { throw ProviderError.invalid("插件未安装") }
+        let o: [String: Any]
+        if rec.manifest.type == .live {
+            do {
+                o = try await FootballLiveJSProvider.resolve(s, episode: ep, pluginID: pluginID)
+            } catch let error as PluginError {
+                guard case .runtime(let code, _) = error, code == "E_UNSUPPORTED" else { throw error }
+                // 仅当插件可用时才判定为"旧 vid 被拒"。插件停用（PluginStore 同样抛 E_UNSUPPORTED）、
+                // 未安装等环境性错误不升级，原样抛给线路失败阶梯处理。
+                guard rec.enabled else { throw error }
+                // 旧 vid 被插件拒绝：插件当前索引已不接受旧的比赛匹配（如双源匹配漂移），
+                // 原地用旧 vid 重试没有意义。强制重新匹配赛事派生新线路后重试一次（足球专属，带冷却）。
+                o = try await FootballLivePluginBridge.escalatedResolve(s, episode: ep, pluginID: pluginID)
+            }
+        } else {
+            o = try await PluginRuntime.call(pluginID, "play", ["line": ep.page ?? "", "episodeId": ep.vid, "id": s.seriesId]) as? [String: Any] ?? [:]
+        }
         var streams: [HGStream] = []
         for (i, st) in ((o["streams"] as? [[String: Any]]) ?? []).prefix(12).enumerated() {
             let u = PluginOut.url(st["url"])
