@@ -228,37 +228,6 @@ extension PlaybackCoordinator {
             watchdog?.cancel()
             if let i = readyIndex { attempts[i]?.engines = [] }
         }
-        // Recover an inline video surface that disappears while the playback clock/audio continue.
-        if hasFirstFrame, !stopped, !waiting, !pipActive, !backgrounded, !restoringPiP, openedContainer != .audio, t > 0.5,
-           !engine.isVideoSurfaceHealthy {
-            blackScreenSeconds += 0.25
-            if !surfaceRecoveryAttempted, blackScreenSeconds >= 1.5 {
-                surfaceRecoveryAttempted = true
-                engine.recoverVideoSurface()
-            } else if blackScreenSeconds >= 3.5, let i = readyIndex, let src = openedSource {
-                blackScreenSeconds = 0
-                surfaceRecoveryAttempted = false
-                if !isLive { carryPosition = (i, t) }
-                if canTryOtherEngine(i, src, openedContainer) {
-                    playbackFailed(i, src: src, container: openedContainer, engine: engine.kind, error: AVError(.decoderNotFound), stalled: false)
-                } else {
-                    var a = attempts[i] ?? Attempts()
-                    a.failures += 1
-                    attempts[i] = a
-                    if a.failures <= Self.maxFailures {
-                        save(force: true)
-                        engine.stop()
-                        activate(i)
-                    } else {
-                        playbackFailed(i, src: src, container: openedContainer, engine: engine.kind, error: AVError(.decoderNotFound), stalled: false)
-                    }
-                }
-                return
-            }
-        } else if blackScreenSeconds > 0 || surfaceRecoveryAttempted {
-            blackScreenSeconds = 0
-            surfaceRecoveryAttempted = false
-        }
         // a minute without trouble earns a fresh failure budget
         if hasFirstFrame, !stopped, !waiting { steady += 0.25 }
         if steady >= 60, let i = readyIndex, attempts[i] != nil { attempts[i] = nil }
