@@ -101,6 +101,7 @@ struct PlayerScreen: View {
     @State private var seekRun: (total: Int, at: Date)?
     @Environment(\.verticalSizeClass) private var vClass
     @Environment(\.layoutMetrics) private var layoutMetrics
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var library = LibraryStore.shared
 
@@ -478,7 +479,6 @@ struct PlayerScreen: View {
             StatusBarGate.shared.setHidden(hideBar)
         }
         .onDisappear {
-            cancelHorizontalSeek()
             UIApplication.shared.isIdleTimerDisabled = false
             MusicPlayerEngine.shared.leaveImmersive("video")
             StatusBarGate.shared.setHidden(false)
@@ -775,7 +775,9 @@ struct PlayerScreen: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipped()
                         .allowsHitTesting(false)
-                } else if (i == co.heldFrame?.index || i == co.current) && co.errors[i] == nil {
+                } else if (i == co.heldFrame?.index || i == co.current || feedSettled) && co.errors[i] == nil {
+                    // When settled, never paint an opaque black sheet over the live video surface even if
+                    // iOS ScrollPosition briefly lags behind an auto-next episode index.
                     Color.clear
                 } else if !series.source.isLongVideo {
                     Color.black.allowsHitTesting(false)
