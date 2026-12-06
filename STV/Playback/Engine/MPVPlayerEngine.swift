@@ -127,6 +127,8 @@ final class MPVMetalView: UIView {
             var accepting = true
             var awaitingStartFile = false
             var activeEntryID: Int64 = 0
+            /// Reject delayed START_FILE events belonging to the previous playlist item.
+            var minEntryID: Int64 = 0
         }
         private let lock = NSLock()
         private var v = Values()
@@ -366,6 +368,7 @@ final class MPVMetalView: UIView {
                 case MPV_EVENT_START_FILE:
                     let start = event.data.assumingMemoryBound(to: mpv_event_start_file.self).pointee
                     state.write {
+                        guard start.playlist_entry_id > $0.minEntryID else { return }
                         $0.awaitingStartFile = false
                         $0.activeEntryID = start.playlist_entry_id
                     }
@@ -614,9 +617,11 @@ final class MPVMetalView: UIView {
             }
             self.loadContinuation = cont
             let target = u.isFileURL ? u.path : u.absoluteString
+            let previousPlaylistID = Int64(self.getIntProperty("playlist/0/id") ?? 0)
             self.state.write {
                 $0.accepting = false
                 $0.awaitingStartFile = true
+                $0.minEntryID = max($0.minEntryID, max($0.activeEntryID, previousPlaylistID))
             }
             let rc = self.command(["loadfile", target, "replace"])
             if rc < 0, let pending = self.loadContinuation {
