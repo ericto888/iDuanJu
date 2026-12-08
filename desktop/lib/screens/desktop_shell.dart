@@ -23,6 +23,7 @@ import 'onboarding_overlay.dart';
 import 'player_screen.dart';
 import 'plugins_screen.dart';
 import 'tvbox_comic_screens.dart';
+import 'football_live_screen.dart';
 
 part 'shell/desktop_shell_chrome.dart';
 part 'shell/desktop_shell_command_palette.dart';
@@ -538,6 +539,7 @@ class _DesktopShellState extends State<DesktopShell> {
     NavTab.comic,
     NavTab.novel,
     NavTab.music,
+    NavTab.football,
     NavTab.plugins,
   ];
 
@@ -548,6 +550,7 @@ class _DesktopShellState extends State<DesktopShell> {
     NavTab.comic => ComicScreen(ctrl: ctrl),
     NavTab.novel => NovelScreen(ctrl: ctrl),
     NavTab.music => MusicScreen(ctrl: ctrl),
+    NavTab.football => FootballLiveScreen(ctrl: ctrl),
     NavTab.plugins => PluginsScreen(ctrl: ctrl),
     NavTab.player => const SizedBox.shrink(),
   };
