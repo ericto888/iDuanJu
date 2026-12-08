@@ -213,7 +213,7 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
                               ),
                             ),
                             Expanded(child: Text((home['name'] ?? '主队').toString(), textAlign: TextAlign.end,
-                                maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: c.text, fontSize: 14, fontWeight: FontWeight.w650))),
+                                maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: c.text, fontSize: 14, fontWeight: FontWeight.w600))),
                             const SizedBox(width: 16),
                             Column(
                               children: [
