@@ -9,6 +9,154 @@ use super::CoreEngine;
 
 const ESPN_HOSTS: &[&str] = &["https://site.api.espn.com", "https://site.web.api.espn.com"];
 
+fn json_text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+fn json_int(value: &Value) -> Option<i64> {
+    value.as_i64().or_else(|| value.as_str().and_then(|s| s.parse().ok()))
+}
+
+fn normalize_match_state(status: &Value) -> (&'static str, &'static str) {
+    let kind = status.get("type").unwrap_or(&Value::Null);
+    let raw = json_text(kind, "state").unwrap_or("").to_ascii_lowercase();
+    let name = format!("{} {}", json_text(kind, "name").unwrap_or(""), json_text(kind, "description").unwrap_or("")).to_ascii_lowercase();
+    let period = status.get("period").and_then(Value::as_i64).unwrap_or(0);
+    if name.contains("postpon") || (name.contains("delay") && period == 0) { return ("postponed", "unknown"); }
+    if name.contains("cancel") { return ("cancelled", "unknown"); }
+    if name.contains("suspend") || name.contains("abandon") || name.contains("delay") { return ("suspended", "unknown"); }
+    if kind.get("completed").and_then(Value::as_bool) == Some(true) || raw == "post" { return ("finished", "fullTime"); }
+    if raw == "pre" { return ("scheduled", "unknown"); }
+    if raw == "in" {
+        if name.contains("half time") || name.contains("halftime") { return ("halftime", "halftime"); }
+        if name.contains("penalt") || period >= 5 { return ("penalties", "penalties"); }
+        if name.contains("extra time") || period > 2 {
+            return ("extraTime", if period == 3 { "extraTimeFirstHalf" } else if period == 4 { "extraTimeSecondHalf" } else { "unknown" });
+        }
+        return ("live", if period == 1 { "firstHalf" } else if period == 2 { "secondHalf" } else { "unknown" });
+    }
+    ("unknown", "unknown")
+}
+
+fn normalize_event(event: &Value, fallback_id: String) -> Value {
+    let description = json_text(event.get("type").unwrap_or(&Value::Null), "text").unwrap_or("");
+    let lower = description.to_ascii_lowercase();
+    let period = event.pointer("/period/number").and_then(Value::as_i64);
+    let period_text = json_text(event.get("period").unwrap_or(&Value::Null), "displayValue").unwrap_or("").to_ascii_lowercase();
+    let shootout = event.get("shootout").and_then(Value::as_bool) == Some(true)
+        || period.unwrap_or(0) >= 5 || period_text.contains("shootout") || period_text.contains("penalt") || lower.contains("shootout");
+    let own_goal = event.get("ownGoal").and_then(Value::as_bool) == Some(true);
+    let penalty = event.get("penaltyKick").and_then(Value::as_bool) == Some(true);
+    let red = event.get("redCard").and_then(Value::as_bool) == Some(true) || lower.contains("red card");
+    let yellow = event.get("yellowCard").and_then(Value::as_bool) == Some(true) || lower.contains("yellow card");
+    let scoring = event.get("scoringPlay").and_then(Value::as_bool);
+    let kind = if own_goal { "ownGoal" } else if shootout || penalty || lower.contains("penalty") { "penalty" }
+        else if red { "redCard" } else if yellow { "yellowCard" }
+        else if lower.contains("no goal") { "other" }
+        else if scoring == Some(true) || lower.contains("goal") { "goal" }
+        else if lower.contains("substitution") { "substitution" } else { "other" };
+    let shootout_scored = if !shootout { Value::Null }
+        else if ["miss", "saved", "wide", "off target", "not scored"].iter().any(|v| lower.contains(v)) { json!(false) }
+        else if ["scored", "converted", "made", "penalty goal"].iter().any(|v| lower.contains(v)) { json!(true) }
+        else { scoring.map(Value::Bool).unwrap_or(Value::Null) };
+    let players: Vec<Value> = event.get("athletesInvolved").and_then(Value::as_array).into_iter().flatten()
+        .filter_map(|a| json_text(a, "displayName").map(|s| json!(s))).collect();
+    json!({
+        "id": fallback_id,
+        "kind": kind,
+        "description": if description.is_empty() { Value::Null } else { json!(description) },
+        "elapsedSeconds": event.pointer("/clock/value").and_then(Value::as_f64).map(|v| v as i64),
+        "displayClock": event.pointer("/clock/displayValue").cloned().unwrap_or(Value::Null),
+        "teamId": event.pointer("/team/id").cloned().unwrap_or(Value::Null),
+        "playerNames": players,
+        "isPenalty": penalty,
+        "isOwnGoal": own_goal,
+        "periodNumber": period,
+        "isShootoutAttempt": shootout,
+        "shootoutScored": shootout_scored
+    })
+}
+
+fn normalize_scoreboard(slug: &str, payload: &Value) -> Vec<Value> {
+    let league = payload.get("leagues").and_then(Value::as_array).and_then(|a| a.first()).unwrap_or(&Value::Null);
+    let events = payload.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
+    events.iter().filter_map(|event| {
+        let competition = event.get("competitions").and_then(Value::as_array).and_then(|a| a.first())?;
+        let competitors = competition.get("competitors").and_then(Value::as_array)?;
+        let home = competitors.iter().find(|c| json_text(c, "homeAway") == Some("home"))?;
+        let away = competitors.iter().find(|c| json_text(c, "homeAway") == Some("away"))?;
+        let home_team = home.get("team")?;
+        let away_team = away.get("team")?;
+        let status = competition.get("status").unwrap_or(&Value::Null);
+        let (state, period) = normalize_match_state(status);
+        let period_number = status.get("period").cloned().unwrap_or(Value::Null);
+        let event_id = json_text(event, "id")?;
+        let details = competition.get("details").and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut attempts: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+        let mut mapped_events: Vec<Value> = details.iter().enumerate().map(|(i, item)| {
+            let mut mapped = normalize_event(item, format!("{}-{}", event_id, i));
+            if mapped["isShootoutAttempt"] == true {
+                if let Some(team) = mapped.get("teamId").and_then(Value::as_str) {
+                    let count = attempts.entry(team.to_string()).or_insert(0);
+                    *count += 1;
+                    mapped["shootoutRound"] = json!(*count);
+                }
+            }
+            mapped
+        }).collect();
+        let stats = |competitor: &Value| -> Vec<Value> {
+            competitor.get("statistics").and_then(Value::as_array).into_iter().flatten()
+                .filter_map(|s| Some(json!({
+                    "name": json_text(s, "name")?,
+                    "abbreviation": json_text(s, "abbreviation"),
+                    "displayValue": json_text(s, "displayValue")?
+                }))).collect()
+        };
+        let team = |value: &Value| json!({
+            "id": json_text(value, "id"),
+            "name": json_text(value, "displayName").unwrap_or("Unknown"),
+            "shortName": json_text(value, "shortDisplayName"),
+            "abbreviation": json_text(value, "abbreviation"),
+            "logoUrl": json_text(value, "logo")
+        });
+        let home_shootout = home.get("shootoutScore").and_then(json_int);
+        let away_shootout = away.get("shootoutScore").and_then(json_int);
+        Some(json!({
+            "id": format!("espn:{}", event_id),
+            "providerId": "espn",
+            "providerEventId": event_id,
+            "leagueSlug": slug,
+            "competition": {
+                "id": json_text(league, "id").unwrap_or("unknown"),
+                "name": json_text(league, "name").unwrap_or("Unknown competition"),
+                "abbreviation": json_text(league, "abbreviation"),
+                "logoUrl": league.pointer("/logos/0/href"),
+                "seasonYear": league.pointer("/season/year")
+            },
+            "kickoffAt": event.get("date").or_else(|| competition.get("date")).cloned().unwrap_or(Value::Null),
+            "homeTeam": team(home_team),
+            "awayTeam": team(away_team),
+            "homeScore": home.get("score").and_then(json_int),
+            "awayScore": away.get("score").and_then(json_int),
+            "homeShootoutScore": home_shootout,
+            "awayShootoutScore": away_shootout,
+            "state": state,
+            "periodNumber": period_number,
+            "period": period,
+            "elapsedSeconds": status.get("clock").and_then(Value::as_f64).map(|v| v as i64),
+            "displayClock": status.get("displayClock"),
+            "events": mapped_events,
+            "homeStatistics": stats(home),
+            "awayStatistics": stats(away),
+            "venueName": competition.pointer("/venue/fullName"),
+            "venueCity": competition.pointer("/venue/address/city"),
+            "rawStatus": status.pointer("/type/name").or_else(|| status.pointer("/type/state")),
+            "seasonLabel": league.pointer("/season/slug").and_then(Value::as_str).and_then(|s| s.get(0..7)).filter(|s| s.as_bytes().get(4) == Some(&b'-')),
+        }))
+    }).collect()
+}
+
+
 fn valid_league_slug(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 32
@@ -101,7 +249,7 @@ impl CoreEngine {
                             let _ = tokio::fs::rename(&temp_path, &cache_path).await;
                         }
                     }
-                    items.push(json!({ "leagueSlug": slug, "data": payload, "stale": false, "error": null }));
+                    items.push(json!({ "leagueSlug": slug, "data": payload, "matches": normalize_scoreboard(&slug, &payload), "stale": false, "error": null }));
                 }
                 Err(error) => {
                     let cached = tokio::fs::read(&cache_path)
