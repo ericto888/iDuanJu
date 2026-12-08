@@ -376,7 +376,7 @@ pub fn substitute_secrets(input: &str, secrets: &HashMap<String, String>) -> Str
 /// Returns whether a live plugin implements either the legacy playback contract
 /// or the complete football match/stream contract. Partial football contracts are rejected.
 fn supports_live_contract(capabilities: &[String]) -> bool {
-    let has = |required: &[&str]| required.iter().all(|cap| capabilities.iter().any(|c| c == cap));
+    let has = |required: &[&str]| required.iter().all(|cap| capabilities.iter().any(|c| c.as_str() == *cap));
     has(&["play"])
         || has(&["getMatches", "matchEvent", "getChannels", "resolve", "getStatus"])
 }
