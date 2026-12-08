@@ -366,7 +366,8 @@ impl CoreEngine {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_date, valid_event_id, valid_league_slug};
+    use super::{normalize_date, normalize_match_state, normalize_scoreboard, valid_event_id, valid_league_slug};
+    use serde_json::json;
 
     #[test]
     fn validates_espn_identifiers_and_local_date_input() {
@@ -377,5 +378,59 @@ mod tests {
         assert_eq!(normalize_date("2026-12-08").unwrap(), "20261208");
         assert!(normalize_date("2026-13-08").is_err());
         assert!(normalize_date("2026-02-31").is_err());
+    }
+
+    #[test]
+    fn maps_extra_time_penalties_and_shootout_score_without_losing_regular_score() {
+        let payload = json!({
+            "leagues": [{
+                "id": "123", "name": "International Cup", "abbreviation": "IC",
+                "season": {"year": 2026, "slug": "2026-international-cup"},
+                "logos": [{"href": "https://example.com/league.png"}]
+            }],
+            "events": [{
+                "id": "401234567",
+                "date": "2026-12-08T18:00:00Z",
+                "competitions": [{
+                    "status": {"period": 5, "clock": 0, "displayClock": "PK", "type": {
+                        "name": "STATUS_IN_PROGRESS", "state": "in", "description": "Penalties"
+                    }},
+                    "competitors": [
+                        {"homeAway": "home", "score": "2", "shootoutScore": "5", "team": {
+                            "id": "h", "displayName": "Home", "shortDisplayName": "H", "abbreviation": "H", "logo": "https://example.com/h.png"
+                        }},
+                        {"homeAway": "away", "score": 2, "shootoutScore": 4, "team": {
+                            "id": "a", "displayName": "Away", "shortDisplayName": "A", "abbreviation": "A"
+                        }}
+                    ],
+                    "details": [
+                        {"type":{"text":"Penalty Scored"}, "shootout":true, "scoringPlay":true, "team":{"id":"h"}, "period":{"number":5}},
+                        {"type":{"text":"Penalty Saved"}, "shootout":true, "scoringPlay":false, "team":{"id":"a"}, "period":{"number":5}}
+                    ],
+                    "venue":{"fullName":"National Stadium","address":{"city":"London"}}
+                }]
+            }]
+        });
+        let matches = normalize_scoreboard("fifa.world", &payload);
+        assert_eq!(matches.len(), 1);
+        let match_data = &matches[0];
+        assert_eq!(match_data["state"], "penalties");
+        assert_eq!(match_data["period"], "penalties");
+        assert_eq!(match_data["homeScore"], 2);
+        assert_eq!(match_data["awayScore"], 2);
+        assert_eq!(match_data["homeShootoutScore"], 5);
+        assert_eq!(match_data["awayShootoutScore"], 4);
+        assert_eq!(match_data["events"][0]["shootoutScored"], true);
+        assert_eq!(match_data["events"][1]["shootoutScored"], false);
+        assert_eq!(match_data["events"][0]["shootoutRound"], 1);
+        assert_eq!(match_data["venueCity"], "London");
+    }
+
+    #[test]
+    fn maps_completed_and_extra_time_statuses() {
+        let finished = json!({"period": 2, "type": {"state": "post", "completed": true}});
+        let extra = json!({"period": 3, "type": {"state": "in", "description": "Extra Time"}});
+        assert_eq!(normalize_match_state(&finished).0, "finished");
+        assert_eq!(normalize_match_state(&extra), ("extraTime", "extraTimeFirstHalf"));
     }
 }
