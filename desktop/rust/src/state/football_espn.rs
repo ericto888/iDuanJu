@@ -260,9 +260,13 @@ impl CoreEngine {
                     if stale {
                         successful += 1;
                     }
+                    let matches = cached.as_ref()
+                        .map(|payload| normalize_scoreboard(&slug, payload))
+                        .unwrap_or_default();
                     items.push(json!({
                         "leagueSlug": slug,
                         "data": cached,
+                        "matches": matches,
                         "stale": stale,
                         "error": error
                     }));
