@@ -99,7 +99,7 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> with WidgetsBin
   }
 
   Future<void> _load({bool force = false}) async {
-    if (_selected.isEmpty || widget.ctrl.core == null) return;
+    if (!mounted || _selected.isEmpty || widget.ctrl.core == null) return;
     final generation = ++_loadGeneration;
     final requestedDate = _dateKey;
     final requestedLeagues = _selected.toList(growable: false);
@@ -181,7 +181,11 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> with WidgetsBin
       lastDate: DateTime(2035),
     );
     if (picked == null || !mounted) return;
-    setState(() { _date = DateTime(picked.year, picked.month, picked.day); });
+    setState(() {
+      _date = DateTime(picked.year, picked.month, picked.day);
+      _matches = [];
+      _error = null;
+    });
     await _load();
   }
 
