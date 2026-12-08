@@ -20,7 +20,7 @@ part 'controller/app_controller_playback.dart';
 part 'controller/app_controller_comic_music.dart';
 part 'controller/app_controller_plugins.dart';
 
-enum NavTab { home, discover, player, tvbox, comic, novel, music, plugins }
+enum NavTab { home, discover, player, tvbox, comic, novel, music, football, plugins }
 
 class PendingDomainAuthRequest {
   final String pluginId;
