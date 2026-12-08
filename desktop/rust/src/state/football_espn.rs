@@ -405,13 +405,46 @@ impl CoreEngine {
             .map(normalize_date)
             .transpose()?;
 
-        let first = self.fetch_scoreboard_batch(&slugs, date.as_deref()).await;
-        let failed: Vec<String> = first
-            .iter()
+        let force = params.get("force").and_then(Value::as_bool).unwrap_or(false);
+        let cache_dir = self.football_cache_dir().join("scoreboards");
+        let mut latest: Vec<(String, Result<Value, String>)> = Vec::with_capacity(slugs.len());
+        let mut pending = Vec::new();
+        let mut fresh_cache_slugs = HashSet::new();
+
+        // Cache only suppresses duplicate scoreboard requests for a short window.
+        // Explicit refresh always bypasses it, while older cache remains the network fallback.
+        const SCOREBOARD_CACHE_TTL: Duration = Duration::from_secs(30);
+        for slug in &slugs {
+            let cache_path = cache_dir.join(format!(
+                "{}_{}.json",
+                date.as_deref().unwrap_or("current"),
+                slug
+            ));
+            if !force {
+                let fresh = tokio::fs::metadata(&cache_path).await.ok()
+                    .and_then(|metadata| metadata.modified().ok())
+                    .and_then(|modified| modified.elapsed().ok())
+                    .map(|age| age <= SCOREBOARD_CACHE_TTL)
+                    .unwrap_or(false);
+                if fresh {
+                    if let Ok(bytes) = tokio::fs::read(&cache_path).await {
+                        if let Ok(payload) = serde_json::from_slice::<Value>(&bytes) {
+                            fresh_cache_slugs.insert(slug.clone());
+                            latest.push((slug.clone(), Ok(payload)));
+                            continue;
+                        }
+                    }
+                }
+            }
+            pending.push(slug.clone());
+        }
+
+        let first = self.fetch_scoreboard_batch(&pending, date.as_deref()).await;
+        let failed: Vec<String> = first.iter()
             .filter(|(_, result)| result.is_err())
             .map(|(slug, _)| slug.clone())
             .collect();
-        let mut latest = first;
+        latest.extend(first);
         if !failed.is_empty() {
             tokio::time::sleep(Duration::from_millis(600)).await;
             let retried = self.fetch_scoreboard_batch(&failed, date.as_deref()).await;
@@ -422,7 +455,6 @@ impl CoreEngine {
             }
         }
 
-        let cache_dir = self.football_cache_dir().join("scoreboards");
         let mut items = Vec::with_capacity(latest.len());
         let mut successful = 0usize;
         for (slug, result) in latest {
@@ -434,19 +466,22 @@ impl CoreEngine {
             match result {
                 Ok(payload) => {
                     successful += 1;
-                    if let Some(parent) = cache_path.parent() {
-                        let _ = tokio::fs::create_dir_all(parent).await;
-                    }
-                    let temp_path = cache_path.with_extension("json.tmp");
-                    if let Ok(bytes) = serde_json::to_vec(&payload) {
-                        if tokio::fs::write(&temp_path, bytes).await.is_ok() {
-                            // Windows rename does not replace an existing destination file.
-                            #[cfg(windows)]
-                            let _ = tokio::fs::remove_file(&cache_path).await;
-                            let _ = tokio::fs::rename(&temp_path, &cache_path).await;
+                    let cache_hit = fresh_cache_slugs.contains(&slug);
+                    if !cache_hit {
+                        if let Some(parent) = cache_path.parent() {
+                            let _ = tokio::fs::create_dir_all(parent).await;
+                        }
+                        let temp_path = cache_path.with_extension("json.tmp");
+                        if let Ok(bytes) = serde_json::to_vec(&payload) {
+                            if tokio::fs::write(&temp_path, bytes).await.is_ok() {
+                                // Windows rename does not replace an existing destination file.
+                                #[cfg(windows)]
+                                let _ = tokio::fs::remove_file(&cache_path).await;
+                                let _ = tokio::fs::rename(&temp_path, &cache_path).await;
+                            }
                         }
                     }
-                    items.push(json!({ "leagueSlug": slug, "data": payload, "matches": normalize_scoreboard(&slug, &payload), "stale": false, "error": null }));
+                    items.push(json!({ "leagueSlug": slug, "data": payload, "matches": normalize_scoreboard(&slug, &payload), "stale": false, "cacheHit": cache_hit, "error": null }));
                 }
                 Err(error) => {
                     let cached = tokio::fs::read(&cache_path)
@@ -465,6 +500,7 @@ impl CoreEngine {
                         "data": cached,
                         "matches": matches,
                         "stale": stale,
+                        "cacheHit": false,
                         "error": error
                     }));
                 }
