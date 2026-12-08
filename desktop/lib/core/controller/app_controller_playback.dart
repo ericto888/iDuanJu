@@ -645,6 +645,50 @@ extension AppControllerPlaybackExt on AppController {
     notifyListeners();
   }
 
+  Future<void> playFootballStream({
+    required String title,
+    required String url,
+    Map<String, String> headers = const {},
+  }) async {
+    if (url.isEmpty) {
+      showToast('赛事直播地址无效');
+      return;
+    }
+    if (floatingVideoActive) {
+      await closeFloatingVideo();
+    }
+    if (activeTab != NavTab.player) _returnTab = activeTab;
+    musicNowPlayingOpen = false;
+    await _resetVideoStageForNewPlayback(clearPlayCache: true);
+    final gen = _playGen;
+    activeDetail = null;
+    activePlayResult = null;
+    activeLiveChannelTitle = title;
+    activeTab = NavTab.player;
+    _activeStreamUrl = url;
+    _activeStreamHeaders = headers;
+    inspectingDetail = null;
+    inspectingActor = null;
+    _interruptMusicForVideo();
+    notifyListeners();
+    try {
+      await _configureMpvProperties(useHardware: settings.hardwareDecode);
+      await videoPlayer.open(_buildVideoMedia(url, headers));
+      if (_disposed || gen != _playGen) return;
+      await videoPlayer.setRate(1.0);
+      _openingVideo = false;
+      _checkMarkFirstFrameReady();
+      _armBlackScreenWatchdog(gen);
+    } catch (e) {
+      if (gen == _playGen) {
+        playerError = '赛事直播播放失败：$e';
+        _openingVideo = false;
+        playerBuffering = false;
+      }
+    }
+    notifyListeners();
+  }
+
   Future<void> playLiveChannel(TvChannel ch) async {
     if (floatingVideoActive) {
       await closeFloatingVideo();
