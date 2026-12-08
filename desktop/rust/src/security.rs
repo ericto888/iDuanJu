@@ -289,10 +289,23 @@ pub fn validate_manifest(m: &PluginManifest, files: &HashMap<String, String>) ->
             m.min_app_version, PLUGIN_COMPAT_VERSION
         ));
     }
-    // Every type must declare the exports its UI entry point needs (SPEC_ZH §3 / §6.6).
-    for cap in m.kind.required_capabilities() {
-        if !m.capabilities.iter().any(|c| c == cap) {
-            errs.push(format!("type={} 必须实现 {}", m.kind.label(), cap));
+    // Live has two supported contracts on Desktop:
+    // (1) traditional channel/live playback plugins export play;
+    // (2) football-live providers export the dedicated match/line API.
+    // Keep this narrow: other live plugins still need play or the complete football contract.
+    if m.kind == crate::models::PluginType::Live {
+        if !supports_live_contract(&m.capabilities) {
+            errs.push(
+                "type=直播 必须实现 play，或完整赛事能力 getMatches、matchEvent、getChannels、resolve、getStatus"
+                    .to_string(),
+            );
+        }
+    } else {
+        // Every other type must declare the exports its UI entry point needs (SPEC_ZH §3 / §6.6).
+        for cap in m.kind.required_capabilities() {
+            if !m.capabilities.iter().any(|c| c == cap) {
+                errs.push(format!("type={} 必须实现 {}", m.kind.label(), cap));
+            }
         }
     }
     // Verify sha256 integrity if declared
@@ -357,4 +370,47 @@ pub fn substitute_secrets(input: &str, secrets: &HashMap<String, String>) -> Str
         }
     }
     out
+}
+
+
+/// Returns whether a live plugin implements either the legacy playback contract
+/// or the complete football match/stream contract. Partial football contracts are rejected.
+fn supports_live_contract(capabilities: &[String]) -> bool {
+    let has = |required: &[&str]| required.iter().all(|cap| capabilities.iter().any(|c| c == cap));
+    has(&["play"])
+        || has(&["getMatches", "matchEvent", "getChannels", "resolve", "getStatus"])
+}
+
+#[cfg(test)]
+mod live_contract_tests {
+    use super::supports_live_contract;
+
+    fn caps(values: &[&str]) -> Vec<String> {
+        values.iter().map(|v| (*v).to_string()).collect()
+    }
+
+    #[test]
+    fn legacy_live_play_contract_remains_supported() {
+        assert!(supports_live_contract(&caps(&["play"])));
+    }
+
+    #[test]
+    fn football_live_contract_is_supported_without_play() {
+        assert!(supports_live_contract(&caps(&[
+            "getMatches", "matchEvent", "getChannels", "resolve", "getStatus",
+            "getLeagueCatalog", "localizeTeams"
+        ])));
+    }
+
+    #[test]
+    fn incomplete_football_contract_is_rejected() {
+        assert!(!supports_live_contract(&caps(&[
+            "getMatches", "matchEvent", "getChannels", "resolve"
+        ])));
+    }
+
+    #[test]
+    fn unrelated_capabilities_do_not_satisfy_live_contract() {
+        assert!(!supports_live_contract(&caps(&["home", "detail", "search"])));
+    }
 }
