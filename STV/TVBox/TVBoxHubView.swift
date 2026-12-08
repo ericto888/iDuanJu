@@ -4,6 +4,8 @@ import SwiftUI
 /// TVBox tab: 点播 / 直播, the current site or live source, search, categories and posters. Playback always goes through the
 /// shared detail page and player.
 struct TVBoxHubView: View {
+    @Environment(\.layoutMetrics) private var metrics
+    @EnvironmentObject private var chrome: HomeChrome
     @ObservedObject private var store = TVBoxStore.shared
     @ObservedObject private var gate = SourceGate.shared
     @StateObject private var hub = TVBoxHubModel()
@@ -44,11 +46,28 @@ struct TVBoxHubView: View {
         }
     }
 
+    private var chromeHidden: Bool { chrome.hidden }
+
     var body: some View {
         let s = Subject(store, adult: gate.unlocked, paired: paired)
         content(s)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .liquidTopBar { header(s) }
+            // 与首页一致：上滑收起顶部栏，下滑恢复，让海报墙/直播列表多一屏空间。
+            .liquidTopBar {
+                if !chromeHidden {
+                    header(s).transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .overlay(alignment: .top) {
+                // 顶部栏收起后，状态栏区域保留纯色遮罩，内容从下面滚过不漏底。
+                if chromeHidden {
+                    STVTheme.bg
+                        .frame(height: metrics.safeTop)
+                        .offset(y: -metrics.safeTop)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
             .dsAmbient(cool: hub.mode == .live)
             .toolbar(.hidden, for: .navigationBar)
             .overlay { if hub.acting { DSBusyOverlay(label: "正在执行…") } }
