@@ -96,6 +96,9 @@ impl CoreEngine {
                     let temp_path = cache_path.with_extension("json.tmp");
                     if let Ok(bytes) = serde_json::to_vec(&payload) {
                         if tokio::fs::write(&temp_path, bytes).await.is_ok() {
+                            // Windows rename does not replace an existing destination file.
+                            #[cfg(windows)]
+                            let _ = tokio::fs::remove_file(&cache_path).await;
                             let _ = tokio::fs::rename(&temp_path, &cache_path).await;
                         }
                     }
