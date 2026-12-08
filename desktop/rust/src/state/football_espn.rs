@@ -81,12 +81,6 @@ fn normalize_event(event: &Value, fallback_id: String) -> Value {
 fn normalize_detail(event_id: &str, payload: &Value) -> Value {
     let header = payload.get("header").unwrap_or(&Value::Null);
     let competition = header.pointer("/competitions/0").unwrap_or(&Value::Null);
-    let competitors = competition.get("competitors").and_then(Value::as_array).cloned().unwrap_or_default();
-    let home_id = competitors.iter().find(|c| json_text(c, "homeAway") == Some("home"))
-        .and_then(|c| c.pointer("/team/id")).and_then(Value::as_str).unwrap_or("");
-    let away_id = competitors.iter().find(|c| json_text(c, "homeAway") == Some("away"))
-        .and_then(|c| c.pointer("/team/id")).and_then(Value::as_str).unwrap_or("");
-
     let mut team_statistics = Vec::new();
     if let Some(teams) = payload.pointer("/boxscore/teams").and_then(Value::as_array) {
         for team in teams {
@@ -176,6 +170,13 @@ fn normalize_detail(event_id: &str, payload: &Value) -> Value {
             }
         }
     }
+
+    let formations: Vec<Value> = payload.get("rosters").and_then(Value::as_array).into_iter().flatten()
+        .filter_map(|roster| {
+            let team_id = json_text(roster.pointer("/team").unwrap_or(&Value::Null), "id")?;
+            let formation = json_text(roster, "formation")?;
+            Some(json!({"teamId":team_id,"formation":formation}))
+        }).collect();
 
     let mut event_sources = Vec::new();
     for key in ["keyEvents", "plays"] {
@@ -268,7 +269,7 @@ fn normalize_detail(event_id: &str, payload: &Value) -> Value {
         "summary":commentary.first().and_then(|v|v.get("text")),
         "venueName":payload.pointer("/gameInfo/venue/fullName").or_else(||competition.pointer("/venue/fullName")),
         "attendance":payload.pointer("/gameInfo/attendance").or_else(||competition.pointer("/attendance")).and_then(|v|json_int(v).or_else(||v.get("value").and_then(json_int))),
-        "officials":officials,"teamStatistics":team_statistics,"players":players,"events":events,
+        "officials":officials,"teamStatistics":team_statistics,"formations":formations,"players":players,"events":events,
         "commentary":commentary,"receivedAt":chrono::Utc::now().to_rfc3339()
     })
 }
