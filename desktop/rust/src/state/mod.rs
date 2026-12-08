@@ -24,6 +24,7 @@ use url::Url;
 
 mod accounts;
 mod football;
+mod football_espn;
 mod helpers;
 mod media;
 mod music;
@@ -1195,6 +1196,9 @@ impl CoreEngine {
             "football.resolve" => self.football_plugin_call("resolve", p).await,
             "football.league_catalog" => self.football_plugin_call("getLeagueCatalog", p).await,
             "football.localize_teams" => self.football_plugin_call("localizeTeams", p).await,
+            "football.espn_scoreboards" => self.football_espn_scoreboards(p).await,
+            "football.espn_detail" => self.football_espn_detail(p, false).await,
+            "football.espn_snapshot" => self.football_espn_detail(p, true).await,
 
             _ => Err(("E_UNSUPPORTED".into(), format!("未知接口：{}", method))),
         }
