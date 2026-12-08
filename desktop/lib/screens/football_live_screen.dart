@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
@@ -11,7 +13,7 @@ class FootballLiveScreen extends StatefulWidget {
   State<FootballLiveScreen> createState() => _FootballLiveScreenState();
 }
 
-class _FootballLiveScreenState extends State<FootballLiveScreen> {
+class _FootballLiveScreenState extends State<FootballLiveScreen> with WidgetsBindingObserver {
   static const _leagues = <(String, String)>[
     ('eng.1', '英超'),
     ('esp.1', '西甲'),
@@ -31,14 +33,39 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
   bool _loading = false;
   String? _error;
   bool _showLeaguePicker = false;
+  bool _appResumed = true;
+  int _loadGeneration = 0;
+  Timer? _refreshTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refreshTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+      if (_appResumed && widget.ctrl.activeTab == NavTab.football && !_loading) {
+        _load();
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await _loadLeagueCatalog();
-      await _load();
+      if (mounted) await _load();
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appResumed = state == AppLifecycleState.resumed;
+    if (_appResumed && widget.ctrl.activeTab == NavTab.football && !_loading) {
+      _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    _loadGeneration++;
+    _refreshTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   String get _dateKey =>
@@ -73,11 +100,14 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
 
   Future<void> _load({bool force = false}) async {
     if (_selected.isEmpty || widget.ctrl.core == null) return;
+    final generation = ++_loadGeneration;
+    final requestedDate = _dateKey;
+    final requestedLeagues = _selected.toList(growable: false);
     setState(() { _loading = true; _error = null; });
     try {
       final result = await widget.ctrl.core!.invoke('football.espn_scoreboards', {
-        'leagueSlugs': _selected.toList(),
-        'date': _dateKey,
+        'leagueSlugs': requestedLeagues,
+        'date': requestedDate,
         'force': force,
       });
       final data = result is Map ? result : const {};
@@ -133,9 +163,13 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
         if (rank != 0) return rank;
         return (a['kickoffAt'] ?? '').toString().compareTo((b['kickoffAt'] ?? '').toString());
       });
-      if (mounted) setState(() { _matches = matches; _loading = false; });
+      if (mounted && generation == _loadGeneration) {
+        setState(() { _matches = matches; _loading = false; });
+      }
     } catch (e) {
-      if (mounted) setState(() { _error = e.toString(); _loading = false; });
+      if (mounted && generation == _loadGeneration) {
+        setState(() { _error = e.toString(); _loading = false; });
+      }
     }
   }
 
