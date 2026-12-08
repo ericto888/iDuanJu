@@ -20,17 +20,16 @@ fn valid_event_id(value: &str) -> bool {
 }
 
 fn normalize_date(value: &str) -> Result<String, (String, String)> {
-    let digits = value.replace('-', "");
-    if digits.len() != 8 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    let trimmed = value.trim();
+    let parsed = if trimmed.len() == 10 {
+        chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
+    } else if trimmed.len() == 8 {
+        chrono::NaiveDate::parse_from_str(trimmed, "%Y%m%d")
+    } else {
         return Err(("E_PARSE".into(), "赛事日期必须是 YYYY-MM-DD 或 YYYYMMDD".into()));
     }
-    let year = digits[0..4].parse::<u32>().unwrap_or(0);
-    let month = digits[4..6].parse::<u32>().unwrap_or(0);
-    let day = digits[6..8].parse::<u32>().unwrap_or(0);
-    if year < 1900 || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return Err(("E_PARSE".into(), "赛事日期无效".into()));
-    }
-    Ok(digits)
+    .map_err(|_| ("E_PARSE".into(), "赛事日期无效".into()))?;
+    Ok(parsed.format("%Y%m%d").to_string())
 }
 
 impl CoreEngine {
@@ -121,6 +120,15 @@ impl CoreEngine {
                     }));
                 }
             }
+        }
+
+        if successful == 0 {
+            let message = items
+                .iter()
+                .filter_map(|item| item.get("error").and_then(Value::as_str))
+                .last()
+                .unwrap_or("所有 ESPN 联赛请求均失败");
+            return Err(("E_NETWORK".into(), message.to_string()));
         }
 
         Ok(json!({
@@ -220,5 +228,6 @@ mod tests {
         assert!(!valid_event_id("12/34"));
         assert_eq!(normalize_date("2026-12-08").unwrap(), "20261208");
         assert!(normalize_date("2026-13-08").is_err());
+        assert!(normalize_date("2026-02-31").is_err());
     }
 }
