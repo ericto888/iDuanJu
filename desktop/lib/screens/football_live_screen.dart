@@ -284,13 +284,13 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
 
   Future<void> _openMatch(Map<String, dynamic> match) async {
     final future = _fetchMatchChannels(match);
+    final detailFuture = _fetchMatchDetail(match);
     await showDialog<void>(
       context: context,
       builder: (dialogContext) {
         final c = dialogContext.idj;
         final home = (match['homeTeam'] as Map?) ?? const {};
         final away = (match['awayTeam'] as Map?) ?? const {};
-        final detailFuture = _fetchMatchDetail(match);
         return AlertDialog(
           backgroundColor: c.surface,
           title: Text('${home['chineseName'] ?? home['name'] ?? '主队'}  vs  ${away['chineseName'] ?? away['name'] ?? '客队'}',
@@ -367,6 +367,7 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
                       final events = (detail['events'] as List? ?? const []).whereType<Map>().toList();
                       final stats = (detail['teamStatistics'] as List? ?? const []).whereType<Map>().toList();
                       final players = (detail['players'] as List? ?? const []).whereType<Map>().toList();
+                      final formations = (detail['formations'] as List? ?? const []).whereType<Map>().toList();
                       final homeId = (home['id'] ?? '').toString();
                       final awayId = (away['id'] ?? '').toString();
                       String teamName(dynamic id) {
@@ -395,11 +396,16 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
                                 Text('${teamName(team['teamId'])} · ${stat['name'] ?? ''}：${stat['displayValue'] ?? ''}',
                                     style: TextStyle(color: c.secondary, fontSize: 11)),
                           ],
-                          if (players.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 8),
-                              child: Text('球员数据：${players.length} 名球员', style: TextStyle(color: c.secondary, fontSize: 11)),
-                            ),
+                          if (formations.isNotEmpty || players.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Text('阵容', style: TextStyle(color: c.text, fontWeight: FontWeight.w700)),
+                            for (final formation in formations)
+                              Text('${teamName(formation['teamId'])} · ${formation['formation'] ?? ''}',
+                                  style: TextStyle(color: c.secondary, fontSize: 11)),
+                            for (final player in players.where((p) => p['isStarter'] == true))
+                              Text('${teamName(player['teamId'])}  ${player['jersey'] ?? ''}  ${player['name'] ?? ''}  ${player['position'] ?? ''}',
+                                  style: TextStyle(color: c.secondary, fontSize: 11)),
+                          ],
                         ],
                       );
                     },
