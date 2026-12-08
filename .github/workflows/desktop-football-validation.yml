@@ -26,7 +26,7 @@ jobs:
 
       - name: Run Desktop Rust tests
         working-directory: desktop/rust
-        run: cargo test --locked
+        run: cargo test
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
