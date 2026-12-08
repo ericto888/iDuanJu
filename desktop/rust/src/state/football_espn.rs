@@ -77,6 +77,202 @@ fn normalize_event(event: &Value, fallback_id: String) -> Value {
     })
 }
 
+
+fn normalize_detail(event_id: &str, payload: &Value) -> Value {
+    let header = payload.get("header").unwrap_or(&Value::Null);
+    let competition = header.pointer("/competitions/0").unwrap_or(&Value::Null);
+    let competitors = competition.get("competitors").and_then(Value::as_array).cloned().unwrap_or_default();
+    let home_id = competitors.iter().find(|c| json_text(c, "homeAway") == Some("home"))
+        .and_then(|c| c.pointer("/team/id")).and_then(Value::as_str).unwrap_or("");
+    let away_id = competitors.iter().find(|c| json_text(c, "homeAway") == Some("away"))
+        .and_then(|c| c.pointer("/team/id")).and_then(Value::as_str).unwrap_or("");
+
+    let mut team_statistics = Vec::new();
+    if let Some(teams) = payload.pointer("/boxscore/teams").and_then(Value::as_array) {
+        for team in teams {
+            let team_id = json_text(team.pointer("/team").unwrap_or(&Value::Null), "id").unwrap_or("");
+            if team_id.is_empty() { continue; }
+            let stats: Vec<Value> = team.get("statistics").and_then(Value::as_array).into_iter().flatten()
+                .filter_map(|stat| {
+                    let name = json_text(stat, "displayName").or_else(|| json_text(stat, "name")).or_else(|| json_text(stat, "label"))?;
+                    let value = json_text(stat, "displayValue")?;
+                    Some(json!({"name":name,"abbreviation":json_text(stat,"abbreviation"),"displayValue":value}))
+                }).collect();
+            team_statistics.push(json!({"teamId":team_id,"statistics":stats}));
+        }
+    }
+
+    let mut players = Vec::new();
+    let mut player_indexes = std::collections::HashMap::<String, usize>::new();
+    if let Some(groups) = payload.pointer("/boxscore/players").and_then(Value::as_array) {
+        for group in groups {
+            let team_id = json_text(group.pointer("/team").unwrap_or(&Value::Null), "id");
+            for category in group.get("statistics").and_then(Value::as_array).into_iter().flatten() {
+                let labels = category.get("labels").and_then(Value::as_array).cloned().unwrap_or_default();
+                for row in category.get("athletes").and_then(Value::as_array).into_iter().flatten() {
+                    let athlete = row.get("athlete").unwrap_or(&Value::Null);
+                    let name = json_text(athlete, "displayName").or_else(|| json_text(athlete, "fullName"));
+                    let Some(name) = name else { continue };
+                    let id = json_text(athlete, "id").map(str::to_string)
+                        .unwrap_or_else(|| format!("{}-{}", team_id.unwrap_or("team"), name));
+                    let stats: Vec<String> = row.get("stats").and_then(Value::as_array).into_iter().flatten().enumerate()
+                        .filter_map(|(i, value)| value.as_str().map(|v| {
+                            let label = labels.get(i).and_then(Value::as_str);
+                            label.map(|l| format!("{}: {}", l, v)).unwrap_or_else(|| v.to_string())
+                        })).collect();
+                    let position = json_text(athlete.pointer("/position").unwrap_or(&Value::Null), "displayName")
+                        .or_else(|| json_text(athlete.pointer("/position").unwrap_or(&Value::Null), "name"));
+                    let jersey = athlete.get("jersey").and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_i64().map(|n| n.to_string())));
+                    let player = json!({"id":id,"name":name,"teamId":team_id,"position":position,"jersey":jersey,"statistics":stats});
+                    if let Some(index) = player_indexes.get(&id).copied() {
+                        if let Some(existing) = players.get_mut(index) {
+                            if existing["statistics"].as_array().map(|a| a.is_empty()).unwrap_or(true) {
+                                existing["statistics"] = player["statistics"].clone();
+                            }
+                        }
+                    } else {
+                        player_indexes.insert(id, players.len());
+                        players.push(player);
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(rosters) = payload.get("rosters").and_then(Value::as_array) {
+        for roster in rosters {
+            let team_id = json_text(roster.pointer("/team").unwrap_or(&Value::Null), "id");
+            let roster_rows = roster.get("roster").or_else(|| roster.get("players")).or_else(|| roster.get("athletes"))
+                .and_then(Value::as_array).cloned().unwrap_or_default();
+            for row in roster_rows {
+                let athlete = row.get("athlete").unwrap_or(&Value::Null);
+                let name = json_text(athlete, "displayName").or_else(|| json_text(athlete, "fullName"));
+                let Some(name) = name else { continue };
+                let id = json_text(athlete, "id").map(str::to_string)
+                    .unwrap_or_else(|| format!("{}-{}", team_id.unwrap_or("team"), name));
+                let position = json_text(row.pointer("/position").unwrap_or(&Value::Null), "displayName")
+                    .or_else(|| json_text(row.pointer("/position").unwrap_or(&Value::Null), "name"))
+                    .or_else(|| json_text(athlete.pointer("/position").unwrap_or(&Value::Null), "displayName"));
+                let jersey = row.get("jersey").or_else(|| athlete.get("jersey"))
+                    .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_i64().map(|n| n.to_string())));
+                let starter = row.get("starter").and_then(Value::as_bool);
+                let player = json!({
+                    "id":id,"name":name,"teamId":team_id,"position":position,"jersey":jersey,
+                    "statistics":[],"isStarter":starter,"formationPlace":row.get("formationPlace"),
+                    "subbedIn":row.get("subbedIn"),"subbedOut":row.get("subbedOut")
+                });
+                if let Some(index) = player_indexes.get(&id).copied() {
+                    if let Some(existing) = players.get_mut(index) {
+                        for key in ["teamId","position","jersey","isStarter","formationPlace","subbedIn","subbedOut"] {
+                            if existing.get(key).map(Value::is_null).unwrap_or(true) && !player[key].is_null() {
+                                existing[key] = player[key].clone();
+                            }
+                        }
+                    }
+                } else {
+                    player_indexes.insert(id, players.len());
+                    players.push(player);
+                }
+            }
+        }
+    }
+
+    let mut event_sources = Vec::new();
+    for key in ["keyEvents", "plays"] {
+        if let Some(items) = payload.get(key).and_then(Value::as_array) {
+            event_sources.extend(items.iter().cloned());
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut events = Vec::new();
+    for (index, event) in event_sources.iter().enumerate() {
+        let description = json_text(event, "text")
+            .or_else(|| json_text(event.pointer("/type").unwrap_or(&Value::Null), "text"))
+            .or_else(|| json_text(event.pointer("/type").unwrap_or(&Value::Null), "name"))
+            .unwrap_or("");
+        if description.is_empty() { continue; }
+        let lower = description.to_ascii_lowercase();
+        let id = json_text(event, "id").map(str::to_string)
+            .unwrap_or_else(|| format!("{}-event-{}", event_id, index));
+        if !seen.insert(id.clone()) { continue; }
+        let second_yellow = lower.contains("second yellow") || lower.contains("second booking") || lower.contains("second caution");
+        let own_goal = event.get("ownGoal").and_then(Value::as_bool) == Some(true) || lower.contains("own goal");
+        let red = second_yellow || event.get("redCard").and_then(Value::as_bool) == Some(true) || lower.contains("red card");
+        let yellow = event.get("yellowCard").and_then(Value::as_bool) == Some(true) || lower.contains("yellow card");
+        let substitution = ["substitution","substituted","replaces "," replaced "].iter().any(|s| lower.contains(s));
+        let penalty = event.get("penaltyKick").and_then(Value::as_bool) == Some(true) || lower.contains("penalty");
+        let goal = event.get("scoringPlay").and_then(Value::as_bool) == Some(true)
+            || lower == "goal" || lower.starts_with("goal -") || lower.starts_with("goal:")
+            || (lower.starts_with("goal ") && !lower.starts_with("goal kick"));
+        let kind = if own_goal {"ownGoal"} else if red {"redCard"} else if yellow {"yellowCard"}
+            else if substitution {"substitution"} else if penalty {"penalty"} else if goal {"goal"} else {continue};
+        let players_involved: Vec<String> = event.get("participants").and_then(Value::as_array).into_iter().flatten()
+            .filter_map(|p| json_text(p.pointer("/athlete").unwrap_or(&Value::Null), "displayName")
+                .or_else(|| json_text(p.pointer("/athlete").unwrap_or(&Value::Null), "fullName")).map(str::to_string))
+            .chain(event.get("athletesInvolved").and_then(Value::as_array).into_iter().flatten()
+                .filter_map(|p| json_text(p, "displayName").or_else(|| json_text(p, "fullName")).map(str::to_string)))
+            .collect();
+        let period = event.pointer("/period/number").and_then(Value::as_i64);
+        let period_text = json_text(event.pointer("/period").unwrap_or(&Value::Null), "displayValue").unwrap_or("").to_ascii_lowercase();
+        let shootout = event.get("shootout").and_then(Value::as_bool) == Some(true) || period.unwrap_or(0) >= 5
+            || period_text.contains("shootout") || period_text.contains("penalt");
+        let shootout_scored = if !shootout { Value::Null }
+            else if ["miss","saved","wide","off target","not scored"].iter().any(|v| lower.contains(v)) { json!(false) }
+            else if ["scored","converted","made","penalty goal"].iter().any(|v| lower.contains(v)) { json!(true) }
+            else { event.get("scoringPlay").cloned().unwrap_or(Value::Null) };
+        let clock = event.pointer("/clock/displayValue").cloned().unwrap_or(Value::Null);
+        events.push(json!({
+            "id":id,"kind":kind,"description":if second_yellow {format!("Second Yellow Card — {}",description)} else {description.to_string()},
+            "elapsedSeconds":event.pointer("/clock/value").and_then(Value::as_f64).map(|v|v as i64),
+            "displayClock":clock,"teamId":event.pointer("/team/id"),"playerNames":players_involved,
+            "isPenalty":penalty,"isOwnGoal":own_goal,"periodNumber":period,
+            "isShootoutAttempt":shootout,"shootoutScored":shootout_scored
+        }));
+    }
+
+    let mut shootout_events = Vec::new();
+    if let Some(teams) = payload.get("shootout").and_then(Value::as_array) {
+        for (team_index, team) in teams.iter().enumerate() {
+            let team_id = json_text(team, "id").or_else(|| json_text(team, "team")).unwrap_or("");
+            if let Some(shots) = team.get("shots").and_then(Value::as_array) {
+                for (shot_index, shot) in shots.iter().enumerate() {
+                    let scored = shot.get("didScore").and_then(Value::as_bool);
+                    let Some(scored) = scored else { continue };
+                    let round = shot.get("shotNumber").and_then(Value::as_i64).unwrap_or((shot_index + 1) as i64);
+                    let key = format!("{}#{}", team_id, round);
+                    if !seen.insert(key) { continue; }
+                    shootout_events.push(json!({
+                        "id":json_text(shot,"id").map(|v|format!("shootout-{}",v)).unwrap_or_else(||format!("shootout-{}-{}",team_index,round)),
+                        "kind":"penalty","description":if scored {"Penalty - Scored"} else {"Penalty - Missed"},
+                        "teamId":team_id,"playerNames":json_text(shot,"player").map(|v|vec![v]).unwrap_or_default(),
+                        "isPenalty":true,"isOwnGoal":false,"periodNumber":5,"isShootoutAttempt":true,
+                        "shootoutScored":scored,"shootoutRound":round
+                    }));
+                }
+            }
+        }
+    }
+    events.extend(shootout_events);
+    events.sort_by_key(|event| event.get("elapsedSeconds").and_then(Value::as_i64).unwrap_or(i64::MAX));
+
+    let commentary: Vec<Value> = payload.get("commentary").and_then(|c| c.get("items").or(Some(c)))
+        .and_then(Value::as_array).into_iter().flatten().filter_map(|item| {
+            let text = json_text(item, "text")?;
+            Some(json!({"id":json_text(item,"id"),"clock":json_text(item,"time").or_else(||json_text(item.pointer("/clock").unwrap_or(&Value::Null),"displayValue")),"text":text}))
+        }).collect();
+    let officials: Vec<String> = payload.pointer("/gameInfo/officials").and_then(Value::as_array).into_iter().flatten()
+        .filter_map(|o|json_text(o,"fullName").or_else(||json_text(o,"displayName")).map(str::to_string)).collect();
+
+    json!({
+        "id":format!("espn:{}",event_id),"providerId":"espn","providerEventId":event_id,
+        "summary":commentary.first().and_then(|v|v.get("text")),
+        "venueName":payload.pointer("/gameInfo/venue/fullName").or_else(||competition.pointer("/venue/fullName")),
+        "attendance":payload.pointer("/gameInfo/attendance").or_else(||competition.pointer("/attendance")).and_then(|v|json_int(v).or_else(||v.get("value").and_then(json_int))),
+        "officials":officials,"teamStatistics":team_statistics,"players":players,"events":events,
+        "commentary":commentary,"receivedAt":chrono::Utc::now().to_rfc3339()
+    })
+}
+
 fn normalize_scoreboard(slug: &str, payload: &Value) -> Vec<Value> {
     let league = payload.get("leagues").and_then(Value::as_array).and_then(|a| a.first()).unwrap_or(&Value::Null);
     let events = payload.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -313,7 +509,12 @@ impl CoreEngine {
         if !snapshot_only {
             query.push(("event", event));
         }
-        self.fetch_espn_json(&path, &query).await
+        let payload = self.fetch_espn_json(&path, &query).await?;
+        if snapshot_only {
+            Ok(payload)
+        } else {
+            Ok(normalize_detail(event, &payload))
+        }
     }
 
     async fn fetch_scoreboard_batch(
@@ -428,6 +629,42 @@ mod tests {
         assert_eq!(match_data["events"][1]["shootoutScored"], false);
         assert_eq!(match_data["events"][0]["shootoutRound"], 1);
         assert_eq!(match_data["venueCity"], "London");
+    }
+
+    #[test]
+    fn normalizes_espn_detail_events_lineups_statistics_and_shootout() {
+        let payload = json!({
+            "header":{"id":"401234567","competitions":[{"competitors":[
+                {"homeAway":"home","team":{"id":"h"}},
+                {"homeAway":"away","team":{"id":"a"}}
+            ]}]},
+            "boxscore":{
+                "teams":[{"team":{"id":"h"},"statistics":[{"displayName":"Total Shots","displayValue":"12"}]}],
+                "players":[{"team":{"id":"h"},"statistics":[{"name":"General","labels":["Goals"],"athletes":[
+                    {"athlete":{"id":"p1","displayName":"Player One"},"stats":["1"]}
+                ]}]}]
+            },
+            "rosters":[{"team":{"id":"h"},"formation":"4-3-3","roster":[
+                {"athlete":{"id":"p1","displayName":"Player One"},"starter":true,"jersey":"9","position":{"displayName":"Forward"}}
+            ]}],
+            "keyEvents":[
+                {"id":"g1","text":"Goal","scoringPlay":true,"team":{"id":"h"},"clock":{"value":1200,"displayValue":"20'"}},
+                {"id":"p1","text":"Penalty Missed","penaltyKick":true,"team":{"id":"a"},"clock":{"value":2400,"displayValue":"40'"}}
+            ],
+            "plays":[{"id":"g1","text":"Goal","scoringPlay":true}],
+            "shootout":[{"id":"h","shots":[{"id":"s1","player":"Player One","shotNumber":1,"didScore":true}]}],
+            "commentary":{"items":[{"id":"c1","time":"20'","text":"Goal commentary"}]},
+            "gameInfo":{"venue":{"fullName":"Test Stadium"},"officials":[{"fullName":"Referee"}]}
+        });
+        let detail = normalize_detail("401234567", &payload);
+        assert_eq!(detail["events"].as_array().unwrap().len(), 3);
+        assert_eq!(detail["events"][0]["kind"], "goal");
+        assert_eq!(detail["events"][1]["kind"], "penalty");
+        assert_eq!(detail["events"][2]["shootoutScored"], true);
+        assert_eq!(detail["players"][0]["isStarter"], true);
+        assert_eq!(detail["players"][0]["jersey"], "9");
+        assert_eq!(detail["teamStatistics"][0]["statistics"][0]["displayValue"], "12");
+        assert_eq!(detail["venueName"], "Test Stadium");
     }
 
     #[test]
