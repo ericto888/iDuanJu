@@ -37,14 +37,14 @@ impl CoreEngine {
 
         let capabilities = &plugin.manifest.capabilities;
         for required in REQUIRED_FOOTBALL_CAPABILITIES {
-            if !capabilities.iter().any(|cap| cap == required) {
+            if !capabilities.iter().any(|cap| cap.as_str() == *required) {
                 return Err((
                     "E_MANIFEST".into(),
                     format!("赛事直播插件缺少必需能力 {}", required),
                 ));
             }
         }
-        if !capabilities.iter().any(|cap| cap == method) {
+        if !capabilities.iter().any(|cap| cap.as_str() == method) {
             return Err((
                 "E_UNSUPPORTED".into(),
                 format!("赛事直播插件未声明能力 {}", method),
