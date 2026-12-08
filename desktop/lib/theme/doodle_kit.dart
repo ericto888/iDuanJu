@@ -319,7 +319,7 @@ class _YMTextFieldState extends State<YMTextField> {
 }
 
 /// Double-pass crayon stroke navigation glyphs (1:1 with `YMTabGlyph` in YimengDesignKit.swift).
-enum YMTabGlyph { home, discover, player, tvbox, comic, novel, music, plugins, profile, search }
+enum YMTabGlyph { home, discover, player, tvbox, comic, novel, music, football, plugins, profile, search }
 
 class YMTabIcon extends StatelessWidget {
   final YMTabGlyph glyph;
@@ -434,6 +434,25 @@ class _YMTabIconPainter extends CustomPainter {
         p.lineTo(0.38 * s, 0.22 * s);
         p.lineTo(0.76 * s, 0.16 * s);
         p.lineTo(0.76 * s, 0.64 * s);
+        break;
+      case YMTabGlyph.football:
+        p.addOval(Rect.fromCircle(center: Offset(0.50 * s, 0.50 * s), radius: 0.37 * s));
+        p.moveTo(0.40 * s, 0.39 * s);
+        p.lineTo(0.50 * s, 0.32 * s);
+        p.lineTo(0.61 * s, 0.39 * s);
+        p.lineTo(0.57 * s, 0.52 * s);
+        p.lineTo(0.43 * s, 0.52 * s);
+        p.close();
+        p.moveTo(0.50 * s, 0.32 * s);
+        p.lineTo(0.50 * s, 0.13 * s);
+        p.moveTo(0.40 * s, 0.39 * s);
+        p.lineTo(0.22 * s, 0.30 * s);
+        p.moveTo(0.61 * s, 0.39 * s);
+        p.lineTo(0.78 * s, 0.30 * s);
+        p.moveTo(0.43 * s, 0.52 * s);
+        p.lineTo(0.34 * s, 0.75 * s);
+        p.moveTo(0.57 * s, 0.52 * s);
+        p.lineTo(0.66 * s, 0.75 * s);
         break;
       case YMTabGlyph.plugins:
         p.moveTo(0.16 * s, 0.30 * s);
