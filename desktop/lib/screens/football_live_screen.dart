@@ -254,6 +254,34 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
     );
   }
 
+  Future<Map<String, dynamic>> _fetchMatchDetail(Map<String, dynamic> match) async {
+    final core = widget.ctrl.core;
+    if (core == null) throw StateError('赛事服务尚未初始化');
+    final eventId = (match['providerEventId'] ?? '').toString();
+    final leagueSlug = (match['leagueSlug'] ?? '').toString();
+    if (eventId.isEmpty || leagueSlug.isEmpty) {
+      throw StateError('缺少 ESPN 比赛标识');
+    }
+    final result = await core.invoke('football.espn_detail', {
+      'leagueSlug': leagueSlug,
+      'eventId': eventId,
+    });
+    if (result is! Map) throw StateError('ESPN 详情数据格式无效');
+    return Map<String, dynamic>.from(result);
+  }
+
+  String _eventLabel(Map event) {
+    switch ((event['kind'] ?? '').toString()) {
+      case 'goal': return '进球';
+      case 'ownGoal': return '乌龙球';
+      case 'penalty': return event['isShootoutAttempt'] == true ? '点球大战' : '点球';
+      case 'redCard': return '红牌';
+      case 'yellowCard': return '黄牌';
+      case 'substitution': return '换人';
+      default: return '比赛事件';
+    }
+  }
+
   Future<void> _openMatch(Map<String, dynamic> match) async {
     final future = _fetchMatchChannels(match);
     await showDialog<void>(
@@ -262,62 +290,122 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
         final c = dialogContext.idj;
         final home = (match['homeTeam'] as Map?) ?? const {};
         final away = (match['awayTeam'] as Map?) ?? const {};
+        final detailFuture = _fetchMatchDetail(match);
         return AlertDialog(
           backgroundColor: c.surface,
           title: Text('${home['chineseName'] ?? home['name'] ?? '主队'}  vs  ${away['chineseName'] ?? away['name'] ?? '客队'}',
               style: TextStyle(color: c.text, fontSize: 17, fontWeight: FontWeight.w700)),
           content: SizedBox(
-            width: 520,
-            child: FutureBuilder<Map<String, dynamic>>(
-              future: future,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const SizedBox(height: 120, child: Center(child: CircularProgressIndicator()));
-                }
-                if (snapshot.hasError) {
-                  return SizedBox(height: 100, child: Center(child: Text(snapshot.error.toString(), style: TextStyle(color: c.secondary))));
-                }
-                final data = snapshot.data ?? const {};
-                final lines = (data['lines'] as List? ?? const []);
-                if (lines.isEmpty) {
-                  return SizedBox(height: 100, child: Center(child: Text((data['message'] ?? '暂无直播线路可用').toString(), style: TextStyle(color: c.secondary))));
-                }
-                return SizedBox(
-                  height: 340,
-                  child: ListView(
-                    children: [
-                      for (final rawLine in lines)
-                        if (rawLine is Map) ...[
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8, bottom: 4),
-                            child: Text((rawLine['name'] ?? '直播线路').toString(), style: TextStyle(color: c.accent, fontWeight: FontWeight.w700)),
-                          ),
-                          for (final rawChannel in (rawLine['channels'] as List? ?? const []))
-                            if (rawChannel is Map)
-                              ListTile(
-                                dense: true,
-                                contentPadding: EdgeInsets.zero,
-                                title: Text((rawChannel['name'] ?? '线路').toString(), style: TextStyle(color: c.text)),
-                                trailing: Icon(Icons.play_circle_outline_rounded, color: c.accent),
-                                onTap: () async {
-                                  Navigator.of(dialogContext).pop();
-                                  try {
-                                    await _playFootballChannel(
-                                      (data['eventId'] ?? '').toString(),
-                                      Map<String, dynamic>.from(data['espnMatch'] as Map),
-                                      rawLine,
-                                      rawChannel,
-                                    );
-                                  } catch (e) {
-                                    widget.ctrl.showToast('线路解析失败：$e');
-                                  }
-                                },
+            width: 560,
+            height: 560,
+            child: Column(
+              children: [
+                Expanded(
+                  child: FutureBuilder<Map<String, dynamic>>(
+                    future: future,
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState != ConnectionState.done) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      if (snapshot.hasError) {
+                        return Center(child: Text(snapshot.error.toString(), style: TextStyle(color: c.secondary)));
+                      }
+                      final data = snapshot.data ?? const {};
+                      final lines = (data['lines'] as List? ?? const []);
+                      if (lines.isEmpty) {
+                        return Center(child: Text((data['message'] ?? '暂无直播线路可用').toString(), style: TextStyle(color: c.secondary)));
+                      }
+                      return ListView(
+                        children: [
+                          Text('直播线路', style: TextStyle(color: c.text, fontWeight: FontWeight.w700)),
+                          for (final rawLine in lines)
+                            if (rawLine is Map) ...[
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8, bottom: 4),
+                                child: Text((rawLine['name'] ?? '直播线路').toString(), style: TextStyle(color: c.accent, fontWeight: FontWeight.w700)),
                               ),
+                              for (final rawChannel in (rawLine['channels'] as List? ?? const []))
+                                if (rawChannel is Map)
+                                  ListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text((rawChannel['name'] ?? '线路').toString(), style: TextStyle(color: c.text)),
+                                    trailing: Icon(Icons.play_circle_outline_rounded, color: c.accent),
+                                    onTap: () async {
+                                      Navigator.of(dialogContext).pop();
+                                      try {
+                                        await _playFootballChannel(
+                                          (data['eventId'] ?? '').toString(),
+                                          Map<String, dynamic>.from(data['espnMatch'] as Map),
+                                          rawLine,
+                                          rawChannel,
+                                        );
+                                      } catch (e) {
+                                        widget.ctrl.showToast('线路解析失败：$e');
+                                      }
+                                    },
+                                  ),
+                            ],
                         ],
-                    ],
+                      );
+                    },
                   ),
-                );
-              },
+                ),
+                Divider(color: c.hairline),
+                SizedBox(
+                  height: 220,
+                  child: FutureBuilder<Map<String, dynamic>>(
+                    future: detailFuture,
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState != ConnectionState.done) {
+                        return Center(child: Text('正在加载比赛详情…', style: TextStyle(color: c.secondary)));
+                      }
+                      if (snapshot.hasError) {
+                        return Center(child: Text('比赛事件暂不可用', style: TextStyle(color: c.secondary)));
+                      }
+                      final detail = snapshot.data ?? const {};
+                      final events = (detail['events'] as List? ?? const []).whereType<Map>().toList();
+                      final stats = (detail['teamStatistics'] as List? ?? const []).whereType<Map>().toList();
+                      final players = (detail['players'] as List? ?? const []).whereType<Map>().toList();
+                      final homeId = (home['id'] ?? '').toString();
+                      final awayId = (away['id'] ?? '').toString();
+                      String teamName(dynamic id) {
+                        if (id?.toString() == homeId) return (home['chineseName'] ?? home['name'] ?? '主队').toString();
+                        if (id?.toString() == awayId) return (away['chineseName'] ?? away['name'] ?? '客队').toString();
+                        return '';
+                      }
+                      return ListView(
+                        children: [
+                          Text('比赛事件', style: TextStyle(color: c.text, fontWeight: FontWeight.w700)),
+                          if (events.isEmpty)
+                            Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text('暂无事件记录', style: TextStyle(color: c.secondary, fontSize: 12))),
+                          for (final event in events)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 3),
+                              child: Text(
+                                '${(event['displayClock'] ?? '').toString()}  ${_eventLabel(event)}  ${teamName(event['teamId'])}  ${(event['description'] ?? '').toString()}',
+                                style: TextStyle(color: c.text, fontSize: 11),
+                              ),
+                            ),
+                          if (stats.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Text('球队统计', style: TextStyle(color: c.text, fontWeight: FontWeight.w700)),
+                            for (final team in stats)
+                              for (final stat in (team['statistics'] as List? ?? const []).whereType<Map>().take(6))
+                                Text('${teamName(team['teamId'])} · ${stat['name'] ?? ''}：${stat['displayValue'] ?? ''}',
+                                    style: TextStyle(color: c.secondary, fontSize: 11)),
+                          ],
+                          if (players.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text('球员数据：${players.length} 名球员', style: TextStyle(color: c.secondary, fontSize: 11)),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ],
             ),
           ),
           actions: [TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('关闭'))],
