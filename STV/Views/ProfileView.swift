@@ -76,8 +76,10 @@ struct ProfileView: View {
             }
             .padding(.top, 8).padding(.bottom, 24)
             .compatScrollContent()
+            .compatScrollYContent()
         }
         .scrollIndicators(.hidden)
+        .chromeScrollTracking()
         .dsStatusFade()
         .dsAmbient(cool: true)
         .toolbar(.hidden, for: .navigationBar)

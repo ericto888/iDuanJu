@@ -57,6 +57,30 @@ final class HomeChrome: ObservableObject {
     }
 }
 
+private struct HomeChromeKey: EnvironmentKey {
+    static let defaultValue: HomeChrome? = nil
+}
+
+extension EnvironmentValues {
+    /// 根页面共享的 chrome 状态；未注入时（预览 / 二级页）为 nil，滚动跟踪自动失效。
+    var homeChrome: HomeChrome? {
+        get { self[HomeChromeKey.self] }
+        set { self[HomeChromeKey.self] = newValue }
+    }
+}
+
+private struct ChromeScrollTracking: ViewModifier {
+    @Environment(\.homeChrome) private var chrome
+    func body(content: Content) -> some View {
+        content.compatOnScrollYContinuous { y in chrome?.report(y: y) }
+    }
+}
+
+extension View {
+    /// 根页面滚动联动底部导航栏：与首页同一套方向判定。
+    func chromeScrollTracking() -> some View { modifier(ChromeScrollTracking()) }
+}
+
 /// 五个可见根 Tab（搜索保留独立导航栈） + 窄屏底部悬浮玻璃胶囊 / 平板宽屏左侧悬浮玻璃导航轨（系统 TabBar 隐藏）。
 /// 导航栏只在根页面显示；进入详情 / 播放器等二级页面时隐藏。
 struct RootTabView: View {
@@ -103,6 +127,7 @@ struct RootTabView: View {
                 }
                 .tint(STVTheme.accent)
                 .environment(\.homeScrollChromeHidden, chrome.hidden)
+                .environment(\.homeChrome, chrome)
                 .environmentObject(chrome)
                 .overlay(alignment: .bottom) {
                     Group {

@@ -539,9 +539,11 @@ struct FootballLiveHomeView: View {
                 }
                 // 顶部让出固定头部高度：内容初始位于头部下方，滚动时从下缘渐变带穿过。
                 .padding(.top, headerHeight + 8)
+                .compatScrollYContent()
             }
             .accessibilityIdentifier("football.home.scrollView")
             .coordinateSpace(name: "football.home.scroll")
+            .chromeScrollTracking()
             // 横向滑动切日期：与纵向滚动同时识别，手势结束再判定（横向位移足够大且明显大于纵向）。
             .simultaneousGesture(
                 DragGesture(minimumDistance: 12)

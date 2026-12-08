@@ -52,8 +52,10 @@ struct LivePage: View {
                 status
             }
             .padding(.top, 4).padding(.bottom, 24)
+            .compatScrollYContent()
         }
         .scrollIndicators(.hidden)
+        .chromeScrollTracking()
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await pane.reload() }
         .task(id: ObjectIdentifier(pane)) { pane.ensure() }

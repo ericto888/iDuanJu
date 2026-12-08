@@ -44,8 +44,10 @@ struct CategoryView: View {
                 }
                 .padding(.bottom, 24)
                 .compatScrollContent()
+                .compatScrollYContent()
             }
             .scrollIndicators(.hidden)
+            .chromeScrollTracking()
             .compatOnScrolled(threshold: 6) { v in scrolled = v }
             .overlay(alignment: .top) { topFade }
             .overlay(alignment: .top) {
