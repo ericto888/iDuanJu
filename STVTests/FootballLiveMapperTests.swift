@@ -657,4 +657,29 @@ final class FootballLiveMapperTests: XCTestCase {
         XCTAssertEqual(detail.events.map(\.kind), [.goal, .goal])
     }
 
+    func testSingleMatchSnapshotCarriesShootoutEvents() throws {
+        let payload = try decode(#"""
+        {"leagues":[],"events":[{
+          "id":"401900001","date":"2026-12-08T12:00Z",
+          "competitions":[{
+            "status":{"period":5,"type":{"name":"STATUS_FINAL","state":"post","completed":true}},
+            "competitors":[
+              {"homeAway":"home","score":"4"},
+              {"homeAway":"away","score":"3"}
+            ],
+            "details":[
+              {"type":{"text":"Penalty scored"},"team":{"id":"357"},"scoringPlay":true,"period":{"number":5,"displayValue":"Penalty Shootout"}}
+            ]
+          }]
+        }]}
+        """#)
+        let event = try XCTUnwrap(payload.events.first)
+        let snapshot = try XCTUnwrap(ESPNFootballMapper.snapshot(from: event))
+
+        XCTAssertEqual(snapshot.events.count, 1, "单场快照也应从 details 映射事件")
+        XCTAssertTrue(snapshot.events[0].isShootoutAttempt)
+        XCTAssertEqual(snapshot.events[0].shootoutRound, 1)
+        XCTAssertEqual(snapshot.events[0].shootoutScored, true)
+    }
+
 }

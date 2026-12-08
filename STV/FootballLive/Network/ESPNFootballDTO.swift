@@ -172,15 +172,7 @@ enum ESPNFootballMapper {
                 completed: statusType?.completed
             )
             let period = matchPeriod(state: state, number: periodNumber)
-            var eventModels = (competition.details ?? []).enumerated().map { index, detail in
-                mapEvent(detail, fallbackID: "\(event.id)-\(index)")
-            }
-            var shootoutAttemptsByTeam: [String: Int] = [:]
-            for index in eventModels.indices where eventModels[index].isShootoutAttempt {
-                guard let teamID = eventModels[index].teamID else { continue }
-                shootoutAttemptsByTeam[teamID, default: 0] += 1
-                eventModels[index].shootoutRound = shootoutAttemptsByTeam[teamID]
-            }
+            let eventModels = mapEvents(from: competition, eventID: event.id)
             let homeTeam = FootballLiveTeam(id: homeID, name: homeName,
                 shortName: homeDTO.shortDisplayName, abbreviation: homeDTO.abbreviation,
                 logoURL: homeDTO.logo.flatMap { URL(string: $0) })
@@ -236,7 +228,8 @@ enum ESPNFootballMapper {
             venueName: competition.venue?.fullName,
             venueCity: competition.venue?.address?.city,
             rawStatus: statusType?.name ?? statusType?.state,
-            receivedAt: receivedAt
+            receivedAt: receivedAt,
+            events: mapEvents(from: competition, eventID: event.id)
         )
     }
 
@@ -251,6 +244,20 @@ enum ESPNFootballMapper {
             guard let name = value.name, let display = value.displayValue else { return nil }
             return FootballLiveStatistic(name: name, abbreviation: value.abbreviation, displayValue: display)
         }
+    }
+
+    /// 整批 scoreboard 与单场快照共用同一套事件映射与点球轮次编号。
+    static func mapEvents(from competition: ESPNFootballScoreboardDTO.Competition, eventID: String) -> [FootballLiveEvent] {
+        var events = (competition.details ?? []).enumerated().map { index, detail in
+            mapEvent(detail, fallbackID: "\(eventID)-\(index)")
+        }
+        var shootoutAttemptsByTeam: [String: Int] = [:]
+        for index in events.indices where events[index].isShootoutAttempt {
+            guard let teamID = events[index].teamID else { continue }
+            shootoutAttemptsByTeam[teamID, default: 0] += 1
+            events[index].shootoutRound = shootoutAttemptsByTeam[teamID]
+        }
+        return events
     }
 
     static func mapEvent(_ value: ESPNFootballScoreboardDTO.Detail, fallbackID: String) -> FootballLiveEvent {

@@ -170,6 +170,14 @@ extension FootballLiveMatch {
             && (periodNumber ?? 0) == 0
     }
 
+    /// 已延期但原开球时间仍临近/刚过的比赛：仍有可能重新开赛，需要继续轮询。
+    /// 与开球前延迟（isKickoffDelayed）区分，避免已改到很久之后的比赛持续占用轮询。
+    func isPendingRestart(now: Date = Date()) -> Bool {
+        guard state == .postponed, !isKickoffDelayed, let kickoff = kickoffAt else { return false }
+        let elapsed = now.timeIntervalSince(kickoff)
+        return elapsed >= -30 * 60 && elapsed <= 4 * 3600
+    }
+
     /// A match that belongs in the live window. A mid-match delay/suspension stays live;
     /// a pre-kickoff delay does not.
     func isLiveWindow(now: Date = Date()) -> Bool {
@@ -235,6 +243,8 @@ extension FootballLiveMatch {
         }
         updated.venueName = snapshot.venueName ?? updated.venueName
         updated.venueCity = snapshot.venueCity ?? updated.venueCity
+        // 事件是动态数据：空列表通常代表接口未返回，不能清空已确认的红牌/点球记录。
+        if !snapshot.events.isEmpty { updated.events = snapshot.events }
         updated.receivedAt = max(updated.receivedAt, snapshot.receivedAt)
         return updated
     }
@@ -285,6 +295,8 @@ struct FootballLiveMatchSnapshot: Sendable {
     var venueCity: String?
     var rawStatus: String?
     var receivedAt: Date
+    /// 单场 scoreboard 同样会返回 details；非空时用于及时更新红牌、点球大战等事件。
+    var events: [FootballLiveEvent] = []
 }
 
 enum FootballLiveDateParser {

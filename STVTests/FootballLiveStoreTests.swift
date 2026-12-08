@@ -1081,4 +1081,146 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertNil(event.shootoutScored)
         XCTAssertNil(event.shootoutRound)
     }
+
+    @MainActor
+    func testScheduleRefreshTTLTracksFullScheduleFetch() async throws {
+        struct Stub: FootballLiveScoreboardProviding {
+            let result: [FootballLiveMatch]
+            func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] {
+                result
+            }
+        }
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now = Date()
+        let today = FootballLiveStore.localQueryDate(containing: now)
+        let fixture = makeMatch("schedule-ttl-fixture", state: .scheduled)
+        let cache = FootballLiveCache(directory: directory)
+        let key = FootballLiveStore.makeCacheKey(slugs: ["eng.1"], date: today)
+        await cache.write(
+            matches: [fixture], providerID: "espn", cacheKey: key, ttl: 7 * 24 * 60 * 60,
+            scheduleRefreshedAt: now.addingTimeInterval(-7 * 3600), now: now
+        )
+
+        let store = FootballLiveStore(
+            service: ESPNFootballService(provider: Stub(result: [fixture])),
+            cache: cache
+        )
+        await store.load(leagueSlugs: ["eng.1"], date: today)
+        XCTAssertTrue(store.needsScheduleRefresh(leagueSlugs: ["eng.1"], date: today),
+                      "超过整批赛程周期的缓存应触发重新拉取")
+
+        await store.load(leagueSlugs: ["eng.1"], date: today, forceRefresh: true)
+        XCTAssertFalse(store.needsScheduleRefresh(leagueSlugs: ["eng.1"], date: today),
+                       "完整整批刷新后应更新赛程时间")
+        await store.cancelPendingRefresh()
+    }
+
+    @MainActor
+    func testHistoricalFinishedResultRefreshesAfterLowFrequencyWindow() async throws {
+        actor Counter {
+            private(set) var value = 0
+            func increment() { value += 1 }
+        }
+        struct Stub: FootballLiveScoreboardProviding {
+            let counter: Counter
+            let corrected: FootballLiveMatch
+            func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] {
+                await counter.increment()
+                return [corrected]
+            }
+        }
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now = Date()
+        let historicalDate = FootballLiveStore.localQueryDate(containing: now.addingTimeInterval(-2 * 24 * 3600))
+
+        var cached = makeMatch("finished-correction-fixture", state: .finished)
+        cached.leagueSlug = "eng.1"
+        cached.homeScore = 2
+        cached.awayScore = 0
+        cached.receivedAt = now.addingTimeInterval(-7 * 3600)
+        var corrected = cached
+        corrected.homeScore = 3
+        corrected.receivedAt = now
+
+        let cache = FootballLiveCache(directory: directory)
+        let key = FootballLiveStore.makeCacheKey(slugs: ["eng.1"], date: historicalDate)
+        await cache.write(matches: [cached], providerID: "espn", cacheKey: key, ttl: 7 * 24 * 60 * 60,
+                          scheduleRefreshedAt: now.addingTimeInterval(-7 * 3600), now: now)
+
+        let counter = Counter()
+        let store = FootballLiveStore(
+            service: ESPNFootballService(provider: Stub(counter: counter, corrected: corrected)),
+            cache: cache
+        )
+        await store.load(leagueSlugs: ["eng.1"], date: historicalDate)
+        let reconciled = await store.refreshHistoricalCachedStatusesIfNeeded(
+            leagueSlugs: ["eng.1"],
+            date: historicalDate
+        )
+        let requestCount = await counter.value
+        let updated = store.matches.first
+
+        XCTAssertTrue(reconciled)
+        XCTAssertEqual(requestCount, 1, "低频窗口外的完赛结果应重新核对")
+        XCTAssertEqual(updated?.homeScore, 3, "改判后的最终比分应覆盖缓存")
+        await store.cancelPendingRefresh()
+    }
+
+    @MainActor
+    func testSingleMatchSnapshotAdoptsShootoutEvents() {
+        var current = makeMatch("snapshot-events-fixture", state: .live)
+        current.homeScore = 1
+        current.awayScore = 1
+        let events = [
+            FootballLiveEvent(
+                id: "home-kick", kind: .penalty, description: "Penalty scored",
+                elapsedSeconds: nil, displayClock: nil, teamID: "home", playerNames: [],
+                isPenalty: true, isOwnGoal: false, periodNumber: 5,
+                isShootoutAttempt: true, shootoutScored: true, shootoutRound: 1
+            ),
+            FootballLiveEvent(
+                id: "away-kick", kind: .penalty, description: "Penalty saved",
+                elapsedSeconds: nil, displayClock: nil, teamID: "away", playerNames: [],
+                isPenalty: true, isOwnGoal: false, periodNumber: 5,
+                isShootoutAttempt: true, shootoutScored: false, shootoutRound: 1
+            )
+        ]
+        let snapshot = FootballLiveMatchSnapshot(
+            providerEventID: "snapshot-events-fixture",
+            kickoffAt: nil,
+            homeScore: 1,
+            awayScore: 1,
+            state: .finished,
+            periodNumber: 5,
+            period: .penalties,
+            elapsedSeconds: nil,
+            displayClock: nil,
+            venueName: nil,
+            venueCity: nil,
+            rawStatus: "Full Time",
+            receivedAt: Date(),
+            events: events
+        )
+
+        let updated = current.applying(snapshot)
+        XCTAssertEqual(updated.events.count, 2, "单场快照应采纳 events")
+        XCTAssertEqual(updated.shootoutScore?.displayText, "1:0")
+    }
+
+    func testPostponedFixtureNearOriginalKickoffKeepsPolling() {
+        let now = Date()
+        var pending = makeMatch("pending-restart", state: .postponed)
+        pending.kickoffAt = now.addingTimeInterval(-30 * 60)
+        var distant = makeMatch("distant-postponed", state: .postponed)
+        distant.kickoffAt = now.addingTimeInterval(24 * 3600)
+
+        XCTAssertTrue(pending.isPendingRestart(now: now))
+        XCTAssertTrue(FootballLiveScheduler.needsPolling([pending]))
+        XCTAssertFalse(distant.isPendingRestart(now: now))
+        XCTAssertFalse(FootballLiveScheduler.needsPolling([distant]))
+    }
 }

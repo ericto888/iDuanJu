@@ -7,6 +7,8 @@ struct FootballLiveCacheSnapshot: Codable {
     var savedAt: Date
     var expiresAt: Date
     var matches: [FootballLiveMatch]
+    /// 最近一次完整赛程整批拉取的时间；状态/单场刷新会更新 savedAt，但不能推迟赛程变更检查。
+    var scheduleRefreshedAt: Date? = nil
 }
 
 private struct FootballLiveDetailCacheSnapshot: Codable {
@@ -23,6 +25,7 @@ struct FootballLiveCacheEntry: Sendable {
     let savedAt: Date
     let expiresAt: Date
     let isStale: Bool
+    let scheduleRefreshedAt: Date?
 }
 
 actor FootballLiveCache {
@@ -65,7 +68,8 @@ actor FootballLiveCache {
               snapshot.providerID == providerID,
               snapshot.cacheKey == cacheKey else { return nil }
         return FootballLiveCacheEntry(matches: snapshot.matches, savedAt: snapshot.savedAt,
-                                       expiresAt: snapshot.expiresAt, isStale: now >= snapshot.expiresAt)
+                                       expiresAt: snapshot.expiresAt, isStale: now >= snapshot.expiresAt,
+                                       scheduleRefreshedAt: snapshot.scheduleRefreshedAt)
     }
 
     /// Latest scoreboard snapshot for a date label, regardless of the league-set part of
@@ -90,13 +94,16 @@ actor FootballLiveCache {
         }
         guard let best else { return nil }
         return FootballLiveCacheEntry(matches: best.matches, savedAt: best.savedAt,
-                                       expiresAt: best.expiresAt, isStale: now >= best.expiresAt)
+                                       expiresAt: best.expiresAt, isStale: now >= best.expiresAt,
+                                       scheduleRefreshedAt: best.scheduleRefreshedAt)
     }
 
-    func write(matches: [FootballLiveMatch], providerID: String, cacheKey: String, ttl: TimeInterval, now: Date = Date()) {
+    func write(matches: [FootballLiveMatch], providerID: String, cacheKey: String, ttl: TimeInterval,
+               scheduleRefreshedAt: Date? = nil, now: Date = Date()) {
         let snapshot = FootballLiveCacheSnapshot(
             schemaVersion: schemaVersion, providerID: providerID, cacheKey: cacheKey,
-            savedAt: now, expiresAt: now.addingTimeInterval(max(0, ttl)), matches: matches
+            savedAt: now, expiresAt: now.addingTimeInterval(max(0, ttl)), matches: matches,
+            scheduleRefreshedAt: scheduleRefreshedAt
         )
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         writeData(data, providerID: providerID, cacheKey: cacheKey, kind: "scoreboard")

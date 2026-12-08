@@ -93,6 +93,9 @@ final class FootballLiveStore: ObservableObject {
     private var activeQueryRevision: UInt64 = 0
     /// Timestamp of the last successful full-league scoreboard, distinct from single-match updates.
     private var lastBatchScoreboardAt: Date?
+    /// 每个查询最近一次完整赛程整批拉取的时间；状态/单场刷新不会更新它。
+    /// 用于判断新增场次、改期、删除等静态赛程变更是否需要重新整批拉取。
+    private var lastFullScheduleRefreshAt: [String: Date] = [:]
     /// 跨查询、跨日期保留每场比赛首次确认完场的时间，避免切换赛事/日期后重新计时。
     private var finishObservations: [String: Date] = [:]
 
@@ -168,6 +171,9 @@ final class FootballLiveStore: ObservableObject {
         }
 
         if !forceRefresh, matches.isEmpty, let cached = await cache.read(providerID: providerID, cacheKey: key) {
+            if let scheduleRefreshedAt = cached.scheduleRefreshedAt {
+                lastFullScheduleRefreshAt[key] = scheduleRefreshedAt
+            }
             let localizedCached = await localizedTeamNames(in: cached.matches)
             guard requestGeneration == generation, activeCacheKey == key else { return }
             matches = localizedCached; lastReceivedAt = cached.savedAt
@@ -195,6 +201,9 @@ final class FootballLiveStore: ObservableObject {
                providerID: providerID,
                dateLabel: Self.cacheDateLabel(date ?? Self.localQueryDate(containing: Date()))
            ) {
+            if let scheduleRefreshedAt = cached.scheduleRefreshedAt {
+                lastFullScheduleRefreshAt[key] = scheduleRefreshedAt
+            }
             let localizedCached = await localizedTeamNames(in: cached.matches)
             guard requestGeneration == generation, activeCacheKey == key else { return }
             let snapshot = MemorySnapshot(matches: localizedCached, savedAt: cached.savedAt)
@@ -226,14 +235,15 @@ final class FootballLiveStore: ObservableObject {
                 self.apply(localizedFetched, source: .batch, revisionsAtRequestStart: matchRevisionsAtRequestStart)
                 let now = Date()
                 self.lastReceivedAt = now; self.lastBatchScoreboardAt = now
+                self.lastFullScheduleRefreshAt[key] = now
                 self.isStale = false; self.isLoading = false; self.refreshTask = nil
                 self.storeMemorySnapshot(self.matches, key: key, savedAt: now)
                 await self.cache.write(matches: self.matches, providerID: self.providerID, cacheKey: key,
-                                       ttl: Self.cacheTTL(for: self.matches), now: now)
+                                       ttl: Self.cacheTTL(for: self.matches), scheduleRefreshedAt: now, now: now)
                 let dateKey = Self.makeDateCacheKey(date: date)
                 if dateKey != key {
                     await self.cache.write(matches: self.matches, providerID: self.providerID, cacheKey: dateKey,
-                                           ttl: Self.cacheTTL(for: self.matches), now: now)
+                                           ttl: Self.cacheTTL(for: self.matches), scheduleRefreshedAt: now, now: now)
                 }
             } catch is CancellationError {
                 // Superseded request.
@@ -367,16 +377,33 @@ final class FootballLiveStore: ObservableObject {
     }
 
     /// 从后台恢复当天赛事页时：
-    /// 先展示/读取已有赛程，再用 ESPN 整联赛 scoreboard 批量校准动态状态。
+    /// 先展示/读取已有赛程；若整批赛程已超过静态刷新周期，再强制重拉一次，
+    /// 最后用 ESPN 整联赛 scoreboard 批量校准动态状态。
     /// 命中旧缓存时不强制重载赛程列表，也不把所有比赛拆成单场请求。
     @discardableResult
     func refreshAfterForeground(leagueSlugs: [String], date: Date?) async -> Bool {
         await load(leagueSlugs: leagueSlugs, date: date)
         guard !Task.isCancelled else { return false }
+        if needsScheduleRefresh(leagueSlugs: leagueSlugs, date: date) {
+            // 新增场次、改期、删除只能通过整批 load 反映；状态通道无法增删赛程。
+            await load(leagueSlugs: leagueSlugs, date: date, forceRefresh: true)
+            guard !Task.isCancelled else { return false }
+        }
         let reconciled = await refreshCachedMatchStatuses(leagueSlugs: leagueSlugs, date: date)
         // 保留原有直播、临近开球及 4 小时内纠偏通道。
         await refreshLiveMatches(leagueSlugs: leagueSlugs)
         return reconciled
+    }
+
+    /// 静态赛程整批刷新周期：比分/状态由更高频通道维护，但新增、改期、删除必须整批重拉。
+    static let scheduleRefreshInterval: TimeInterval = 6 * 60 * 60
+
+    /// 当前查询的完整赛程是否已超过静态刷新周期。没有记录时视为需要刷新，
+    /// 以便旧版本缓存（未写入该时间戳）升级后能补一次整批赛程。
+    func needsScheduleRefresh(leagueSlugs: [String], date: Date?) -> Bool {
+        let key = Self.makeCacheKey(slugs: leagueSlugs, date: date)
+        guard let refreshedAt = lastFullScheduleRefreshAt[key] else { return true }
+        return Date().timeIntervalSince(refreshedAt) >= Self.scheduleRefreshInterval
     }
 
     /// 只通过每个联赛一次批量 scoreboard 核对当前缓存比赛。
@@ -480,6 +507,7 @@ final class FootballLiveStore: ObservableObject {
                 providerID: providerID,
                 cacheKey: key,
                 ttl: Self.cacheTTL(for: snapshot),
+                scheduleRefreshedAt: lastFullScheduleRefreshAt[key],
                 now: receivedAt
             )
             let dateKey = Self.makeDateCacheKey(date: date)
@@ -489,6 +517,7 @@ final class FootballLiveStore: ObservableObject {
                     providerID: providerID,
                     cacheKey: dateKey,
                     ttl: Self.cacheTTL(for: snapshot),
+                    scheduleRefreshedAt: lastFullScheduleRefreshAt[key],
                     now: receivedAt
                 )
             }
@@ -556,6 +585,7 @@ final class FootballLiveStore: ObservableObject {
             let isDisplayedLive = liveStates.contains(match.displayState(now: now))
                 || match.isLiveWindow(now: now)
                 || match.isKickoffDelayed
+                || match.isPendingRestart(now: now)
                 || match.state == .suspended
                 || match.state == .unknown
             // Kickoff-window fixtures must enter the correction queue even before the
@@ -622,6 +652,7 @@ final class FootballLiveStore: ObservableObject {
                     providerID: providerID,
                     cacheKey: requestCacheKey,
                     ttl: Self.cacheTTL(for: matches),
+                    scheduleRefreshedAt: lastFullScheduleRefreshAt[requestCacheKey],
                     now: now
                 )
                 if let activeCacheDate {
@@ -632,6 +663,7 @@ final class FootballLiveStore: ObservableObject {
                             providerID: providerID,
                             cacheKey: dateKey,
                             ttl: Self.cacheTTL(for: matches),
+                            scheduleRefreshedAt: lastFullScheduleRefreshAt[requestCacheKey],
                             now: now
                         )
                     }
@@ -810,6 +842,7 @@ final class FootballLiveStore: ObservableObject {
         activeCacheDate = nil
         lastReceivedAt = nil
         lastBatchScoreboardAt = nil
+        lastFullScheduleRefreshAt.removeAll()
         lastError = nil
         isStale = false
         isLoading = false
@@ -839,8 +872,13 @@ final class FootballLiveStore: ObservableObject {
     /// A successful pass is remembered for 15 minutes; failures remain retryable.
     private var historicalStatusReconciledAt: [String: Date] = [:]
 
+    /// 历史完赛结果低频校准周期：比分完整的完赛比赛仍可能被改判/弃权/更正，
+    /// 因此每场比赛至少间隔该周期重新核对一次，而不是永久跳过。
+    static let finishedResultRefreshInterval: TimeInterval = 6 * 60 * 60
+
     /// 校准历史日期的缓存状态：先由 load() 展示缓存，再按需请求每个联赛一次批量 scoreboard。
-    /// 完赛且比分完整/已取消的比赛不请求；不触发赛程重载或单场轮询。
+    /// 未完成/比分不完整的比赛必须核对；完赛且比分完整的比赛按低频周期补充核对。
+    /// 不触发赛程重载或单场轮询。
     @discardableResult
     func refreshHistoricalCachedStatusesIfNeeded(leagueSlugs: [String], date: Date?) async -> Bool {
         guard !Task.isCancelled, let date,
@@ -854,6 +892,7 @@ final class FootballLiveStore: ObservableObject {
         let key = Self.makeCacheKey(slugs: slugs, date: date)
         guard activeCacheKey == key, !matches.isEmpty else { return false }
 
+        let now = Date()
         let requiredEventIDs = Set(matches.compactMap { match -> String? in
             switch match.state {
             case .scheduled, .live, .halftime, .extraTime, .penalties, .suspended, .postponed, .unknown:
@@ -864,9 +903,17 @@ final class FootballLiveStore: ObservableObject {
                 return nil
             }
         })
-        guard !requiredEventIDs.isEmpty else { return true }
+        // 比分完整的完赛比赛只有在很久没有重新观测过时才补充核对，
+        // 且不参与“必需比赛全部返回”的成功判定，避免旧比赛被上游移除后反复失败。
+        let finishedResultCutoff = now.addingTimeInterval(-Self.finishedResultRefreshInterval)
+        let hasStaleFinishedResults = matches.contains {
+            $0.state == .finished
+                && $0.homeScore != nil
+                && $0.awayScore != nil
+                && $0.receivedAt < finishedResultCutoff
+        }
+        guard !requiredEventIDs.isEmpty || hasStaleFinishedResults else { return true }
 
-        let now = Date()
         if let lastSuccess = historicalStatusReconciledAt[key],
            now.timeIntervalSince(lastSuccess) < 15 * 60 {
             return true
@@ -875,7 +922,7 @@ final class FootballLiveStore: ObservableObject {
         let reconciled = await refreshCachedMatchStatuses(
             leagueSlugs: slugs,
             date: date,
-            requiredEventIDs: requiredEventIDs
+            requiredEventIDs: requiredEventIDs.isEmpty ? nil : requiredEventIDs
         )
         if reconciled { historicalStatusReconciledAt[key] = Date() }
         return reconciled

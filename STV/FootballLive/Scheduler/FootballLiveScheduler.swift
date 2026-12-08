@@ -27,6 +27,10 @@ final class FootballLiveScheduler {
     func setVisible(_ visible: Bool) {
         guard isVisible != visible else { return }
         isVisible = visible
+        if !visible {
+            // 切到其他 Tab 等同结束本次可见激活；再进入时应重新校准当天缓存。
+            hasReconciledTodayForCurrentSelection = false
+        }
         restartIfNeeded()
     }
 
@@ -76,6 +80,10 @@ final class FootballLiveScheduler {
                 }
             } else {
                 await store.load(leagueSlugs: slugs, date: selectedDate)
+                // 静态赛程的新增、改期、删除只能通过整批 load 反映；历史日期不可变，保持缓存即可。
+                if !isHistoricalDate, store.needsScheduleRefresh(leagueSlugs: slugs, date: selectedDate) {
+                    await store.load(leagueSlugs: slugs, date: selectedDate, forceRefresh: true)
+                }
                 if isHistoricalDate {
                     // Historical dates get one status-only batch after cached cards are visible.
                     // Do not run today's live polling/single-fixture correction loop on old dates.
@@ -196,6 +204,8 @@ final class FootballLiveScheduler {
         // A delayed kickoff is displayed under upcoming, but it still needs frequent
         // polling to leave "延迟开球" as soon as ESPN starts the match.
         if matches.contains(where: { $0.isKickoffDelayed }) { return 30 }
+        // 已延期但原开球时间仍在附近：仍可能重新开赛，保持较短轮询。
+        if matches.contains(where: { $0.isPendingRestart(now: now) }) { return 30 }
         if states.contains(.scheduled) {
             let kickoffPassed = matches.contains {
                 guard $0.state == .scheduled, let kickoff = $0.kickoffAt else { return false }
@@ -213,6 +223,7 @@ final class FootballLiveScheduler {
             [.live, .halftime, .extraTime, .penalties].contains($0.displayState(now: now))
                 || $0.isLiveWindow(now: now)
                 || $0.isKickoffDelayed
+                || $0.isPendingRestart(now: now)
         }
     }
 
@@ -248,6 +259,7 @@ final class FootballLiveScheduler {
             [.live, .halftime, .extraTime, .penalties, .scheduled, .suspended, .unknown].contains($0.state)
                 || $0.isLiveWindow()
                 || $0.isKickoffDelayed
+                || $0.isPendingRestart()
         }
     }
 
