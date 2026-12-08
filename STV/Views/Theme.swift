@@ -1,6 +1,27 @@
 import SwiftUI
 import UIKit
 
+/// 用户可选外观：跟随系统 / 浅色 / 深色。深色走纯色底 + 扁平导航，不再叠渐变装饰。
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+    static let storageKey = "stv.appearance"
+}
+
 /// App palette, light + dark (follows the system). Dark is the PlutoFish mini-app palette; light is its
 /// counterpart (white surfaces on a soft grey ground). Brand blue marks focus and playback progress.
 /// Screens that must stay dark (player, image viewer, manga reader) scope `.stvLocalColorScheme(.dark)` to their
@@ -19,7 +40,7 @@ enum STVTheme {
     static let tertiary = rgba(light: (95, 102, 114, 0.68), dark: (173, 181, 191, 0.62))
     /// Unselected control ground (chips, segmented track, round buttons).
     static let glass = rgba(light: (18, 20, 24, 0.055), dark: (238, 240, 243, 0.07))
-    static let glassBorder = rgba(light: (18, 20, 24, 0.10), dark: (238, 240, 243, 0.12))
+    static let glassBorder = rgba(light: (18, 20, 24, 0.10), dark: (238, 240, 243, 0.18))
     /// 1 px separators between rows / around the segmented track.
     static let hairline = rgba(light: (18, 20, 24, 0.07), dark: (238, 240, 243, 0.08))
     static let accentSoft = rgba(light: (40, 109, 239, 0.10), dark: (138, 180, 255, 0.16))
@@ -35,7 +56,7 @@ enum STVTheme {
     /// Selected thumb of the segmented control and neutral ("全部") chips.
     static let thumb = rgba(light: (255, 255, 255, 1), dark: (238, 240, 243, 0.16))
     /// Floating bars (tab bar, sticky filter, play bar) under the blur.
-    static let bar = rgba(light: (255, 255, 255, 0.80), dark: (24, 27, 33, 0.72))
+    static let bar = rgba(light: (255, 255, 255, 0.86), dark: (24, 27, 33, 0.88))
     static let sheet = rgba(light: (255, 255, 255, 1), dark: (28, 31, 37, 1))
     static let rail = rgba(light: (18, 20, 24, 0.035), dark: (238, 240, 243, 0.035))
     static let gold = rgba(light: (219, 154, 0, 1), dark: (255, 199, 64, 1))

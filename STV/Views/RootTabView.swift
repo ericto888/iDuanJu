@@ -12,13 +12,57 @@ extension EnvironmentValues {
 
 }
 
+/// 首页 chrome 显隐：内容上滑（offset 增大）收起顶部/底部栏，下滑或回到顶部恢复。
+/// 用真实滚动偏移而不是手势方向判断，横滑翻来源、回弹、切页都不会误触发。
+@MainActor
+final class HomeChrome: ObservableObject {
+    @Published private(set) var hidden = false
+    private var lastY: CGFloat?
+    private var travel: CGFloat = 0
+    private var direction: CGFloat = 0
+    /// 收起/展开会改变页面顶部 inset，滚动偏移随之跳变；这段时间内的报告只记录不判定。
+    private var resumeAt: TimeInterval = 0
+
+    func report(y: CGFloat) {
+        guard Date().timeIntervalSinceReferenceDate >= resumeAt else { lastY = y; return }
+        guard let previous = lastY else { lastY = y; return }
+        let dy = y - previous
+        lastY = y
+        // 切页 / scrollTo 造成的跳变不是用户滚动。
+        if abs(dy) > 140 { travel = 0; direction = 0; return }
+        guard abs(dy) >= 0.5 else { return }
+        let sign: CGFloat = dy > 0 ? 1 : -1
+        if sign != direction { travel = 0; direction = sign }
+        travel += dy
+        if hidden {
+            if travel <= -16 || y <= 4 { set(false) }
+        } else if travel >= 28 && y > 56 {
+            set(true)
+        }
+    }
+
+    func reset() {
+        lastY = nil
+        travel = 0
+        direction = 0
+        resumeAt = 0
+        set(false)
+    }
+
+    private func set(_ value: Bool) {
+        travel = 0
+        guard hidden != value else { return }
+        resumeAt = Date().timeIntervalSinceReferenceDate + 0.45
+        withAnimation(DS.select) { hidden = value }
+    }
+}
+
 /// 五个可见根 Tab（搜索保留独立导航栈） + 窄屏底部悬浮玻璃胶囊 / 平板宽屏左侧悬浮玻璃导航轨（系统 TabBar 隐藏）。
 /// 导航栏只在根页面显示；进入详情 / 播放器等二级页面时隐藏。
 struct RootTabView: View {
     @State private var tab = Int(ProcessInfo.processInfo.environment["STV_TAB"] ?? "") ?? 0
     @State private var paths = [NavigationPath(), NavigationPath(), NavigationPath(), NavigationPath(), NavigationPath()]
-    @State private var tabBarHidden = false
-    @State private var restoreTask: Task<Void, Never>?
+    @StateObject private var chrome = HomeChrome()
     @AppStorage("stv.home.showFootballLive") private var showFootballLive = true
 
     static let allItems: [(Int, String, String)] = [
@@ -30,11 +74,12 @@ struct RootTabView: View {
     ]
     var body: some View {
         GeometryReader { geo in
-            let metrics = LayoutMetrics(width: geo.size.width, height: geo.size.height)
+            let metrics = LayoutMetrics(width: geo.size.width, height: geo.size.height,
+                                        safeTop: geo.safeAreaInsets.top, safeBottom: geo.safeAreaInsets.bottom)
             let showFootballLiveTab = showFootballLive
             let navItems = Self.allItems.filter { $0.0 != 4 || showFootballLiveTab }
             let showNav = paths[tab].isEmpty
-            let showBottomBar = showNav && !metrics.useRail && !tabBarHidden
+            let showBottomBar = showNav && !metrics.useRail && !chrome.hidden
             HStack(spacing: 0) {
                 // The spring belongs to the bars alone: attached to the whole tree (as it was) every push and pop animated
                 // the layout of all five navigation stacks.
@@ -57,33 +102,8 @@ struct RootTabView: View {
                     Stack(path: $paths[4]) { FootballLiveModuleView() }.tag(4)
                 }
                 .tint(STVTheme.accent)
-                .environment(\.homeScrollChromeHidden, tabBarHidden)
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 8)
-                        .onChanged { value in
-                            guard showNav && !metrics.useRail else { return }
-                            let dy = value.translation.height
-                            let dx = value.translation.width
-                            guard abs(dy) > abs(dx) * 1.2 else { return }
-                            if dy < -14 {
-                                restoreTask?.cancel()
-                                if !tabBarHidden { tabBarHidden = true }
-                            } else if dy > 14 {
-                                restoreTask?.cancel()
-                                if tabBarHidden { tabBarHidden = false }
-                            }
-                        }
-                        .onEnded { _ in
-                            // 上滑后等手势结束，停顿片刻自动恢复悬浮导航栏；下滑仍立即显示。
-                            guard tabBarHidden else { return }
-                            restoreTask?.cancel()
-                            restoreTask = Task { @MainActor in
-                                try? await Task.sleep(nanoseconds: 450_000_000)
-                                guard !Task.isCancelled else { return }
-                                tabBarHidden = false
-                            }
-                        }
-                )
+                .environment(\.homeScrollChromeHidden, chrome.hidden)
+                .environmentObject(chrome)
                 .overlay(alignment: .bottom) {
                     Group {
                         if showBottomBar {
@@ -96,8 +116,7 @@ struct RootTabView: View {
                     .animation(DS.select, value: showBottomBar)
                 }
                 .compatOnChange(of: tab) { _ in
-                    restoreTask?.cancel()
-                    tabBarHidden = false
+                    chrome.reset()
                 }
                 .compatOnChange(of: showFootballLiveTab) { enabled in
                     if !enabled && tab == 4 {
@@ -106,8 +125,7 @@ struct RootTabView: View {
                 }
                 .compatOnChange(of: showNav) { visible in
                     if !visible {
-                        restoreTask?.cancel()
-                        tabBarHidden = false
+                        chrome.reset()
                     }
                 }
             }

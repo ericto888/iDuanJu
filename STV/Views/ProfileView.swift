@@ -13,8 +13,16 @@ struct ProfileView: View {
     @AppStorage("stv.home.showNovel") private var showNovelSource = true
     @AppStorage("stv.home.showManga") private var showMangaSource = true
     @AppStorage("stv.home.showFootballLive") private var showFootballLive = true
+    @AppStorage(AppAppearance.storageKey) private var appearanceRaw = AppAppearance.system.rawValue
 
     @ObservedObject private var webdav = WebDAVSync.shared
+
+    private var appearance: Binding<AppAppearance> {
+        Binding(
+            get: { AppAppearance(rawValue: appearanceRaw) ?? .system },
+            set: { appearanceRaw = $0.rawValue }
+        )
+    }
 
     var body: some View {
         ScrollView {
@@ -24,6 +32,11 @@ struct ProfileView: View {
                 HongguoAccountCard(message: $message, login: $showHongguoLogin)
                 ProfileLibrary()
                 ProfileLinks(refreshTick: refreshTick)
+                DSSection("外观与主题", footer: "跟随系统随 iOS 深浅色切换；深色为纯黑底与扁平导航，首页上滑会收起顶部和底部栏。", separatorInset: 58) {
+                    DSPicker("外观", options: AppAppearance.allCases, selection: appearance, style: .segmented) { $0.label }
+                        .padding(.horizontal, 16).padding(.vertical, 12)
+                        .accessibilityIdentifier("settings.appearance")
+                }
                 DSSection("播放设置", footer: "横屏全屏时可隐藏播控收起后的底部细进度条；关闭跳过片头后，播放器不再显示跳过片头按钮。", separatorInset: 58) {
                     DSToggleRow("隐藏横屏底部进度条", isOn: $hideLandscapeProgress, icon: "rectangle.bottomthird.inset.filled")
                     DSToggleRow("启用跳过片头", isOn: $skipIntroEnabled, icon: "forward.end")
