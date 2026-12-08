@@ -173,6 +173,159 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
     return '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
   }
 
+  Future<Map<String, dynamic>> _fetchMatchChannels(Map<String, dynamic> match) async {
+    final core = widget.ctrl.core;
+    if (core == null) throw StateError('赛事服务尚未初始化');
+    final kickoff = (match['kickoffAt'] ?? '').toString();
+    final home = (match['homeTeam'] as Map?) ?? const {};
+    final away = (match['awayTeam'] as Map?) ?? const {};
+    final competition = (match['competition'] as Map?) ?? const {};
+    final rawDate = kickoff.length >= 10 ? kickoff.substring(0, 10) : _dateKey;
+    final rawTime = kickoff.length >= 16 ? kickoff.substring(11, 16) : '';
+    final state = (match['state'] ?? '').toString();
+    final espnMatch = <String, dynamic>{
+      'home': {'name': home['name'] ?? ''},
+      'away': {'name': away['name'] ?? ''},
+      'date': rawDate,
+      'kickoff': rawTime,
+      'league': competition['name'] ?? '',
+      'leagueSlug': match['leagueSlug'] ?? '',
+      'status': const ['live', 'halftime', 'extraTime', 'penalties'].contains(state)
+          ? 'live'
+          : state == 'finished' ? 'finished' : 'upcoming',
+      'homeScore': match['homeScore'],
+      'awayScore': match['awayScore'],
+    };
+
+    final indexResult = await core.invoke('football.plugin_matches', {'date': rawDate});
+    final sourceMatches = indexResult is Map ? (indexResult['matches'] as List? ?? const []) : const [];
+    final matched = await core.invoke('football.match_event', {
+      'espnMatch': espnMatch,
+      'matches': sourceMatches,
+    });
+    if (matched is! Map || matched['matched'] != true || (matched['eventId'] ?? '').toString().isEmpty) {
+      final message = matched is Map ? (matched['message'] ?? '暂无匹配的直播赛事') : '暂无匹配的直播赛事';
+      throw StateError(message.toString());
+    }
+    final eventId = matched['eventId'].toString();
+    final channelResult = await core.invoke('football.channels', {
+      'eventId': eventId,
+      'espnMatch': espnMatch,
+    });
+    final lines = channelResult is Map ? (channelResult['lines'] as List? ?? const []) : const [];
+    return {
+      'eventId': eventId,
+      'espnMatch': espnMatch,
+      'lines': lines,
+      'message': channelResult is Map ? channelResult['message'] : null,
+    };
+  }
+
+  Future<void> _playFootballChannel(
+    String eventId,
+    Map<String, dynamic> espnMatch,
+    Map line,
+    Map channel,
+  ) async {
+    final result = await widget.ctrl.core!.invoke('football.resolve', {
+      'eventId': eventId,
+      'lineId': line['id'],
+      'channelId': channel['id'],
+    });
+    final streams = result is Map ? (result['streams'] as List? ?? const []) : const [];
+    if (streams.isEmpty || streams.first is! Map) {
+      widget.ctrl.showToast('直播线路解析失败');
+      return;
+    }
+    final stream = streams.first as Map;
+    final url = (stream['url'] ?? '').toString();
+    final headers = <String, String>{};
+    if (stream['headers'] is Map) {
+      (stream['headers'] as Map).forEach((key, value) {
+        headers[key.toString()] = value.toString();
+      });
+    }
+    final home = (espnMatch['home'] as Map?)?['name'] ?? '';
+    final away = (espnMatch['away'] as Map?)?['name'] ?? '';
+    await widget.ctrl.playFootballStream(
+      title: '$home vs $away · ${line['name'] ?? '赛事直播'}',
+      url: url,
+      headers: headers,
+    );
+  }
+
+  Future<void> _openMatch(Map<String, dynamic> match) async {
+    final future = _fetchMatchChannels(match);
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        final c = dialogContext.idj;
+        final home = (match['homeTeam'] as Map?) ?? const {};
+        final away = (match['awayTeam'] as Map?) ?? const {};
+        return AlertDialog(
+          backgroundColor: c.surface,
+          title: Text('${home['chineseName'] ?? home['name'] ?? '主队'}  vs  ${away['chineseName'] ?? away['name'] ?? '客队'}',
+              style: TextStyle(color: c.text, fontSize: 17, fontWeight: FontWeight.w700)),
+          content: SizedBox(
+            width: 520,
+            child: FutureBuilder<Map<String, dynamic>>(
+              future: future,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const SizedBox(height: 120, child: Center(child: CircularProgressIndicator()));
+                }
+                if (snapshot.hasError) {
+                  return SizedBox(height: 100, child: Center(child: Text(snapshot.error.toString(), style: TextStyle(color: c.secondary))));
+                }
+                final data = snapshot.data ?? const {};
+                final lines = (data['lines'] as List? ?? const []);
+                if (lines.isEmpty) {
+                  return SizedBox(height: 100, child: Center(child: Text((data['message'] ?? '暂无直播线路可用').toString(), style: TextStyle(color: c.secondary))));
+                }
+                return SizedBox(
+                  height: 340,
+                  child: ListView(
+                    children: [
+                      for (final rawLine in lines)
+                        if (rawLine is Map) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8, bottom: 4),
+                            child: Text((rawLine['name'] ?? '直播线路').toString(), style: TextStyle(color: c.accent, fontWeight: FontWeight.w700)),
+                          ),
+                          for (final rawChannel in (rawLine['channels'] as List? ?? const []))
+                            if (rawChannel is Map)
+                              ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                title: Text((rawChannel['name'] ?? '线路').toString(), style: TextStyle(color: c.text)),
+                                trailing: Icon(Icons.play_circle_outline_rounded, color: c.accent),
+                                onTap: () async {
+                                  Navigator.of(dialogContext).pop();
+                                  try {
+                                    await _playFootballChannel(
+                                      (data['eventId'] ?? '').toString(),
+                                      Map<String, dynamic>.from(data['espnMatch'] as Map),
+                                      rawLine,
+                                      rawChannel,
+                                    );
+                                  } catch (e) {
+                                    widget.ctrl.showToast('线路解析失败：$e');
+                                  }
+                                },
+                              ),
+                        ],
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('关闭'))],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.idj;
@@ -257,7 +410,10 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
                       final homeScore = m['homeScore']?.toString() ?? '–';
                       final awayScore = m['awayScore']?.toString() ?? '–';
                       final shootout = m['homeShootoutScore'] != null && m['awayShootoutScore'] != null;
-                      return Container(
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () => _openMatch(m),
+                        child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
                         decoration: BoxDecoration(
                           color: c.surface,
@@ -295,6 +451,7 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
                                 style: TextStyle(color: c.text, fontSize: 14, fontWeight: FontWeight.w600))),
                           ],
                         ),
+                      ),
                       );
                     },
                   ),
