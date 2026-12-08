@@ -106,13 +106,14 @@ impl CoreEngine {
                         .await
                         .ok()
                         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-                    if cached.is_some() {
+                    let stale = cached.is_some();
+                    if stale {
                         successful += 1;
                     }
                     items.push(json!({
                         "leagueSlug": slug,
                         "data": cached,
-                        "stale": cached.is_some(),
+                        "stale": stale,
                         "error": error
                     }));
                 }
