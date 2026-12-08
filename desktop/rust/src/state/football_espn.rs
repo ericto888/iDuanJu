@@ -572,7 +572,7 @@ impl CoreEngine {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_date, normalize_match_state, normalize_scoreboard, valid_event_id, valid_league_slug};
+    use super::{normalize_date, normalize_detail, normalize_match_state, normalize_scoreboard, valid_event_id, valid_league_slug};
     use serde_json::json;
 
     #[test]
