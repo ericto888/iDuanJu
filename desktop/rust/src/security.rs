@@ -303,7 +303,7 @@ pub fn validate_manifest(m: &PluginManifest, files: &HashMap<String, String>) ->
     } else {
         // Every other type must declare the exports its UI entry point needs (SPEC_ZH §3 / §6.6).
         for cap in m.kind.required_capabilities() {
-            if !m.capabilities.iter().any(|c| c == cap) {
+            if !m.capabilities.iter().any(|c| c.as_str() == *cap) {
                 errs.push(format!("type={} 必须实现 {}", m.kind.label(), cap));
             }
         }
