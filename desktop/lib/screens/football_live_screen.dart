@@ -24,6 +24,7 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
     ('usa.1', '美职联'),
   ];
 
+  List<(String, String)> _leagueOptions = _leagues;
   DateTime _date = DateTime.now();
   final Set<String> _selected = {'eng.1', 'esp.1', 'ger.1', 'ita.1', 'fra.1', 'uefa.champions', 'fifa.world'};
   List<Map<String, dynamic>> _matches = [];
@@ -34,11 +35,41 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await _loadLeagueCatalog();
+      await _load();
+    });
   }
 
   String get _dateKey =>
       '${_date.year.toString().padLeft(4, '0')}${_date.month.toString().padLeft(2, '0')}${_date.day.toString().padLeft(2, '0')}';
+
+  Future<void> _loadLeagueCatalog() async {
+    final core = widget.ctrl.core;
+    if (core == null) return;
+    try {
+      final result = await core.invoke('football.league_catalog');
+      if (result is Map) {
+        final rows = (result['leagues'] as List? ?? const [])
+            .whereType<Map>()
+            .map((row) => (
+                  (row['slug'] ?? '').toString(),
+                  (row['name'] ?? row['slug'] ?? '').toString(),
+                ))
+            .where((row) => row.$1.isNotEmpty && row.$2.isNotEmpty)
+            .toList();
+        if (rows.isNotEmpty && mounted) {
+          setState(() {
+            _leagueOptions = rows;
+            _selected.removeWhere((slug) => !rows.any((row) => row.$1 == slug));
+            if (_selected.isEmpty) _selected.add(rows.first.$1);
+          });
+        }
+      }
+    } catch (_) {
+      // The ESPN feed remains available when the optional live plugin is absent.
+    }
+  }
 
   Future<void> _load({bool force = false}) async {
     if (_selected.isEmpty || widget.ctrl.core == null) return;
@@ -178,7 +209,7 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
                 spacing: 8,
                 runSpacing: 6,
                 children: [
-                  for (final league in _leagues)
+                  for (final league in _leagueOptions)
                     FilterChip(
                       label: Text(league.$2),
                       selected: _selected.contains(league.$1),
