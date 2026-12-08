@@ -59,6 +59,43 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
           if (row is Map) matches.add(Map<String, dynamic>.from(row));
         }
       }
+      // Team names are localized only through the installed football plugin's
+      // confirmed local map; ESPN IDs and original names remain untouched.
+      try {
+        final teamInputs = <Map<String, dynamic>>[];
+        for (final match in matches) {
+          for (final side in ['homeTeam', 'awayTeam']) {
+            final team = match[side];
+            if (team is Map && team['id'] != null && team['name'] != null) {
+              teamInputs.add({
+                'id': team['id'],
+                'name': team['name'],
+                'shortName': team['shortName'],
+                'abbreviation': team['abbreviation'],
+              });
+            }
+          }
+        }
+        final localized = await widget.ctrl.core!.invoke('football.localize_teams', {'teams': teamInputs});
+        final mapped = <String, String>{};
+        if (localized is Map) {
+          for (final item in (localized['teams'] as List? ?? const [])) {
+            if (item is Map && item['confirmed'] == true && item['id'] != null && item['chineseName'] != null) {
+              mapped[item['id'].toString()] = item['chineseName'].toString();
+            }
+          }
+        }
+        for (final match in matches) {
+          for (final side in ['homeTeam', 'awayTeam']) {
+            final team = match[side];
+            if (team is Map && mapped.containsKey(team['id']?.toString())) {
+              team['chineseName'] = mapped[team['id'].toString()];
+            }
+          }
+        }
+      } catch (_) {
+        // Missing/disabled plugin must not prevent ESPN scoreboard display.
+      }
       matches.sort((a, b) {
         final stateRank = (String s) => const ['live', 'halftime', 'extraTime', 'penalties'].contains(s) ? 0 : (s == 'scheduled' ? 1 : 2);
         final rank = stateRank((a['state'] ?? '').toString()).compareTo(stateRank((b['state'] ?? '').toString()));
@@ -212,7 +249,7 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
                                 ],
                               ),
                             ),
-                            Expanded(child: Text((home['name'] ?? '主队').toString(), textAlign: TextAlign.end,
+                            Expanded(child: Text((home['chineseName'] ?? home['name'] ?? '主队').toString(), textAlign: TextAlign.end,
                                 maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: c.text, fontSize: 14, fontWeight: FontWeight.w600))),
                             const SizedBox(width: 16),
                             Column(
@@ -223,7 +260,7 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
                               ],
                             ),
                             const SizedBox(width: 16),
-                            Expanded(child: Text((away['name'] ?? '客队').toString(), maxLines: 1, overflow: TextOverflow.ellipsis,
+                            Expanded(child: Text((away['chineseName'] ?? away['name'] ?? '客队').toString(), maxLines: 1, overflow: TextOverflow.ellipsis,
                                 style: TextStyle(color: c.text, fontSize: 14, fontWeight: FontWeight.w650))),
                           ],
                         ),
