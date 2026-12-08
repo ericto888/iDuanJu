@@ -254,14 +254,14 @@ class _FootballLiveScreenState extends State<FootballLiveScreen> {
                             const SizedBox(width: 16),
                             Column(
                               children: [
-                                Text('$homeScore  :  $awayScore', style: TextStyle(color: c.text, fontSize: 18, fontWeight: FontWeight.w800, fontFeatures: const [])),
+                                Text('$homeScore  :  $awayScore', style: TextStyle(color: c.text, fontSize: 18, fontWeight: FontWeight.w800)),
                                 if (shootout)
                                   Text('点球 ${m['homeShootoutScore']}:${m['awayShootoutScore']}', style: TextStyle(color: c.secondary, fontSize: 10)),
                               ],
                             ),
                             const SizedBox(width: 16),
                             Expanded(child: Text((away['chineseName'] ?? away['name'] ?? '客队').toString(), maxLines: 1, overflow: TextOverflow.ellipsis,
-                                style: TextStyle(color: c.text, fontSize: 14, fontWeight: FontWeight.w650))),
+                                style: TextStyle(color: c.text, fontSize: 14, fontWeight: FontWeight.w600))),
                           ],
                         ),
                       );
