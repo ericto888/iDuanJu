@@ -74,3 +74,75 @@ impl CoreEngine {
         self.football_plugin_call("getStatus", json!({})).await
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn football_rpc_uses_the_existing_idj1_sandbox() {
+        let temp = std::env::temp_dir().join(format!(
+            "idj_football_rpc_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let engine = CoreEngine::init(temp.clone()).expect("initialize desktop core");
+        let archive = json!({
+            "manifest": {
+                "schema": 1,
+                "id": FOOTBALL_PLUGIN_ID,
+                "name": "赛事测试插件",
+                "version": "1.0.0",
+                "author": { "name": "QA" },
+                "type": "live",
+                "minAppVersion": "1.0",
+                "entry": "main.js",
+                "permissions": { "http": ["example.com"] },
+                "capabilities": [
+                    "getMatches", "matchEvent", "getChannels", "resolve", "getStatus",
+                    "getLeagueCatalog", "localizeTeams"
+                ]
+            },
+            "files": {
+                "main.js": r#"
+                    export default {
+                      async getStatus({ protocol }) { return { ready: protocol === 1 }; },
+                      async getMatches({ protocol, date }) { return { protocol, date, matches: [] }; },
+                      matchEvent({ protocol }) { return { protocol, matched: true }; },
+                      async getChannels({ protocol }) { return { protocol, channels: [] }; },
+                      async resolve({ protocol }) { return { protocol, streams: [] }; },
+                      getLeagueCatalog({ protocol }) { return { protocol, leagues: [] }; },
+                      localizeTeams({ protocol, teams }) { return { protocol, teams: teams || [] }; }
+                    };
+                "#
+            }
+        });
+
+        let installed = engine.invoke(
+            "plugin.install_text",
+            json!({ "text": archive.to_string() })
+        );
+        assert!(installed.ok, "football plugin install failed: {:?}", installed.error);
+
+        let status = engine.invoke("football.plugin_status", json!({}));
+        assert!(status.ok, "football status RPC failed: {:?}", status.error);
+        assert_eq!(status.data.unwrap()["ready"], true);
+
+        let matches = engine.invoke(
+            "football.plugin_matches",
+            json!({ "date": "2026-12-08" })
+        );
+        assert!(matches.ok, "football matches RPC failed: {:?}", matches.error);
+        let data = matches.data.unwrap();
+        assert_eq!(data["protocol"], 1);
+        assert_eq!(data["date"], "2026-12-08");
+        assert_eq!(data["matches"].as_array().unwrap().len(), 0);
+
+        let event = engine.invoke("football.match_event", json!({}));
+        assert!(event.ok, "football event RPC failed: {:?}", event.error);
+        assert_eq!(event.data.unwrap()["matched"], true);
+
+        let _ = std::fs::remove_dir_all(temp);
+    }
+}
