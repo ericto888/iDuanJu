@@ -23,6 +23,7 @@ use std::sync::Arc;
 use url::Url;
 
 mod accounts;
+mod football;
 mod helpers;
 mod media;
 mod music;
@@ -1186,6 +1187,15 @@ impl CoreEngine {
                 self.push_log("sync", "OK", "WebDAV 三方合并同步完成");
                 Ok(json!({ "syncedAtMs": now, "pulled": pulled }))
             }
+            // -------- Football live plugin bridge (Desktop-only) --------
+            "football.plugin_status" => self.football_plugin_status().await,
+            "football.plugin_matches" => self.football_plugin_call("getMatches", p).await,
+            "football.match_event" => self.football_plugin_call("matchEvent", p).await,
+            "football.channels" => self.football_plugin_call("getChannels", p).await,
+            "football.resolve" => self.football_plugin_call("resolve", p).await,
+            "football.league_catalog" => self.football_plugin_call("getLeagueCatalog", p).await,
+            "football.localize_teams" => self.football_plugin_call("localizeTeams", p).await,
+
             _ => Err(("E_UNSUPPORTED".into(), format!("未知接口：{}", method))),
         }
     }
