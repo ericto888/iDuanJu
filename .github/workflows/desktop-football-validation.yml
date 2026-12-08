@@ -1,0 +1,43 @@
+name: desktop football validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop-football:
+    name: Windows Rust and Flutter validation
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/desktop-football-live
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/rust
+
+      - name: Run Desktop Rust tests
+        working-directory: desktop/rust
+        run: cargo test --locked
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Resolve Flutter packages
+        working-directory: desktop
+        run: flutter pub get
+
+      - name: Analyze Desktop Flutter code
+        working-directory: desktop
+        run: flutter analyze
