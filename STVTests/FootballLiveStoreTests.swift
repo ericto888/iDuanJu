@@ -940,4 +940,145 @@ final class FootballLivePluginSeriesBridgeTests: XCTestCase {
         XCTAssertTrue(awayEvent.isShootoutAttempt)
         XCTAssertEqual(awayEvent.shootoutScored, false)
     }
+
+    @MainActor
+    func testFirstVisibleActivationReconcilesTodayCachedStatus() async throws {
+        actor Counter {
+            private(set) var value = 0
+            func increment() { value += 1 }
+        }
+        struct Stub: FootballLiveScoreboardProviding {
+            let counter: Counter
+            let result: [FootballLiveMatch]
+            func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] {
+                await counter.increment()
+                return result
+            }
+        }
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now = Date()
+        let today = FootballLiveStore.localQueryDate(containing: now)
+
+        var cached = makeMatch("first-visible-fixture", state: .scheduled)
+        cached.leagueSlug = "eng.1"
+        // 开球已超过 4 小时：普通单场刷新与开球纠偏都不会再覆盖它。
+        cached.kickoffAt = now.addingTimeInterval(-6 * 3600)
+        cached.receivedAt = now.addingTimeInterval(-60)
+        var finished = cached
+        finished.state = .finished
+        finished.homeScore = 2
+        finished.awayScore = 0
+        finished.rawStatus = "Full Time"
+        finished.receivedAt = now
+
+        let cache = FootballLiveCache(directory: directory)
+        let cacheKey = FootballLiveStore.makeCacheKey(slugs: ["eng.1"], date: today)
+        await cache.write(matches: [cached], providerID: "espn", cacheKey: cacheKey, ttl: 7 * 24 * 60 * 60)
+
+        let counter = Counter()
+        let store = FootballLiveStore(
+            service: ESPNFootballService(provider: Stub(counter: counter, result: [finished])),
+            cache: cache
+        )
+        let scheduler = FootballLiveScheduler(store: store)
+        scheduler.configure(leagueSlugs: ["eng.1"], date: today)
+        // 冷启动/首次可见：没有经历后台→前台切换，也应校准当天缓存状态。
+        scheduler.setVisible(true)
+
+        for _ in 0..<100 {
+            if store.matches.first?.state == .finished { break }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let requestCount = await counter.value
+
+        XCTAssertEqual(store.matches.first?.state, .finished)
+        XCTAssertEqual(requestCount, 1, "首次可见激活应触发一次批量状态校准")
+        scheduler.stop()
+    }
+
+    @MainActor
+    func testStatusReconciliationAdoptsFreshShootoutEventsFromBatch() async throws {
+        actor Counter {
+            private(set) var value = 0
+            func increment() { value += 1 }
+        }
+        struct Stub: FootballLiveScoreboardProviding {
+            let counter: Counter
+            let result: [FootballLiveMatch]
+            func fetchScoreboard(leagueSlug: String, date: Date?) async throws -> [FootballLiveMatch] {
+                await counter.increment()
+                return result
+            }
+        }
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now = Date()
+        let today = FootballLiveStore.localQueryDate(containing: now)
+
+        var cached = makeMatch("shootout-fixture", state: .scheduled)
+        cached.leagueSlug = "eng.1"
+        cached.kickoffAt = now.addingTimeInterval(-2 * 3600)
+        cached.receivedAt = now.addingTimeInterval(-60)
+
+        var finished = cached
+        finished.state = .finished
+        finished.homeScore = 1
+        finished.awayScore = 1
+        finished.rawStatus = "Full Time"
+        finished.receivedAt = now
+        finished.events = [
+            FootballLiveEvent(
+                id: "home-kick", kind: .penalty, description: "Penalty scored",
+                elapsedSeconds: nil, displayClock: nil, teamID: "home", playerNames: ["Home Player"],
+                isPenalty: true, isOwnGoal: false, periodNumber: 5,
+                isShootoutAttempt: true, shootoutScored: true, shootoutRound: 1
+            ),
+            FootballLiveEvent(
+                id: "away-kick", kind: .penalty, description: "Penalty saved",
+                elapsedSeconds: nil, displayClock: nil, teamID: "away", playerNames: ["Away Player"],
+                isPenalty: true, isOwnGoal: false, periodNumber: 5,
+                isShootoutAttempt: true, shootoutScored: false, shootoutRound: 1
+            )
+        ]
+
+        let cache = FootballLiveCache(directory: directory)
+        let cacheKey = FootballLiveStore.makeCacheKey(slugs: ["eng.1"], date: today)
+        await cache.write(matches: [cached], providerID: "espn", cacheKey: cacheKey, ttl: 7 * 24 * 60 * 60)
+
+        let counter = Counter()
+        let store = FootballLiveStore(
+            service: ESPNFootballService(provider: Stub(counter: counter, result: [finished])),
+            cache: cache
+        )
+        await store.load(leagueSlugs: ["eng.1"], date: today)
+        XCTAssertEqual(store.matches.first?.state, .scheduled)
+        XCTAssertTrue(store.matches.first?.events.isEmpty ?? false)
+
+        let reconciled = await store.refreshCachedMatchStatuses(leagueSlugs: ["eng.1"], date: today)
+        let snapshot = store.matches
+        let requestCount = await counter.value
+
+        XCTAssertTrue(reconciled)
+        XCTAssertEqual(snapshot.first?.state, .finished)
+        XCTAssertEqual(snapshot.first?.events.count, 2, "状态校准应采纳批量返回的新事件")
+        XCTAssertEqual(snapshot.first?.shootoutScore?.displayText, "1:0")
+        XCTAssertEqual(requestCount, 1)
+        await store.cancelPendingRefresh()
+    }
+
+    func testLegacyEventJSONWithoutShootoutKeysStillDecodes() throws {
+        let legacy = """
+        {"id":"legacy-penalty","kind":"penalty","description":"Penalty scored","playerNames":["Player"],"isPenalty":true,"isOwnGoal":false}
+        """
+        let event = try JSONDecoder().decode(FootballLiveEvent.self, from: Data(legacy.utf8))
+        XCTAssertEqual(event.id, "legacy-penalty")
+        XCTAssertEqual(event.kind, .penalty)
+        XCTAssertNil(event.periodNumber)
+        XCTAssertFalse(event.isShootoutAttempt)
+        XCTAssertNil(event.shootoutScored)
+        XCTAssertNil(event.shootoutRound)
+    }
 }

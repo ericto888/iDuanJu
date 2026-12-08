@@ -78,6 +78,32 @@ struct FootballLiveEvent: Codable, Hashable, Identifiable, Sendable {
     var shootoutScored: Bool? = nil
     /// Per-team kick number, used as the shootout round label.
     var shootoutRound: Int? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, description, elapsedSeconds, displayClock, teamID, playerNames
+        case isPenalty, isOwnGoal, periodNumber, isShootoutAttempt, shootoutScored, shootoutRound
+    }
+}
+
+extension FootballLiveEvent {
+    /// 旧版缓存的事件没有 isShootoutAttempt 等新增键；非可选字段缺键会让整个快照解码失败，
+    /// 这里对新增字段使用宽松解码，保证 7 天赛程缓存升级后仍可复用。
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        kind = try container.decode(FootballLiveEventKind.self, forKey: .kind)
+        description = try container.decodeIfPresent(String.self, forKey: .description)
+        elapsedSeconds = try container.decodeIfPresent(Int.self, forKey: .elapsedSeconds)
+        displayClock = try container.decodeIfPresent(String.self, forKey: .displayClock)
+        teamID = try container.decodeIfPresent(String.self, forKey: .teamID)
+        playerNames = try container.decode([String].self, forKey: .playerNames)
+        isPenalty = try container.decode(Bool.self, forKey: .isPenalty)
+        isOwnGoal = try container.decode(Bool.self, forKey: .isOwnGoal)
+        periodNumber = try container.decodeIfPresent(Int.self, forKey: .periodNumber)
+        isShootoutAttempt = try container.decodeIfPresent(Bool.self, forKey: .isShootoutAttempt) ?? false
+        shootoutScored = try container.decodeIfPresent(Bool.self, forKey: .shootoutScored)
+        shootoutRound = try container.decodeIfPresent(Int.self, forKey: .shootoutRound)
+    }
 }
 
 struct FootballLiveShootoutScore: Hashable, Sendable {

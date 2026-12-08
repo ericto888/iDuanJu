@@ -438,10 +438,12 @@ final class FootballLiveStore: ObservableObject {
                 ) else { continue }
 
                 // 后台状态校准与完整 scoreboard load 共用同一套动态字段及完赛时间合并规则。
-                // mergingScoreboardUpdate 只合并 scoreboard 字段，current 的球队/联赛/事件/统计等内容保留。
+                // mergingScoreboardUpdate 只合并 scoreboard 字段，current 的球队/联赛/统计等内容保留。
                 var scoreboardMerged = current.mergingScoreboardUpdate(incoming)
                 // Status-only reconciliation must never replace cached identity, localized teams,
-                // competition labels, venue, events, or statistics with partial scoreboard payloads.
+                // competition labels, venue, or statistics with partial scoreboard payloads.
+                // Events are dynamic (goals/cards/shootout kicks) and mergingScoreboardUpdate only
+                // adopts them when the batch actually returned a non-empty event list.
                 scoreboardMerged.id = current.id
                 scoreboardMerged.providerID = current.providerID
                 scoreboardMerged.providerEventID = current.providerEventID
@@ -450,7 +452,6 @@ final class FootballLiveStore: ObservableObject {
                 scoreboardMerged.competitionDisplayName = current.competitionDisplayName
                 scoreboardMerged.homeTeam = current.homeTeam
                 scoreboardMerged.awayTeam = current.awayTeam
-                scoreboardMerged.events = current.events
                 scoreboardMerged.homeStatistics = current.homeStatistics
                 scoreboardMerged.awayStatistics = current.awayStatistics
                 scoreboardMerged.venueName = current.venueName
