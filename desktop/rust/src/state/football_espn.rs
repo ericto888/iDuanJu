@@ -96,7 +96,7 @@ fn normalize_detail(event_id: &str, payload: &Value) -> Value {
         }
     }
 
-    let mut players = Vec::new();
+    let mut players: Vec<Value> = Vec::new();
     let mut player_indexes = std::collections::HashMap::<String, usize>::new();
     if let Some(groups) = payload.pointer("/boxscore/players").and_then(Value::as_array) {
         for group in groups {
