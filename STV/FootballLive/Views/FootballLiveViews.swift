@@ -3073,8 +3073,8 @@ struct FootballMatchDetailView: View {
                 }
             }
 
-            ForEach(Array(eventDetailLines(event).enumerated()), id: \.offset) { line in
-                Text(line)
+            ForEach(Array(eventDetailLines(event).enumerated()), id: \.offset) { item in
+                Text(item.element)
                     .font(.caption2)
                     .foregroundStyle(STVTheme.secondary)
                     .multilineTextAlignment(textAlignment)
@@ -3244,7 +3244,7 @@ struct FootballMatchDetailView: View {
             candidates.first { stat in
                 group.keys.contains(FootballTeamNameMap.normalize(stat)) ||
                 FootballStatNames.chinese(stat) == group.label
-            }?.name
+            }
         }
 
         return VStack(alignment: .leading, spacing: 12) {
