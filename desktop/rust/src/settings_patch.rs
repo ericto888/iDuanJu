@@ -29,8 +29,9 @@ mod tests {
             home_source_order: vec!["a".into()],
             ..Default::default()
         };
-        let next = apply_settings_patch(&current, &json!({ "darkMode": false })).unwrap();
+        let next = apply_settings_patch(&current, &json!({ "darkMode": false, "musicVolume": 0.4 })).unwrap();
         assert!(!next.dark_mode);
+        assert!((next.music_volume - 0.4).abs() < 1e-6);
         assert!(next.enable_tvbox, "未传的字段保持不变");
         assert_eq!(next.home_source_order, vec!["a".to_string()]);
     }
