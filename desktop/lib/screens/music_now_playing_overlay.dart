@@ -491,8 +491,8 @@ class _MusicNowPlayingBodyState extends State<MusicNowPlayingBody>
                           _MetaChip(
                             icon: Icons.album_outlined,
                             label: track.album,
-                            tooltip: '搜索专辑「${track.album}」',
-                            onTap: () => ctrl.jumpToMusicSearch(track.album),
+                            tooltip: '查看专辑「${track.album}」曲目列表',
+                            onTap: () => ctrl.openMusicAlbum(track),
                           ),
                         if (ctrl.currentAudioQuality.isNotEmpty)
                           _MetaChip(
@@ -634,7 +634,8 @@ class _MusicNowPlayingBodyState extends State<MusicNowPlayingBody>
                           ),
                           child: Slider(
                             value: ctrl.musicMuted ? 0.0 : ctrl.musicVolume,
-                            onChanged: ctrl.setMusicVolume,
+                            onChanged: (v) => ctrl.setMusicVolume(v),
+                            onChangeEnd: (v) => ctrl.setMusicVolume(v, persist: true),
                           ),
                         ),
                       ),
