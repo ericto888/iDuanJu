@@ -7,6 +7,8 @@ struct ProfileView: View {
     @State private var refreshTick = 0
     @State private var showUpdateMirror = false
     @State private var showReleaseList = false
+    @State private var showClearFootballCacheConfirmation = false
+    @State private var isClearingFootballCache = false
 
     @ObservedObject private var webdav = WebDAVSync.shared
     @ObservedObject private var theme = AppThemeStore.shared
@@ -89,6 +91,14 @@ struct ProfileView: View {
         .sheet(isPresented: $showReleaseList) {
             AppReleaseListSheet(updater: updater)
         }
+        .confirmationDialog("清空赛事缓存？", isPresented: $showClearFootballCacheConfirmation, titleVisibility: .visible) {
+            Button("清空赛事缓存", role: .destructive) {
+                Task { await clearFootballCache() }
+            }
+            Button("取消", role: .cancel) { }
+        } message: {
+            Text("仅删除赛事模块本地赛程、比分与比赛详情缓存，不影响 TVBox、播放缓存、封面缓存、观看历史或收藏。")
+        }
         .dsToast($message, icon: "checkmark.circle.fill", bottom: 16)
     }
 
@@ -169,6 +179,9 @@ struct ProfileView: View {
                 await Task.detached { try? FileManager.default.removeItem(at: EpisodePlaybackLoader.cacheDir) }.value
                 message = "播放缓存已清空"
             }
+            maintenance(isClearingFootballCache ? "正在清空赛事缓存…" : "清空赛事缓存", "sportscourt") {
+                showClearFootballCacheConfirmation = true
+            }
         }
     }
 
@@ -184,6 +197,14 @@ struct ProfileView: View {
 
     private func maintenance(_ t: String, _ icon: String, _ action: @escaping () async -> Void) -> some View {
         DSRow(t, icon: icon) { Task { await action() } }
+    }
+
+    private func clearFootballCache() async {
+        guard !isClearingFootballCache else { return }
+        isClearingFootballCache = true
+        defer { isClearingFootballCache = false }
+        await FootballLiveCache().removeAll()
+        message = "赛事缓存已清空"
     }
 
     private func exportBackup() async {
