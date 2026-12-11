@@ -23,6 +23,7 @@ import 'novel_screen.dart';
 import 'onboarding_overlay.dart';
 import 'player_screen.dart';
 import 'plugins_screen.dart';
+import 'telegram_screen.dart';
 import 'tvbox_comic_screens.dart';
 
 part 'shell/desktop_shell_chrome.dart';
@@ -237,6 +238,8 @@ class _DesktopShellState extends State<DesktopShell> {
               const SingleActivator(LogicalKeyboardKey.escape): () {
                 if (ctrl.pendingDomainAuth != null) {
                   ctrl.resolvePendingDomainAuth(null);
+                } else if (ctrl.hasOpenTelegramOverlay) {
+                  ctrl.closeTopTelegramOverlay();
                 } else if (ctrl.sourceManageOpen) {
                   ctrl.setSourceManageOpen(false);
                 } else if (ctrl.commandPaletteOpen) {
@@ -554,6 +557,17 @@ class _DesktopShellState extends State<DesktopShell> {
                                 onClose: ctrl.closeReleaseListModal,
                               ),
                             ),
+
+                          // Global Built-In Fullscreen Telegram Photo Viewer
+                          if (ctrl.tgImageViewerTarget != null)
+                            Positioned.fill(
+                              child: TgImageViewerOverlay(
+                                ctrl: ctrl,
+                                urls: ctrl.tgImageViewerTarget!.urls,
+                                initialIndex: ctrl.tgImageViewerTarget!.initialIndex,
+                                title: ctrl.tgImageViewerTarget!.title,
+                              ),
+                            ),
                         ],
                       );
                     },
@@ -585,6 +599,7 @@ class _DesktopShellState extends State<DesktopShell> {
     NavTab.comic,
     NavTab.novel,
     NavTab.music,
+    NavTab.telegram,
     NavTab.plugins,
   ];
 
@@ -595,6 +610,7 @@ class _DesktopShellState extends State<DesktopShell> {
     NavTab.comic => ComicScreen(ctrl: ctrl),
     NavTab.novel => NovelScreen(ctrl: ctrl),
     NavTab.music => MusicScreen(ctrl: ctrl),
+    NavTab.telegram => TelegramScreen(ctrl: ctrl),
     NavTab.plugins => PluginsScreen(ctrl: ctrl),
     NavTab.player => const SizedBox.shrink(),
   };
@@ -864,9 +880,7 @@ class _UpdateAvailableModal extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.idj;
-    final sizeMb = release.assetSize > 0
-        ? '${(release.assetSize / 1048576.0).toStringAsFixed(1)} MB'
-        : '';
+    final sizeMb = release.assetSize > 0 ? '${(release.assetSize / 1048576.0).toStringAsFixed(1)} MB' : '';
     final notes = release.notes.trim().isEmpty ? release.name : release.notes.trim();
     return ColoredBox(
       color: Colors.black.withValues(alpha: 0.56),
@@ -885,10 +899,7 @@ class _UpdateAvailableModal extends StatelessWidget {
                     Container(
                       width: 44,
                       height: 44,
-                      decoration: BoxDecoration(
-                        color: c.accent.withValues(alpha: 0.16),
-                        shape: BoxShape.circle,
-                      ),
+                      decoration: BoxDecoration(color: c.accent.withValues(alpha: 0.16), shape: BoxShape.circle),
                       child: Icon(Icons.system_update_alt_rounded, color: c.accent, size: 22),
                     ),
                     const SizedBox(width: 12),
@@ -926,10 +937,7 @@ class _UpdateAvailableModal extends StatelessWidget {
                       border: Border.all(color: c.hairline, width: 0.8),
                     ),
                     child: SingleChildScrollView(
-                      child: SelectableText(
-                        notes,
-                        style: TextStyle(color: c.text, fontSize: 13, height: 1.55),
-                      ),
+                      child: SelectableText(notes, style: TextStyle(color: c.text, fontSize: 13, height: 1.55)),
                     ),
                   ),
                 ),
@@ -966,10 +974,8 @@ class _UpdateAvailableModal extends StatelessWidget {
                       installing
                           ? '正在下载并校验安装包…'
                           : (Platform.isWindows && release.isInstaller)
-                              ? '立即下载并自动更新 (.exe)'
-                              : (Platform.isMacOS
-                                  ? '下载 macOS 安装包 (.dmg)'
-                                  : '下载 Windows 安装包 (.zip)'),
+                          ? '立即下载并自动更新 (.exe)'
+                          : (Platform.isMacOS ? '下载 macOS 安装包 (.dmg)' : '下载 Windows 安装包 (.zip)'),
                       style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                     ),
                   ),
@@ -1014,12 +1020,18 @@ class _UpdateAvailableModal extends StatelessWidget {
                   children: [
                     TextButton(
                       onPressed: installing ? null : onLater,
-                      child: Text('稍后提醒', style: TextStyle(color: c.secondary, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                      child: Text(
+                        '稍后提醒',
+                        style: TextStyle(color: c.secondary, fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
                     ),
                     Text('·', style: TextStyle(color: c.tertiary)),
                     TextButton(
                       onPressed: installing ? null : onIgnore,
-                      child: Text('忽略此版本', style: TextStyle(color: c.tertiary, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                      child: Text(
+                        '忽略此版本',
+                        style: TextStyle(color: c.tertiary, fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
                     ),
                   ],
                 ),
@@ -1039,6 +1051,7 @@ int _compareVersionStrings(String a, String b) {
     if (m == null) return const [0];
     return m.group(0)!.split('.').map((e) => int.tryParse(e) ?? 0).toList();
   }
+
   final va = parse(a);
   final vb = parse(b);
   final len = va.length > vb.length ? va.length : vb.length;
@@ -1137,127 +1150,123 @@ class _ReleaseListModal extends StatelessWidget {
                           ),
                         )
                       : error != null && releases.isEmpty
-                          ? Center(
+                      ? Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                error!,
+                                style: TextStyle(color: c.secondary, fontSize: 13),
+                                textAlign: TextAlign.center,
+                              ),
+                              const SizedBox(height: 12),
+                              FilledButton(onPressed: onRefresh, child: const Text('重试')),
+                            ],
+                          ),
+                        )
+                      : releases.isEmpty
+                      ? Center(
+                          child: Text('暂无可用的 $platformLabel 发布版本', style: TextStyle(color: c.secondary, fontSize: 13)),
+                        )
+                      : ListView.separated(
+                          itemCount: releases.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 10),
+                          itemBuilder: (context, idx) {
+                            final rel = releases[idx];
+                            final cmp = _compareVersionStrings(rel.version, currentVersion);
+                            final isCurrent = cmp == 0;
+                            final isOlder = cmp < 0;
+                            final isThisInstalling = installingTag == rel.tag;
+                            final sizeMb = rel.assetSize > 0
+                                ? '${(rel.assetSize / 1048576.0).toStringAsFixed(1)} MB'
+                                : '';
+                            final dateStr = rel.publishedAt.length >= 10 ? rel.publishedAt.substring(0, 10) : '';
+                            final actionLabel = isThisInstalling
+                                ? '下载安装中…'
+                                : (Platform.isWindows && rel.isInstaller)
+                                ? (isOlder ? '回退安装' : (isCurrent ? '重新安装' : '一键更新'))
+                                : (isOlder ? '下载旧版' : '下载');
+                            return Container(
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: c.bg.withValues(alpha: 0.65),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: isCurrent ? c.accent.withValues(alpha: 0.65) : c.hairline,
+                                  width: isCurrent ? 1.2 : 0.8,
+                                ),
+                              ),
                               child: Column(
-                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(error!, style: TextStyle(color: c.secondary, fontSize: 13), textAlign: TextAlign.center),
-                                  const SizedBox(height: 12),
-                                  FilledButton(
-                                    onPressed: onRefresh,
-                                    child: const Text('重试'),
+                                  Row(
+                                    children: [
+                                      Text(
+                                        'v${rel.version}',
+                                        style: TextStyle(color: c.text, fontSize: 15, fontWeight: FontWeight.w800),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      if (isCurrent)
+                                        _versionBadge(c, '当前版本', c.accent)
+                                      else if (idx == 0)
+                                        _versionBadge(c, '最新', c.accent),
+                                      if (Platform.isWindows) ...[
+                                        const SizedBox(width: 6),
+                                        _versionBadge(c, rel.isInstaller ? '安装版 .exe' : '便携版 .zip', c.secondary),
+                                      ],
+                                      const Spacer(),
+                                      if (dateStr.isNotEmpty)
+                                        Text(dateStr, style: TextStyle(color: c.tertiary, fontSize: 11.5)),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    [
+                                      if (rel.assetName.isNotEmpty) rel.assetName,
+                                      if (sizeMb.isNotEmpty) sizeMb,
+                                    ].join(' · '),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: IdjFonts.monoStyle(color: c.tertiary, fontSize: 11),
+                                  ),
+                                  if (rel.notes.trim().isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      rel.notes.trim(),
+                                      maxLines: 3,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(color: c.secondary, fontSize: 12.5, height: 1.45),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 10),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: [
+                                      TextButton(
+                                        onPressed: busy ? null : () => onOpenReleasePage(rel),
+                                        child: Text('发布说明', style: TextStyle(color: c.secondary, fontSize: 12)),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      FilledButton.tonal(
+                                        onPressed: busy ? null : () => onInstallOrDownload(rel),
+                                        style: FilledButton.styleFrom(
+                                          backgroundColor: (cmp > 0) ? c.accent : c.accent.withValues(alpha: 0.14),
+                                          foregroundColor: (cmp > 0) ? c.onAccent : c.accent,
+                                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                                        ),
+                                        child: Text(
+                                          actionLabel,
+                                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
-                            )
-                          : releases.isEmpty
-                              ? Center(
-                                  child: Text('暂无可用的 $platformLabel 发布版本', style: TextStyle(color: c.secondary, fontSize: 13)),
-                                )
-                              : ListView.separated(
-                                  itemCount: releases.length,
-                                  separatorBuilder: (_, _) => const SizedBox(height: 10),
-                                  itemBuilder: (context, idx) {
-                                    final rel = releases[idx];
-                                    final cmp = _compareVersionStrings(rel.version, currentVersion);
-                                    final isCurrent = cmp == 0;
-                                    final isOlder = cmp < 0;
-                                    final isThisInstalling = installingTag == rel.tag;
-                                    final sizeMb = rel.assetSize > 0
-                                        ? '${(rel.assetSize / 1048576.0).toStringAsFixed(1)} MB'
-                                        : '';
-                                    final dateStr = rel.publishedAt.length >= 10
-                                        ? rel.publishedAt.substring(0, 10)
-                                        : '';
-                                    final actionLabel = isThisInstalling
-                                        ? '下载安装中…'
-                                        : (Platform.isWindows && rel.isInstaller)
-                                            ? (isOlder ? '回退安装' : (isCurrent ? '重新安装' : '一键更新'))
-                                            : (isOlder ? '下载旧版' : '下载');
-                                    return Container(
-                                      padding: const EdgeInsets.all(14),
-                                      decoration: BoxDecoration(
-                                        color: c.bg.withValues(alpha: 0.65),
-                                        borderRadius: BorderRadius.circular(14),
-                                        border: Border.all(
-                                          color: isCurrent ? c.accent.withValues(alpha: 0.65) : c.hairline,
-                                          width: isCurrent ? 1.2 : 0.8,
-                                        ),
-                                      ),
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Text(
-                                                'v${rel.version}',
-                                                style: TextStyle(color: c.text, fontSize: 15, fontWeight: FontWeight.w800),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              if (isCurrent)
-                                                _versionBadge(c, '当前版本', c.accent)
-                                              else if (idx == 0)
-                                                _versionBadge(c, '最新', c.accent),
-                                              if (Platform.isWindows) ...[
-                                                const SizedBox(width: 6),
-                                                _versionBadge(
-                                                  c,
-                                                  rel.isInstaller ? '安装版 .exe' : '便携版 .zip',
-                                                  c.secondary,
-                                                ),
-                                              ],
-                                              const Spacer(),
-                                              if (dateStr.isNotEmpty)
-                                                Text(dateStr, style: TextStyle(color: c.tertiary, fontSize: 11.5)),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            [
-                                              if (rel.assetName.isNotEmpty) rel.assetName,
-                                              if (sizeMb.isNotEmpty) sizeMb,
-                                            ].join(' · '),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: IdjFonts.monoStyle(color: c.tertiary, fontSize: 11),
-                                          ),
-                                          if (rel.notes.trim().isNotEmpty) ...[
-                                            const SizedBox(height: 6),
-                                            Text(
-                                              rel.notes.trim(),
-                                              maxLines: 3,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(color: c.secondary, fontSize: 12.5, height: 1.45),
-                                            ),
-                                          ],
-                                          const SizedBox(height: 10),
-                                          Row(
-                                            mainAxisAlignment: MainAxisAlignment.end,
-                                            children: [
-                                              TextButton(
-                                                onPressed: busy ? null : () => onOpenReleasePage(rel),
-                                                child: Text('发布说明', style: TextStyle(color: c.secondary, fontSize: 12)),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              FilledButton.tonal(
-                                                onPressed: busy ? null : () => onInstallOrDownload(rel),
-                                                style: FilledButton.styleFrom(
-                                                  backgroundColor: (cmp > 0)
-                                                      ? c.accent
-                                                      : c.accent.withValues(alpha: 0.14),
-                                                  foregroundColor: (cmp > 0) ? c.onAccent : c.accent,
-                                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
-                                                ),
-                                                child: Text(actionLabel, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                                              ),
-                                            ],
-                                          ),
-                                        ],
-                                      ),
-                                    );
-                                  },
-                                ),
+                            );
+                          },
+                        ),
                 ),
               ],
             ),
@@ -1268,14 +1277,11 @@ class _ReleaseListModal extends StatelessWidget {
   }
 
   Widget _versionBadge(IdjColors c, String label, Color color) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.15),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(color: color, fontSize: 10.5, fontWeight: FontWeight.w700),
-        ),
-      );
+    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+    decoration: BoxDecoration(color: color.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(999)),
+    child: Text(
+      label,
+      style: TextStyle(color: color, fontSize: 10.5, fontWeight: FontWeight.w700),
+    ),
+  );
 }

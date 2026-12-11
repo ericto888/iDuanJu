@@ -1023,6 +1023,8 @@ pub struct AppSettings {
     pub enable_tvbox: bool,
     #[serde(default)]
     pub enable_maccms: bool,
+    #[serde(default = "default_true")]
+    pub enable_telegram: bool,
     #[serde(default)]
     pub show_adult: bool,
     #[serde(default = "default_cas")]
@@ -1147,6 +1149,7 @@ impl Default for AppSettings {
             dark_mode: true,
             enable_tvbox: false,
             enable_maccms: false,
+            enable_telegram: true,
             show_adult: false,
             cas_sharpen: default_cas(),
             hdr_tone_mapping: true,

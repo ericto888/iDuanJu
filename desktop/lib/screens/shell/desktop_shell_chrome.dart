@@ -278,6 +278,7 @@ extension _DesktopShellChromeExt on _DesktopShellState {
       if (ctrl.comicPlugins.isNotEmpty) (NavTab.comic, YMTabGlyph.comic, '漫画'),
       if (ctrl.novelPlugins.isNotEmpty) (NavTab.novel, YMTabGlyph.novel, '小说'),
       (NavTab.music, YMTabGlyph.music, '音乐'),
+      if (ctrl.settings.enableTelegram) (NavTab.telegram, YMTabGlyph.telegram, '频道'),
       (NavTab.plugins, YMTabGlyph.profile, '我的'),
     ];
     final expanded = ctrl.railExpanded;

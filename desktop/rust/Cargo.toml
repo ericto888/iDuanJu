@@ -43,6 +43,10 @@ thiserror = "2"
 chrono = { version = "0.4", features = ["serde"] }
 regex = "1"
 uuid = { version = "1", features = ["v4"] }
+grammers-client = { version = "0.12.0", default-features = false, features = ["fs", "parse_invite_link", "proxy"] }
+grammers-mtsender = { version = "0.12.0", features = ["proxy"] }
+grammers-session = { version = "0.12.0", default-features = false, features = ["serde"] }
+grammers-tl-types = "0.12.0"
 
 [profile.release]
 opt-level = "z"

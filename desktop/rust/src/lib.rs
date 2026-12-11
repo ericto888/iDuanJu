@@ -15,6 +15,7 @@ pub mod security;
 pub mod settings_patch;
 pub mod state;
 pub mod sync;
+pub mod telegram;
 pub mod updater;
 
 use crate::models::RpcResponse;
@@ -33,6 +34,7 @@ fn to_c_string(s: String) -> *mut c_char {
 }
 
 /// Initializes the global Rust core engine (idempotent). Returns JSON `RpcResponse`.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn idj_init(data_dir_ptr: *const c_char) -> *mut c_char {
     let dir_str = if data_dir_ptr.is_null() {
@@ -63,6 +65,7 @@ pub extern "C" fn idj_init(data_dir_ptr: *const c_char) -> *mut c_char {
 
 /// Invokes a named RPC command on the Rust core engine and returns a heap-allocated UTF-8 JSON string.
 /// Caller MUST release the returned string via `idj_free_string`.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn idj_invoke(method_ptr: *const c_char, params_ptr: *const c_char) -> *mut c_char {
     let Some(eng) = ENGINE.get() else {
@@ -93,6 +96,7 @@ pub extern "C" fn idj_proxy_port() -> u16 {
 }
 
 /// Frees any string returned by `idj_init` or `idj_invoke`.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn idj_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {

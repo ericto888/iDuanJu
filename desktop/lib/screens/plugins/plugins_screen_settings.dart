@@ -117,6 +117,12 @@ extension _PluginsScreenSettingsExt on _PluginsScreenState {
                 onChanged: (v) => ctrl.updateSettings(ctrl.settings.copyWith(showAdult: v)),
               ),
               _SettingSwitchRow(
+                title: '启用 Telegram 频道标签',
+                subtitle: '在左侧导航栏显示 Telegram 频道动态入口（支持公开频道、TG API 原画大视频与内置看图）',
+                value: ctrl.settings.enableTelegram,
+                onChanged: (v) => ctrl.updateSettings(ctrl.settings.copyWith(enableTelegram: v)),
+              ),
+              _SettingSwitchRow(
                 title: '启用 TVBox / 直播标签',
                 subtitle: '默认关闭，开启后在左侧导航栏显示 TVBox 直播与采集站入口',
                 value: ctrl.settings.enableTvbox,
@@ -514,7 +520,8 @@ extension _PluginsScreenSettingsExt on _PluginsScreenState {
               const SizedBox(height: 24),
               YMDoodleSectionHeader(
                 title: Platform.isWindows ? '软件更新与版本' : '版本列表',
-                note: 'v${ctrl.appVersion} · ${Platform.isMacOS ? "macOS" : (Platform.isWindows ? "Windows" : "Linux")}',
+                note:
+                    'v${ctrl.appVersion} · ${Platform.isMacOS ? "macOS" : (Platform.isWindows ? "Windows" : "Linux")}',
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -738,10 +745,7 @@ extension _PluginsScreenSettingsExt on _PluginsScreenState {
             icon: Icons.network_check_rounded,
             height: 32,
             padding: const EdgeInsets.symmetric(horizontal: 14),
-            onPressed: () => ctrl.testNetworkProxy(
-              mode: effectiveMode,
-              url: _proxyUrlCtrl.text.trim(),
-            ),
+            onPressed: () => ctrl.testNetworkProxy(mode: effectiveMode, url: _proxyUrlCtrl.text.trim()),
           ),
         ),
         const SizedBox(height: 10),
@@ -777,10 +781,7 @@ extension _PluginsScreenSettingsExt on _PluginsScreenState {
                       _draftProxyMode = 'manual';
                       _proxyUrlCtrl.text = 'http://127.0.0.1:7890';
                     });
-                    final err = await ctrl.setNetworkProxy(
-                      mode: 'manual',
-                      url: _proxyUrlCtrl.text,
-                    );
+                    final err = await ctrl.setNetworkProxy(mode: 'manual', url: _proxyUrlCtrl.text);
                     if (err != null) {
                       ctrl.showToast(err);
                     } else {
@@ -792,10 +793,7 @@ extension _PluginsScreenSettingsExt on _PluginsScreenState {
                     return;
                   }
                   _rebuild(() => _draftProxyMode = targetMode);
-                  final err = await ctrl.setNetworkProxy(
-                    mode: targetMode,
-                    url: _proxyUrlCtrl.text,
-                  );
+                  final err = await ctrl.setNetworkProxy(mode: targetMode, url: _proxyUrlCtrl.text);
                   if (err != null) {
                     ctrl.showToast(err);
                   } else {
@@ -825,10 +823,7 @@ extension _PluginsScreenSettingsExt on _PluginsScreenState {
                       height: 38,
                       padding: const EdgeInsets.symmetric(horizontal: 14),
                       onPressed: () async {
-                        final err = await ctrl.setNetworkProxy(
-                          mode: 'manual',
-                          url: _proxyUrlCtrl.text,
-                        );
+                        final err = await ctrl.setNetworkProxy(mode: 'manual', url: _proxyUrlCtrl.text);
                         if (err != null) {
                           ctrl.showToast(err);
                         } else {
@@ -855,15 +850,11 @@ extension _PluginsScreenSettingsExt on _PluginsScreenState {
                       YMControlSurface(
                         radius: 999,
                         height: 26,
-                        focused: ctrl.settings.proxyMode == 'manual' &&
-                            ctrl.settings.proxyUrl == preset.$2,
+                        focused: ctrl.settings.proxyMode == 'manual' && ctrl.settings.proxyUrl == preset.$2,
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                         onTap: () async {
                           _proxyUrlCtrl.text = preset.$2;
-                          final err = await ctrl.setNetworkProxy(
-                            mode: 'manual',
-                            url: preset.$2,
-                          );
+                          final err = await ctrl.setNetworkProxy(mode: 'manual', url: preset.$2);
                           if (err != null) {
                             ctrl.showToast(err);
                           } else {
@@ -878,8 +869,7 @@ extension _PluginsScreenSettingsExt on _PluginsScreenState {
                           child: Text(
                             preset.$1,
                             style: TextStyle(
-                              color: ctrl.settings.proxyMode == 'manual' &&
-                                      ctrl.settings.proxyUrl == preset.$2
+                              color: ctrl.settings.proxyMode == 'manual' && ctrl.settings.proxyUrl == preset.$2
                                   ? c.accent
                                   : c.secondary,
                               fontSize: 11.5,

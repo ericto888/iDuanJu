@@ -17,10 +17,34 @@ use parking_lot::RwLock;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, Semaphore};
 use url::Url;
+
+pub struct TgVideoStreamMeta {
+    pub status: StatusCode,
+    pub content_type: String,
+    pub content_length: u64,
+    pub content_range: Option<String>,
+    pub stream: Option<Pin<Box<dyn futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Send>>>,
+}
+
+pub trait TgMediaHandler: Send + Sync {
+    fn fetch_image(
+        &self,
+        ticket: String,
+    ) -> Pin<Box<dyn Future<Output = Result<(String, Bytes), String>> + Send>>;
+
+    fn open_video(
+        &self,
+        ticket: String,
+        range_header: Option<String>,
+        is_head: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<TgVideoStreamMeta, (StatusCode, String)>> + Send>>;
+}
 
 const HEAD_PREFETCH_BYTES: usize = 4 * 1024 * 1024;
 const FULL_SMALL_MP4_CAP: usize = 12 * 1024 * 1024;
@@ -245,6 +269,7 @@ pub struct ProxyServer {
     log_sink: Option<LogSink>,
     client: Arc<RwLock<reqwest::Client>>,
     direct_client: reqwest::Client,
+    tg_handler: Arc<RwLock<Option<Arc<dyn TgMediaHandler>>>>,
 }
 
 fn build_proxy_upstream_client() -> Result<reqwest::Client, String> {
@@ -302,6 +327,7 @@ impl ProxyServer {
             log_sink,
             client: Arc::new(RwLock::new(client)),
             direct_client,
+            tg_handler: Arc::new(RwLock::new(None)),
         };
 
         let app = Router::new()
@@ -309,6 +335,8 @@ impl ProxyServer {
             .route("/seg/{token}", get(handle_segment).head(handle_segment))
             .route("/key/{token}", get(handle_key))
             .route("/image/{token}", get(handle_image))
+            .route("/tg/image/{ticket}", get(handle_tg_image))
+            .route("/tg/video/{ticket}", get(handle_tg_video).head(handle_tg_video))
             .route("/health", get(|| async { "ok" }))
             .with_state(server.clone());
 
@@ -356,6 +384,47 @@ impl ProxyServer {
         self.last_errors.write().clear();
         Ok(())
     }
+    pub fn set_tg_handler(&self, handler: Arc<dyn TgMediaHandler>) {
+        *self.tg_handler.write() = Some(handler);
+    }
+
+    pub fn wrap_tg_web_image(&self, raw_url: &str) -> String {
+        let trimmed = raw_url.trim();
+        if trimmed.is_empty()
+            || (!trimmed.starts_with("http://") && !trimmed.starts_with("https://"))
+            || trimmed.starts_with("http://127.0.0.1:")
+            || trimmed.starts_with("http://localhost:")
+        {
+            return trimmed.to_string();
+        }
+        let mut headers = HashMap::new();
+        headers.insert("Referer".to_string(), "https://t.me/".to_string());
+        self.register_image(ProxyTicket {
+            url: trimmed.to_string(),
+            headers,
+            ..Default::default()
+        })
+    }
+
+    pub fn wrap_tg_web_video(&self, raw_url: &str) -> String {
+        let trimmed = raw_url.trim();
+        if trimmed.is_empty()
+            || (!trimmed.starts_with("http://") && !trimmed.starts_with("https://"))
+            || trimmed.starts_with("http://127.0.0.1:")
+            || trimmed.starts_with("http://localhost:")
+        {
+            return trimmed.to_string();
+        }
+        let mut headers = HashMap::new();
+        headers.insert("Referer".to_string(), "https://t.me/".to_string());
+        self.register_stream(ProxyTicket {
+            url: trimmed.to_string(),
+            headers,
+            format: "mp4".to_string(),
+            ..Default::default()
+        })
+    }
+
 
     async fn send_upstream_with_retry(
         &self,
@@ -1801,6 +1870,137 @@ async fn handle_image(State(srv): State<ProxyServer>, Path(token): Path<String>)
             .body(Body::from(bytes))
             .unwrap(),
         Err((status, msg)) => Response::builder().status(status).body(Body::from(msg)).unwrap(),
+    }
+}
+
+async fn handle_tg_image(State(srv): State<ProxyServer>, Path(raw_ticket): Path<String>) -> Response {
+    let ticket = raw_ticket
+        .split('.')
+        .next()
+        .unwrap_or(&raw_ticket)
+        .to_string();
+    let cache_key = format!("tgimg:{}", ticket);
+    if let Some((ct, bytes)) = srv.image_cache.write().get(&cache_key) {
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, ct)
+            .header(header::CACHE_CONTROL, "public, max-age=3600")
+            .header("X-Idj-Cache", "HIT")
+            .body(Body::from(bytes))
+            .unwrap();
+    }
+    let Some(handler) = srv.tg_handler.read().clone() else {
+        return Response::builder()
+            .status(StatusCode::SERVICE_UNAVAILABLE)
+            .body(Body::from("Telegram MTProto handler not initialized"))
+            .unwrap();
+    };
+    let existing_rx = {
+        let mut map = srv.image_in_flight.write();
+        if let Some(tx) = map.get(&cache_key) {
+            Some(tx.subscribe())
+        } else {
+            let (tx, _) = broadcast::channel(8);
+            map.insert(cache_key.clone(), tx);
+            None
+        }
+    };
+    if let Some(mut rx) = existing_rx {
+        return match rx.recv().await {
+            Ok(Ok((ct, bytes))) => Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, ct)
+                .header(header::CACHE_CONTROL, "public, max-age=3600")
+                .body(Body::from(bytes))
+                .unwrap(),
+            Ok(Err(msg)) => Response::builder()
+                .status(StatusCode::BAD_GATEWAY)
+                .body(Body::from(msg))
+                .unwrap(),
+            Err(_) => Response::builder()
+                .status(StatusCode::BAD_GATEWAY)
+                .body(Body::from("tg image in-flight channel closed"))
+                .unwrap(),
+        };
+    }
+    let _guard = ImageInFlightGuard {
+        map: srv.image_in_flight.clone(),
+        token: cache_key.clone(),
+    };
+    let fetched = handler.fetch_image(ticket).await;
+    if let Some(tx) = srv.image_in_flight.read().get(&cache_key) {
+        let _ = tx.send(fetched.clone());
+    }
+    match fetched {
+        Ok((ct, bytes)) => {
+            srv.image_cache
+                .write()
+                .insert(cache_key, ct.clone(), bytes.clone());
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, ct)
+                .header(header::CACHE_CONTROL, "public, max-age=3600")
+                .header("X-Idj-Cache", "MISS")
+                .body(Body::from(bytes))
+                .unwrap()
+        }
+        Err(msg) => Response::builder()
+            .status(StatusCode::BAD_GATEWAY)
+            .body(Body::from(msg))
+            .unwrap(),
+    }
+}
+
+async fn handle_tg_video(
+    State(srv): State<ProxyServer>,
+    method: Method,
+    Path(raw_ticket): Path<String>,
+    incoming: HeaderMap,
+) -> Response {
+    let ticket = raw_ticket
+        .split('.')
+        .next()
+        .unwrap_or(&raw_ticket)
+        .to_string();
+    let Some(handler) = srv.tg_handler.read().clone() else {
+        return Response::builder()
+            .status(StatusCode::SERVICE_UNAVAILABLE)
+            .body(Body::from("Telegram MTProto handler not initialized"))
+            .unwrap();
+    };
+    let is_head = method == Method::HEAD;
+    let range_hdr = incoming
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    match handler.open_video(ticket.clone(), range_hdr, is_head).await {
+        Ok(meta) => {
+            srv.clear_stream_error(&ticket);
+            let mut builder = Response::builder()
+                .status(meta.status)
+                .header(header::CONTENT_TYPE, meta.content_type)
+                .header(header::ACCEPT_RANGES, "bytes")
+                .header(header::CONTENT_LENGTH, meta.content_length.to_string());
+            if let Some(cr) = meta.content_range {
+                builder = builder.header(header::CONTENT_RANGE, cr);
+            }
+            let body = match meta.stream {
+                Some(s) if !is_head => Body::from_stream(s),
+                _ => Body::empty(),
+            };
+            builder.body(body).unwrap()
+        }
+        Err((status, msg)) => {
+            srv.record_stream_error(&ticket, status, &msg, None);
+            let mut builder = Response::builder().status(status);
+            if status == StatusCode::RANGE_NOT_SATISFIABLE && msg.starts_with("bytes */") {
+                builder = builder
+                    .header(header::CONTENT_RANGE, msg)
+                    .header(header::CONTENT_LENGTH, "0");
+                return builder.body(Body::empty()).unwrap();
+            }
+            builder.body(Body::from(msg)).unwrap()
+        }
     }
 }
 

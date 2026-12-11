@@ -16,6 +16,7 @@ use crate::settings_patch::apply_settings_patch;
 use crate::sync::base::delete_base;
 use crate::sync::flow::run_webdav_sync;
 use crate::sync::music::canonical_track_key;
+use crate::telegram::mtproto::TgMtprotoManager;
 use crate::updater::{
     download_and_launch_windows_installer, fetch_newer_release, fetch_release_list,
     is_installed_windows_build, normalize_mirror_prefix, should_auto_check, UpdateCheckOutcome,
@@ -33,6 +34,7 @@ mod helpers;
 mod media;
 mod music;
 mod plugins;
+mod telegram;
 
 use self::helpers::str_vec;
 
@@ -42,6 +44,7 @@ pub struct CoreEngine {
     pub plugins_dir: PathBuf,
     pub proxy: ProxyServer,
     pub logs: Arc<RwLock<VecDeque<CoreLogEntry>>>,
+    pub tg: Arc<TgMtprotoManager>,
 }
 
 impl CoreEngine {
@@ -74,13 +77,21 @@ impl CoreEngine {
                 });
             })
         };
-        let proxy = rt.block_on(ProxyServer::start_with_logs(Some(proxy_log_sink)))?;
+        let proxy = rt.block_on(ProxyServer::start_with_logs(Some(proxy_log_sink.clone())))?;
+        let tg = TgMtprotoManager::new(
+            store.data_dir.clone(),
+            proxy.port,
+            Some(proxy_log_sink),
+        );
+        proxy.set_tg_handler(tg.clone());
+        tg.maybe_auto_restore(&rt);
         let engine = Self {
             rt,
             store: Arc::new(RwLock::new(store)),
             plugins_dir,
             proxy,
             logs,
+            tg,
         };
         engine.push_log(
             "core",
@@ -471,7 +482,13 @@ impl CoreEngine {
                     "musicFavorites": s.state.music_favorites,
                     "accountProfiles": s.state.account_profiles,
                     "proxyStatus": crate::net_proxy::proxy_status_json(),
-                    "settings": s.state.settings
+                    "settings": s.state.settings,
+                    "tgChannels": s.state.tg_channels,
+                    "tgRules": s.state.tg_rules,
+                    "tgFilterMode": s.state.tg_filter_mode,
+                    "tgHeuristics": s.state.tg_heuristics,
+                    "tgBaseUrl": s.state.tg_base_url,
+                    "tgAuth": self.tg.status(),
                 }))
             }
             "history.upsert" => {
@@ -1503,6 +1520,7 @@ impl CoreEngine {
                 self.push_log("sync", "OK", "WebDAV 三方合并同步完成");
                 Ok(json!({ "syncedAtMs": now, "pulled": pulled }))
             }
+            other if other.starts_with("tg.") => self.dispatch_telegram(other, p).await,
             _ => Err(("E_UNSUPPORTED".into(), format!("未知接口：{}", method))),
         }
     }

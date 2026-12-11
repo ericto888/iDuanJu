@@ -5,9 +5,7 @@ extension AppControllerPlaybackExt on AppController {
 
   Future<void> openDetail(MediaItem item) async {
     if (core == null) return;
-    final isComic =
-        item.kind == 'comic' ||
-        plugins.any((p) => p.id == item.pluginId && p.type == 'comic');
+    final isComic = item.kind == 'comic' || plugins.any((p) => p.id == item.pluginId && p.type == 'comic');
     if (isComic) {
       await openComic(item);
       return;
@@ -28,10 +26,8 @@ extension AppControllerPlaybackExt on AppController {
     );
     notifyListeners();
     try {
-      var detailJson = await core!.invoke('plugin.detail', {
-        'pluginId': item.pluginId,
-        'id': item.id,
-      }) as Map<String, dynamic>;
+      var detailJson =
+          await core!.invoke('plugin.detail', {'pluginId': item.pluginId, 'id': item.id}) as Map<String, dynamic>;
       final unauthMedia =
           (detailJson['unauthorizedMediaDomains'] as List?)
               ?.map((e) => e.toString().trim())
@@ -46,10 +42,8 @@ extension AppControllerPlaybackExt on AppController {
           }
         }
         if (anyGranted) {
-          detailJson = await core!.invoke('plugin.detail', {
-            'pluginId': item.pluginId,
-            'id': item.id,
-          }) as Map<String, dynamic>;
+          detailJson =
+              await core!.invoke('plugin.detail', {'pluginId': item.pluginId, 'id': item.id}) as Map<String, dynamic>;
         }
       }
       final detail = MediaDetail.fromJson(detailJson);
@@ -64,10 +58,7 @@ extension AppControllerPlaybackExt on AppController {
   }
 
   List<(String, String, String)> switchableSourcesFor(String currentPluginId) {
-    return allVideoSources
-        .where((s) => s.$3 != 'comic' && s.$1 != currentPluginId)
-        .take(12)
-        .toList();
+    return allVideoSources.where((s) => s.$3 != 'comic' && s.$1 != currentPluginId).take(12).toList();
   }
 
   String sourceDisplayNameFor(String pluginId) {
@@ -106,23 +97,16 @@ extension AppControllerPlaybackExt on AppController {
     await openDetail(to);
   }
 
-  bool pluginSupportsPerson(String pluginId) => visiblePlugins.any(
-    (p) => p.enabled && p.id == pluginId && p.hasCap('person'),
-  );
+  bool pluginSupportsPerson(String pluginId) =>
+      visiblePlugins.any((p) => p.enabled && p.id == pluginId && p.hasCap('person'));
 
-  Future<void> openActorProfile(
-    String pluginId,
-    String actorId, {
-    String fallbackName = '',
-  }) async {
+  Future<void> openActorProfile(String pluginId, String actorId, {String fallbackName = ''}) async {
     if (core == null) return;
     // Validate target plugin supports `person`; fallback to another person-capable plugin or global search!
     String resolvedPid = pluginId;
     if (actorId.isEmpty || !pluginSupportsPerson(resolvedPid)) {
       if (actorId.isNotEmpty) {
-        final alt = visiblePlugins
-            .where((p) => p.enabled && p.hasCap('person'))
-            .firstOrNull;
+        final alt = visiblePlugins.where((p) => p.enabled && p.hasCap('person')).firstOrNull;
         if (alt != null && resolvedPid.isEmpty) {
           resolvedPid = alt.id;
         }
@@ -137,18 +121,11 @@ extension AppControllerPlaybackExt on AppController {
     loadingActor = true;
     actorError = null;
     inspectingActor = ActorProfileResult(
-      actor: CelebrityItem(
-        id: actorId,
-        name: fallbackName,
-        pluginId: resolvedPid,
-      ),
+      actor: CelebrityItem(id: actorId, name: fallbackName, pluginId: resolvedPid),
     );
     notifyListeners();
     try {
-      final res = await core!.invoke('plugin.person', {
-        'pluginId': resolvedPid,
-        'id': actorId,
-      }) as Map<String, dynamic>;
+      final res = await core!.invoke('plugin.person', {'pluginId': resolvedPid, 'id': actorId}) as Map<String, dynamic>;
       inspectingActor = ActorProfileResult.fromJson(res);
     } catch (e) {
       actorError = e.toString();
@@ -161,16 +138,12 @@ extension AppControllerPlaybackExt on AppController {
   /// Saved user preference wins over the source's default layout so choosing 16:9 影院
   /// is remembered across opens instead of snapping back to 9:16 for shortdramas.
   bool _preferredVerticalDrama(bool contentDefault) => switch (settings.dramaAspectMode) {
-        'vertical' => true,
-        'landscape' => false,
-        _ => contentDefault,
-      };
+    'vertical' => true,
+    'landscape' => false,
+    _ => contentDefault,
+  };
 
-  Future<void> playFromDetail(
-    MediaDetail detail, {
-    int lineIndex = 0,
-    int? episodeIndex,
-  }) async {
+  Future<void> playFromDetail(MediaDetail detail, {int lineIndex = 0, int? episodeIndex}) async {
     if (floatingVideoActive) {
       await closeFloatingVideo();
     }
@@ -179,9 +152,7 @@ extension AppControllerPlaybackExt on AppController {
     final isNewDrama = activeDetail?.sid != detail.sid;
     await _resetVideoStageForNewPlayback(clearPlayCache: isNewDrama);
     _backfillCoverBySid(detail.pluginId, detail.id, detail.cover);
-    final isShort = plugins.any(
-      (p) => p.id == detail.pluginId && p.type == 'shortdrama',
-    );
+    final isShort = plugins.any((p) => p.id == detail.pluginId && p.type == 'shortdrama');
     verticalDramaMode = _preferredVerticalDrama(isShort);
     activeLiveChannelTitle = null;
     activeDetail = detail;
@@ -205,9 +176,7 @@ extension AppControllerPlaybackExt on AppController {
 
   Future<void> openMedia(MediaItem item) async {
     if (core == null) return;
-    final isComic =
-        item.kind == 'comic' ||
-        plugins.any((p) => p.id == item.pluginId && p.type == 'comic');
+    final isComic = item.kind == 'comic' || plugins.any((p) => p.id == item.pluginId && p.type == 'comic');
     if (isComic) {
       await openComic(item);
       return;
@@ -221,9 +190,7 @@ extension AppControllerPlaybackExt on AppController {
     final isNewDrama = activeDetail?.sid != incomingSid;
     await _resetVideoStageForNewPlayback(clearPlayCache: isNewDrama);
     final gen = _playGen;
-    final isShort =
-        item.kind == 'shortdrama' ||
-        plugins.any((p) => p.id == item.pluginId && p.type == 'shortdrama');
+    final isShort = item.kind == 'shortdrama' || plugins.any((p) => p.id == item.pluginId && p.type == 'shortdrama');
     verticalDramaMode = _preferredVerticalDrama(isShort);
     activeLiveChannelTitle = null;
     inspectingDetail = null;
@@ -246,18 +213,15 @@ extension AppControllerPlaybackExt on AppController {
     playerError = null;
     notifyListeners();
     try {
-      final detailJson = await core!.invoke('plugin.detail', {
-        'pluginId': item.pluginId,
-        'id': item.id,
-      }) as Map<String, dynamic>;
+      final detailJson =
+          await core!.invoke('plugin.detail', {'pluginId': item.pluginId, 'id': item.id}) as Map<String, dynamic>;
       if (_disposed || gen != _playGen) return;
       activeDetail = MediaDetail.fromJson(detailJson);
       _backfillCoverBySid(item.pluginId, item.id, activeDetail!.cover);
       activeLineIndex = 0;
       final prev = history.where((h) => h.sid == activeDetail!.sid).firstOrNull;
       activeEpisodeIndex = prev?.epIndex ?? 0;
-      if (activeDetail!.lines.isNotEmpty &&
-          activeDetail!.lines.first.episodes.isNotEmpty) {
+      if (activeDetail!.lines.isNotEmpty && activeDetail!.lines.first.episodes.isNotEmpty) {
         final eps = activeDetail!.lines.first.episodes;
         if (activeEpisodeIndex >= eps.length) activeEpisodeIndex = 0;
         await playEpisode(0, activeEpisodeIndex);
@@ -293,13 +257,10 @@ extension AppControllerPlaybackExt on AppController {
     if (epIdx < 0 || epIdx >= line.episodes.length) return;
 
     if (!_openingVideo &&
-        detail.pluginId != 'local' &&
+        !AppController.isDirectPluginId(detail.pluginId) &&
         activeLiveChannelTitle == null &&
         (activeLineIndex != lineIdx || activeEpisodeIndex != epIdx)) {
-      await _saveCurrentProgress(
-        videoPlayer.state.position,
-        forceCloudReport: true,
-      );
+      await _saveCurrentProgress(videoPlayer.state.position, forceCloudReport: true);
     }
 
     _playGen++;
@@ -323,12 +284,7 @@ extension AppControllerPlaybackExt on AppController {
     final cacheKey = '${detail.sid}:$lineIdx:$epIdx';
     final cached = bypassCache ? null : _episodePlayCache[cacheKey];
     final cacheValid =
-        cached != null &&
-        AppController.isEpisodeCacheEntryValid(
-          cached.result,
-          cached.fetchedAt,
-          DateTime.now(),
-        );
+        cached != null && AppController.isEpisodeCacheEntryValid(cached.result, cached.fetchedAt, DateTime.now());
 
     loadingPlayer = !cacheValid;
     notifyListeners();
@@ -337,9 +293,7 @@ extension AppControllerPlaybackExt on AppController {
       try {
         await videoPlayer.stop();
       } catch (_) {}
-      await _configureMpvProperties(
-        useHardware: forceSoftware ? false : settings.hardwareDecode,
-      );
+      await _configureMpvProperties(useHardware: forceSoftware ? false : settings.hardwareDecode);
       if (_disposed || gen != _playGen) return;
     }
 
@@ -347,7 +301,12 @@ extension AppControllerPlaybackExt on AppController {
     final resumeMs = _resumePositionMs(detail.sid, epIdx);
     try {
       final PlayResult playRes;
-      if (cacheValid) {
+      if (detail.pluginId == 'telegram') {
+        playRes = PlayResult(
+          streams: [StreamItem(name: ep.name, url: ep.id, proxiedUrl: ep.id, format: 'mp4', headers: const {})],
+          danmaku: const [],
+        );
+      } else if (cacheValid) {
         playRes = cached.result;
       } else {
         final resJson = await core!.invoke('plugin.play', {
@@ -359,10 +318,7 @@ extension AppControllerPlaybackExt on AppController {
         if (_disposed || gen != _playGen) return;
         playRes = PlayResult.fromJson(resJson);
         if (playRes.streams.isNotEmpty) {
-          _episodePlayCache[cacheKey] = _CachedEpisodePlay(
-            playRes,
-            DateTime.now(),
-          );
+          _episodePlayCache[cacheKey] = _CachedEpisodePlay(playRes, DateTime.now());
           prebufferedEpisodeKeys.add(cacheKey);
         }
       }
@@ -400,9 +356,7 @@ extension AppControllerPlaybackExt on AppController {
         } else {
           _awaitingOpenResult = true;
           _pendingOpenError = null;
-          await videoPlayer.open(
-            _buildVideoMedia(stream.playableUrl, stream.headers),
-          );
+          await videoPlayer.open(_buildVideoMedia(stream.playableUrl, stream.headers));
           if (_disposed || gen != _playGen) return;
           await videoPlayer.setRate(playbackSpeed);
           if (resumeMs > 0) {
@@ -435,13 +389,8 @@ extension AppControllerPlaybackExt on AppController {
   }
 
   Future<void> retryPlayback({bool forceSoftware = false}) async {
-    if (activeDetail != null && activeDetail!.pluginId != 'local') {
-      await playEpisode(
-        activeLineIndex,
-        activeEpisodeIndex,
-        bypassCache: true,
-        forceSoftware: forceSoftware,
-      );
+    if (activeDetail != null && !AppController.isDirectPluginId(activeDetail!.pluginId)) {
+      await playEpisode(activeLineIndex, activeEpisodeIndex, bypassCache: true, forceSoftware: forceSoftware);
     } else if (_activeStreamUrl != null && _activeStreamUrl!.isNotEmpty) {
       final gen = ++_playGen;
       _openingVideo = true;
@@ -454,13 +403,9 @@ extension AppControllerPlaybackExt on AppController {
       usingSoftwareFallback = forceSoftware;
       notifyListeners();
       await videoPlayer.stop();
-      await _configureMpvProperties(
-        useHardware: forceSoftware ? false : settings.hardwareDecode,
-      );
+      await _configureMpvProperties(useHardware: forceSoftware ? false : settings.hardwareDecode);
       _awaitingOpenResult = true;
-      await videoPlayer.open(
-        _buildVideoMedia(_activeStreamUrl!, _activeStreamHeaders),
-      );
+      await videoPlayer.open(_buildVideoMedia(_activeStreamUrl!, _activeStreamHeaders));
       await videoPlayer.setRate(effectiveVideoRate);
       _openingVideo = false;
       _flushPendingOpenError(gen);
@@ -470,10 +415,7 @@ extension AppControllerPlaybackExt on AppController {
 
   void _schedulePrebufferNextEpisodes(int gen) {
     final count = settings.prebufferEpisodes.clamp(0, 3);
-    if (count <= 0 ||
-        core == null ||
-        activeDetail == null ||
-        activeDetail!.pluginId == 'local') {
+    if (count <= 0 || core == null || activeDetail == null || AppController.isDirectPluginId(activeDetail!.pluginId)) {
       return;
     }
     final detail = activeDetail!;
@@ -495,11 +437,7 @@ extension AppControllerPlaybackExt on AppController {
         PlayResult? playRes;
         final existing = _episodePlayCache[key];
         if (existing != null &&
-            AppController.isEpisodeCacheEntryValid(
-              existing.result,
-              existing.fetchedAt,
-              DateTime.now(),
-            )) {
+            AppController.isEpisodeCacheEntryValid(existing.result, existing.fetchedAt, DateTime.now())) {
           playRes = existing.result;
         } else {
           try {
@@ -515,10 +453,7 @@ extension AppControllerPlaybackExt on AppController {
             }
             final parsed = PlayResult.fromJson(resJson);
             if (parsed.streams.isNotEmpty) {
-              _episodePlayCache[key] = _CachedEpisodePlay(
-                parsed,
-                DateTime.now(),
-              );
+              _episodePlayCache[key] = _CachedEpisodePlay(parsed, DateTime.now());
               prebufferedEpisodeKeys.add(key);
               playRes = parsed;
               notifyListeners();
@@ -610,10 +545,7 @@ extension AppControllerPlaybackExt on AppController {
     notifyListeners();
   }
 
-  Future<void> playDirectBlockVideo(
-    MediaDetail detail,
-    DetailBlock block,
-  ) async {
+  Future<void> playDirectBlockVideo(MediaDetail detail, DetailBlock block) async {
     final playUrl = block.playableUrl;
     if (playUrl.isEmpty) {
       showToast('视频地址无效');
@@ -626,18 +558,14 @@ extension AppControllerPlaybackExt on AppController {
     musicNowPlayingOpen = false;
     await _resetVideoStageForNewPlayback(clearPlayCache: true);
     final gen = _playGen;
-    final clipTitle = (block.caption != null && block.caption!.isNotEmpty)
-        ? block.caption!
-        : detail.title;
+    final clipTitle = (block.caption != null && block.caption!.isNotEmpty) ? block.caption! : detail.title;
     verticalDramaMode = false;
     activeLiveChannelTitle = null;
     activeDetail = MediaDetail(
       id: '${detail.id}#block',
       pluginId: detail.pluginId,
       title: clipTitle,
-      cover: (block.poster != null && block.poster!.isNotEmpty)
-          ? block.poster!
-          : detail.cover,
+      cover: (block.poster != null && block.poster!.isNotEmpty) ? block.poster! : detail.cover,
       desc: detail.desc,
       tags: detail.tags,
       actors: const [],
@@ -702,7 +630,8 @@ extension AppControllerPlaybackExt on AppController {
     activePlayResult = null;
     activeLiveChannelTitle = ch.name;
     var playUrl = ch.url;
-    final needsLocalProxy = (settings.proxyMode == 'manual' && settings.proxyUrl.isNotEmpty) ||
+    final needsLocalProxy =
+        (settings.proxyMode == 'manual' && settings.proxyUrl.isNotEmpty) ||
         (settings.proxyMode == 'system' && detectedSystemProxy != null);
     if (needsLocalProxy &&
         core != null &&
@@ -733,16 +662,12 @@ extension AppControllerPlaybackExt on AppController {
     notifyListeners();
   }
 
-  Future<void> setPlaybackSpeed(
-    double speed, {
-    bool persistDefault = true,
-  }) async {
+  Future<void> setPlaybackSpeed(double speed, {bool persistDefault = true}) async {
     playbackSpeed = speed;
     if (!isPlayingLive) {
       await videoPlayer.setRate(speed);
     }
-    if (persistDefault &&
-        (settings.defaultPlaybackSpeed - speed).abs() > 0.01) {
+    if (persistDefault && (settings.defaultPlaybackSpeed - speed).abs() > 0.01) {
       await updateSettings(settings.copyWith(defaultPlaybackSpeed: speed));
     } else {
       notifyListeners();
@@ -753,9 +678,7 @@ extension AppControllerPlaybackExt on AppController {
     final clamped = v.clamp(0.0, 1.0).toDouble();
     videoVolume = clamped;
     videoMuted = clamped <= 0.001;
-    unawaited(
-      videoPlayer.setVolume(effectiveVideoVolume * 100.0).catchError((_) {}),
-    );
+    unawaited(videoPlayer.setVolume(effectiveVideoVolume * 100.0).catchError((_) {}));
     if (persist && (settings.videoVolume - clamped).abs() > 0.005) {
       await updateSettings(settings.copyWith(videoVolume: clamped));
     } else {
@@ -778,9 +701,7 @@ extension AppControllerPlaybackExt on AppController {
     } else {
       videoMuted = true;
     }
-    unawaited(
-      videoPlayer.setVolume(effectiveVideoVolume * 100.0).catchError((_) {}),
-    );
+    unawaited(videoPlayer.setVolume(effectiveVideoVolume * 100.0).catchError((_) {}));
     notifyListeners();
   }
 
@@ -789,9 +710,7 @@ extension AppControllerPlaybackExt on AppController {
   /// blank posters after the user has opened the drama.
   void _backfillCoverBySid(String pluginId, String id, String cover) {
     if (cover.isEmpty) return;
-    final idx = filterItems.indexWhere(
-      (e) => e.pluginId == pluginId && e.id == id,
-    );
+    final idx = filterItems.indexWhere((e) => e.pluginId == pluginId && e.id == id);
     if (idx < 0 || filterItems[idx].cover == cover) return;
     final next = List<MediaItem>.from(filterItems);
     next[idx] = next[idx].withCover(cover);
@@ -800,11 +719,7 @@ extension AppControllerPlaybackExt on AppController {
 
   void toggleVerticalDramaMode(bool vertical) {
     verticalDramaMode = vertical;
-    unawaited(
-      updateSettings(
-        settings.copyWith(dramaAspectMode: vertical ? 'vertical' : 'landscape'),
-      ),
-    );
+    unawaited(updateSettings(settings.copyWith(dramaAspectMode: vertical ? 'vertical' : 'landscape')));
     notifyListeners();
   }
 
@@ -846,9 +761,7 @@ extension AppControllerPlaybackExt on AppController {
       showToast('请先选择剧集开始播放后再弹出独立悬浮窗');
       return;
     }
-    if (!Platform.isMacOS ||
-        _activeStreamUrl == null ||
-        _activeStreamUrl!.isEmpty) {
+    if (!Platform.isMacOS || _activeStreamUrl == null || _activeStreamUrl!.isEmpty) {
       await toggleMiniDramaWindow();
       return;
     }
@@ -863,8 +776,7 @@ extension AppControllerPlaybackExt on AppController {
         await toggleMiniDramaWindow();
       }
       final detail = activeDetail;
-      final eps =
-          detail?.lines.elementAtOrNull(activeLineIndex)?.episodes ?? const [];
+      final eps = detail?.lines.elementAtOrNull(activeLineIndex)?.episodes ?? const [];
       await AppController._floatingChannel.invokeMethod('open', {
         'url': _activeStreamUrl!,
         'headers': _activeStreamHeaders,
@@ -934,17 +846,11 @@ extension AppControllerPlaybackExt on AppController {
         verticalDramaMode = true;
         await windowManager.setAlwaysOnTop(true);
         await windowManager.setMinimumSize(const Size(320, 560));
-        final savedW = settings.miniWindowWidth >= 320
-            ? settings.miniWindowWidth.toDouble()
-            : 360.0;
-        final savedH = settings.miniWindowHeight >= 560
-            ? settings.miniWindowHeight.toDouble()
-            : 640.0;
+        final savedW = settings.miniWindowWidth >= 320 ? settings.miniWindowWidth.toDouble() : 360.0;
+        final savedH = settings.miniWindowHeight >= 560 ? settings.miniWindowHeight.toDouble() : 640.0;
         await windowManager.setSize(Size(savedW, savedH));
         if (settings.miniWindowWidth > 0 && settings.miniWindowHeight > 0) {
-          await windowManager.setPosition(
-            Offset(settings.miniWindowX.toDouble(), settings.miniWindowY.toDouble()),
-          );
+          await windowManager.setPosition(Offset(settings.miniWindowX.toDouble(), settings.miniWindowY.toDouble()));
         }
       } else {
         // Remember where/size the mini window was so the next 9:16 session reopens identically.
@@ -1008,8 +914,7 @@ extension AppControllerPlaybackExt on AppController {
     final elapsed = _musicInterruptedAt != null
         ? DateTime.now().difference(_musicInterruptedAt!)
         : const Duration(minutes: 10);
-    if (settings.musicResumePolicy == 'always' ||
-        (settings.musicResumePolicy == 'smart' && elapsed.inMinutes <= 3)) {
+    if (settings.musicResumePolicy == 'always' || (settings.musicResumePolicy == 'smart' && elapsed.inMinutes <= 3)) {
       musicPlayer.play();
     }
   }
@@ -1018,9 +923,7 @@ extension AppControllerPlaybackExt on AppController {
   /// and live channels never resume.
   int _resumePositionMs(String sid, int epIdx) {
     if (activeLiveChannelTitle != null) return 0;
-    final saved = history
-        .where((h) => h.sid == sid && h.epIndex == epIdx)
-        .firstOrNull;
+    final saved = history.where((h) => h.sid == sid && h.epIndex == epIdx).firstOrNull;
     if (saved == null) return 0;
     final ms = (saved.sec * 1000).round();
     if (ms <= 3000) return 0;
@@ -1028,13 +931,9 @@ extension AppControllerPlaybackExt on AppController {
     return ms;
   }
 
-  Future<void> _saveCurrentProgress(
-    Duration pos, {
-    int? overrideDurationMs,
-    bool forceCloudReport = false,
-  }) async {
+  Future<void> _saveCurrentProgress(Duration pos, {int? overrideDurationMs, bool forceCloudReport = false}) async {
     final detail = activeDetail;
-    if (core == null || detail == null || detail.pluginId == 'local') {
+    if (core == null || detail == null || AppController.isDirectPluginId(detail.pluginId)) {
       return;
     }
     final lineIdx = activeLineIndex;
@@ -1061,34 +960,26 @@ extension AppControllerPlaybackExt on AppController {
     try {
       final res = await core!.invoke('history.upsert', prog.toJson());
       if (!_disposed && res is List) {
-        history = res
-            .whereType<Map>()
-            .map((e) => WatchProgress.fromJson(Map<String, dynamic>.from(e)))
-            .toList();
+        history = res.whereType<Map>().map((e) => WatchProgress.fromJson(Map<String, dynamic>.from(e))).toList();
         notifyListeners();
       }
       final epId = ep?.id ?? '';
-      if (accountProfiles.containsKey(detail.pluginId) &&
-          epId.isNotEmpty &&
-          rawPosMs > 0) {
+      if (accountProfiles.containsKey(detail.pluginId) && epId.isNotEmpty && rawPosMs > 0) {
         final now = DateTime.now();
         final reportKey = '${detail.pluginId}:${detail.id}:$epId';
         final prevReportAt = _lastCloudReportByKey[reportKey];
         final shouldReport = forceCloudReport
             ? (_lastForcedReportSig != '$reportKey:$rawPosMs' ||
-                _lastForcedReportAt == null ||
-                now.difference(_lastForcedReportAt!).inMilliseconds >= 1500)
-            : (prevReportAt == null ||
-                now.difference(prevReportAt).inSeconds >= 20);
+                  _lastForcedReportAt == null ||
+                  now.difference(_lastForcedReportAt!).inMilliseconds >= 1500)
+            : (prevReportAt == null || now.difference(prevReportAt).inSeconds >= 20);
         if (shouldReport) {
           _lastCloudReportByKey[reportKey] = now;
           if (forceCloudReport) {
             _lastForcedReportSig = '$reportKey:$rawPosMs';
             _lastForcedReportAt = now;
           }
-          final watchedMs = _episodeWatchedMs > 0
-              ? _episodeWatchedMs
-              : math.max(1500, rawPosMs);
+          final watchedMs = _episodeWatchedMs > 0 ? _episodeWatchedMs : math.max(1500, rawPosMs);
           final accMs = math.max(1000, watchedMs);
           unawaited(
             core!

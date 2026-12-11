@@ -409,6 +409,21 @@ fun RootScreen(initialRoute: String? = null) {
                                 onPlay = { sid -> nav.navigate(Routes.player(sid, 1)) },
                             )
                         }
+                        composable(
+                            "tg/preview/{username}?msgId={msgId}",
+                            arguments = listOf(
+                                navArgument("username") { type = NavType.StringType },
+                                navArgument("msgId") { type = NavType.IntType; defaultValue = 0 },
+                            ),
+                        ) { e ->
+                            val args = requireNotNull(e.arguments)
+                            app.iduanju.tg.TGChannelPreviewScreen(
+                                username = android.net.Uri.decode(args.getString("username").orEmpty()),
+                                focusMsgId = args.getInt("msgId"),
+                                onBack = { nav.popBackStack() },
+                                onPlay = { sid -> nav.navigate(Routes.player(sid, 1)) },
+                            )
+                        }
                         composable("webdav") { app.iduanju.ui.profile.WebDAVSyncScreen(onBack = { nav.popBackStack() }) }
                         composable("hongguo-login") { app.iduanju.ui.profile.HongguoLoginScreen(onBack = { nav.popBackStack() }) }
                         composable("sources") { app.iduanju.ui.profile.SourcesScreen(onBack = { nav.popBackStack() }) }
