@@ -59,6 +59,7 @@ struct MusicHomeView: View {
     @State var archiveDrag: CGFloat = 0
     @State var archiveLastIdx: Int = 0
     @State var librarySegment = 0
+    @State var playlistQuery = ""
     @State var showAddNASSheet = false
     @State var showImportMF = false
     @State var showNewPlaylistAlert = false
