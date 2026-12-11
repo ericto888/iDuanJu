@@ -105,7 +105,7 @@ struct ProfileView: View {
     private struct LoginTarget: Identifiable { let id: String }
 
     @ViewBuilder private var updateSection: some View {
-        DSSection("版本与更新", separatorInset: 58) {
+        DSSection("版本列表", separatorInset: 58) {
             DSRow(
                 "iOS 版本列表",
                 icon: "clock.arrow.circlepath",
@@ -116,31 +116,7 @@ struct ProfileView: View {
                 showReleaseList = true
             }
             DSRow(
-                "检查更新",
-                icon: "arrow.triangle.2.circlepath.circle",
-                value: updater.checking ? "检查中…" : updater.currentVersionString,
-                chevron: true
-            ) {
-                Task {
-                    if let msg = await updater.manualCheck() {
-                        message = msg
-                    }
-                }
-            }
-            DSToggleRow(
-                "自动检测更新",
-                isOn: Binding(
-                    get: { updater.autoCheckEnabled },
-                    set: { enabled in
-                        updater.setAutoCheckEnabled(enabled)
-                        message = enabled ? "已开启启动自动检测更新" : "已关闭自动检测更新"
-                    }
-                ),
-                icon: "sparkles",
-                subtitle: "启动时自动检查 GitHub 新版本，关闭后仍可手动检查"
-            )
-            DSRow(
-                "更新加速镜像",
+                "下载加速镜像",
                 icon: "network",
                 subtitle: "国内网络可配置 GitHub 加速前缀",
                 value: updater.mirrorLabel,
