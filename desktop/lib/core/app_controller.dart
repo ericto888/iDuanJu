@@ -227,7 +227,7 @@ class AppController extends ChangeNotifier {
   List<AppReleaseInfo> releaseList = const [];
   bool isInstalledWindows = false;
   String? installingReleaseTag;
-  String get appVersion => (core?.appVersion.isNotEmpty ?? false) ? core!.appVersion : '1.0.21';
+  String get appVersion => (core?.appVersion.isNotEmpty ?? false) ? core!.appVersion : '1.0.22';
   final Map<String, Future<bool>> _inflightDomainAuth = {};
   final Map<String, DateTime> _deniedDomainAuthUntil = {};
   Future<void> _domainDialogSerial = Future.value();
@@ -279,6 +279,8 @@ class AppController extends ChangeNotifier {
   bool searchingMusic = false;
   String musicSearchQuery = '';
   int musicSearchTrigger = 0;
+  MusicTrack? pendingAlbumTrack;
+  int musicAlbumTrigger = 0;
   double musicVolume = 1.0;
   bool musicMuted = false;
   DateTime? _musicInterruptedAt;
@@ -992,6 +994,9 @@ class AppController extends ChangeNotifier {
       videoVolume = settings.videoVolume.clamp(0.0, 1.0).toDouble();
       videoMuted = videoVolume <= 0.001;
       unawaited(videoPlayer.setVolume(effectiveVideoVolume * 100.0).catchError((_) {}));
+      musicVolume = settings.musicVolume.clamp(0.0, 1.0).toDouble();
+      musicMuted = musicVolume <= 0.001;
+      unawaited(musicPlayer.setVolume(effectiveMusicVolume * 100.0).catchError((_) {}));
       await _configureMpvProperties(useHardware: settings.hardwareDecode);
       await _applyMusicEqPreset(settings.musicEqPreset);
       if (!settings.onboardingCompleted) {
