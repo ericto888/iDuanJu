@@ -8,6 +8,7 @@ import '../core/app_controller.dart';
 import '../core/tg_models.dart';
 import '../theme/doodle_kit.dart';
 import '../theme/idj_theme.dart';
+import '../theme/motion_kit.dart';
 import '../widgets/desktop_chrome.dart';
 
 part 'telegram/telegram_preview_and_viewer.dart';
@@ -1063,7 +1064,6 @@ class _TgPostCard extends StatefulWidget {
   final TgPost post;
   final TgChannel? channel;
   final bool highlighted;
-  final ValueChanged<TgPost>? onPostUpgraded;
 
   const _TgPostCard({
     super.key,
@@ -1071,7 +1071,6 @@ class _TgPostCard extends StatefulWidget {
     required this.post,
     this.channel,
     this.highlighted = false,
-    this.onPostUpgraded,
   });
 
   @override
@@ -1411,7 +1410,7 @@ class _TgPostCardState extends State<_TgPostCard> {
             setState(() => _revealedSpoilers.add(index));
             return;
           }
-          unawaited(ctrl.openTelegramMedia(p, index, onPostUpgraded: widget.onPostUpgraded));
+          unawaited(ctrl.openTelegramMedia(p, index));
         },
         child: ClipRRect(
           borderRadius: BorderRadius.circular(radius),

@@ -361,5 +361,16 @@ import UIKit
         isPiPActive = active
         if !active { transport.suppress() }
     }
+    func setBackgroundAudioOnly(_ enabled: Bool) {
+        if enabled {
+            if !isPiPActive && view.playerLayer.player != nil {
+                view.playerLayer.player = nil
+            }
+        } else {
+            if view.playerLayer.player !== player {
+                view.playerLayer.player = player
+            }
+        }
+    }
     var routeLabel: String { "AVPlayer" }
 }

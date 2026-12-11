@@ -22,6 +22,7 @@ struct SourcesView: View {
     }()
     @State private var autoNext: Bool = UserDefaults.standard.object(forKey: "stv.player.autoNext") as? Bool ?? true
     @State private var autoNextDrama: Bool = UserDefaults.standard.object(forKey: "stv.player.autoNextDrama") as? Bool ?? true
+    @State private var backgroundPlay: Bool = UserDefaults.standard.bool(forKey: "stv.player.backgroundPlay")
 
     private static let rateOptions: [Double] = [0.75, 1.0, 1.25, 1.5, 2.0]
 
@@ -128,6 +129,10 @@ struct SourcesView: View {
                 autoNextDrama = $0
                 UserDefaults.standard.set($0, forKey: "stv.player.autoNextDrama")
             }), icon: "sparkles.tv", subtitle: "追完最后一集后自动衔接下一部推荐短剧")
+            DSToggleRow("后台播放（熄屏听剧）", isOn: Binding(get: { backgroundPlay }, set: {
+                backgroundPlay = $0
+                UserDefaults.standard.set($0, forKey: "stv.player.backgroundPlay")
+            }), icon: "headphones", subtitle: "切到后台或锁屏时保持音频继续播放，不中断连播")
             VStack(alignment: .leading, spacing: 12) {
                 DSRowLabel(title: "长视频预缓冲", icon: "arrow.down.circle", subtitle: "播放时从当前位置向后预先下载到本机，弱网下拖动/连续观看更流畅；短剧仍按预加载后续 3–4 集")
                 SegmentedTabs(items: BufferSettings.options, selection: $bufferMB, label: { BufferSettings.label($0) }, idPrefix: "settings.prebuffer")

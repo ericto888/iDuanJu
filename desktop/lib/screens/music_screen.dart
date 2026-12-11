@@ -20,12 +20,15 @@ class MusicScreen extends StatefulWidget {
 
 class _MusicScreenState extends State<MusicScreen> {
   final _searchCtrl = TextEditingController();
+  final _playlistFilterCtrl = TextEditingController();
 
   int get _subTab => widget.ctrl.musicSubTab;
   set _subTab(int idx) => widget.ctrl.setMusicSubTab(idx);
   String _chartPlatformFilter = 'all';
+  String _playlistFilter = '';
   bool _showingSearch = false;
   int _lastSearchTrigger = 0;
+  int _lastAlbumTrigger = 0;
 
   // Inline tracklist drawer/view for opened Chart / Playlist / Daily / FM / NAS
   String? _openedCollectionTitle;
@@ -38,6 +41,7 @@ class _MusicScreenState extends State<MusicScreen> {
   void initState() {
     super.initState();
     _lastSearchTrigger = widget.ctrl.musicSearchTrigger;
+    _lastAlbumTrigger = widget.ctrl.musicAlbumTrigger;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       widget.ctrl.ensureMusicHubLoaded();
     });
@@ -46,6 +50,7 @@ class _MusicScreenState extends State<MusicScreen> {
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _playlistFilterCtrl.dispose();
     super.dispose();
   }
 
@@ -73,6 +78,26 @@ class _MusicScreenState extends State<MusicScreen> {
         _loadingCollection = false;
       });
     }
+  }
+
+  Future<void> _openAlbumForTrack(MusicTrack track) async {
+    final album = track.album.trim();
+    if (album.isEmpty) return;
+    if (_subTab == 3) _subTab = 0;
+    setState(() {
+      _showingSearch = false;
+      _openedCollectionTitle = album;
+      _openedCollectionSubtitle = track.artist.trim().isNotEmpty ? '专辑 · ${track.artist}' : '专辑曲目列表';
+      _openedCollectionCover = track.cover;
+      _openedCollectionTracks = null;
+      _loadingCollection = true;
+    });
+    final fetched = await widget.ctrl.fetchAlbumTracks(track);
+    if (!mounted) return;
+    setState(() {
+      _openedCollectionTracks = fetched;
+      _loadingCollection = false;
+    });
   }
 
   void _openStaticCollection(String title, String subtitle, String cover, List<MusicTrack> tracks) {
@@ -103,6 +128,15 @@ class _MusicScreenState extends State<MusicScreen> {
       _searchCtrl.text = ctrl.musicSearchQuery;
       _showingSearch = true;
       _openedCollectionTitle = null;
+    }
+    if (ctrl.musicAlbumTrigger != _lastAlbumTrigger) {
+      _lastAlbumTrigger = ctrl.musicAlbumTrigger;
+      final albumTrack = ctrl.pendingAlbumTrack;
+      if (albumTrack != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _openAlbumForTrack(albumTrack);
+        });
+      }
     }
     final sources = ctrl.unifiedMusicSources;
 
@@ -311,42 +345,104 @@ class _MusicScreenState extends State<MusicScreen> {
               ),
             ),
 
-            // Recommended Playlists Section
+            // Recommended Playlists Section with inline playlist search (#117)
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.only(top: 26, bottom: 14),
-                child: YMDoodleSectionHeader(
-                  title: '推荐歌单',
-                  note: '${ctrl.musicPlaylists.length} 个精选歌单',
-                  trailing: YMAsyncButton(
-                    label: '刷新',
-                    loadingLabel: '刷新中…',
-                    icon: Icons.refresh_rounded,
-                    height: 30,
-                    loading: ctrl.loadingMusicHub,
-                    onPressed: () => ctrl.ensureMusicHubLoaded(force: true),
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    YMDoodleSectionHeader(
+                      title: '推荐歌单',
+                      note: _playlistFilter.trim().isEmpty
+                          ? '${ctrl.musicPlaylists.length} 个精选歌单'
+                          : '筛选中',
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 210,
+                            height: 30,
+                            child: TextField(
+                              controller: _playlistFilterCtrl,
+                              onChanged: (v) => setState(() => _playlistFilter = v),
+                              style: TextStyle(color: c.text, fontSize: 12),
+                              decoration: InputDecoration(
+                                hintText: '搜索歌单名称 / 简介…',
+                                hintStyle: TextStyle(color: c.tertiary, fontSize: 11.5),
+                                prefixIcon: Icon(Icons.search_rounded, size: 15, color: c.secondary),
+                                suffixIcon: _playlistFilter.isNotEmpty
+                                    ? IconButton(
+                                        padding: EdgeInsets.zero,
+                                        icon: Icon(Icons.close_rounded, size: 14, color: c.secondary),
+                                        onPressed: () {
+                                          _playlistFilterCtrl.clear();
+                                          setState(() => _playlistFilter = '');
+                                        },
+                                      )
+                                    : null,
+                                filled: true,
+                                fillColor: c.surface,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(999),
+                                  borderSide: BorderSide(color: c.hairline),
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(999),
+                                  borderSide: BorderSide(color: c.hairline),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          YMAsyncButton(
+                            label: '刷新',
+                            loadingLabel: '刷新中…',
+                            icon: Icons.refresh_rounded,
+                            height: 30,
+                            loading: ctrl.loadingMusicHub,
+                            onPressed: () => ctrl.ensureMusicHubLoaded(force: true),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
 
-            SliverPadding(
-              padding: const EdgeInsets.only(bottom: 92),
-              sliver: SliverGrid(
-                delegate: SliverChildBuilderDelegate(
-                  (_, i) {
-                    final pl = ctrl.musicPlaylists[i];
-                    return _PlaylistTile(playlist: pl, onTap: () => _openPlaylist(pl));
-                  },
-                  childCount: ctrl.musicPlaylists.length,
-                ),
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: cols,
-                  crossAxisSpacing: 16,
-                  mainAxisSpacing: 20,
-                  childAspectRatio: 0.76,
-                ),
-              ),
+            Builder(
+              builder: (_) {
+                final q = _playlistFilter.trim().toLowerCase();
+                final allPlaylists = [
+                  ...ctrl.musicPlaylists,
+                  ...ctrl.musicCloudPlaylists,
+                ];
+                final filteredPlaylists = q.isEmpty
+                    ? ctrl.musicPlaylists
+                    : allPlaylists
+                        .where((pl) => pl.name.toLowerCase().contains(q) || pl.subtitle.toLowerCase().contains(q))
+                        .toList();
+                return SliverPadding(
+                  padding: const EdgeInsets.only(bottom: 92),
+                  sliver: SliverGrid(
+                    delegate: SliverChildBuilderDelegate(
+                      (_, i) {
+                        final pl = filteredPlaylists[i];
+                        return _PlaylistTile(playlist: pl, onTap: () => _openPlaylist(pl));
+                      },
+                      childCount: filteredPlaylists.length,
+                    ),
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: cols,
+                      crossAxisSpacing: 16,
+                      mainAxisSpacing: 20,
+                      childAspectRatio: 0.76,
+                    ),
+                  ),
+                );
+              },
             ),
           ],
         );
@@ -487,6 +583,7 @@ class _MusicScreenState extends State<MusicScreen> {
                   ctrl.playMusicTrack(t, queue: ctrl.musicFavorites);
                 },
                 onPlayNext: () => ctrl.playTrackNextInQueue(t),
+                onOpenAlbum: t.album.trim().isNotEmpty ? () => _openAlbumForTrack(t) : null,
                 onToggleFav: () => ctrl.toggleMusicFavorite(t),
               )),
         const SizedBox(height: 26),
@@ -1180,6 +1277,7 @@ class _MusicScreenState extends State<MusicScreen> {
                             ctrl.playMusicTrack(t, queue: ctrl.musicResults);
                           },
                           onPlayNext: () => ctrl.playTrackNextInQueue(t),
+                          onOpenAlbum: t.album.trim().isNotEmpty ? () => _openAlbumForTrack(t) : null,
                           onToggleFav: () => ctrl.toggleMusicFavorite(t),
                         );
                       },
@@ -1279,6 +1377,7 @@ class _MusicScreenState extends State<MusicScreen> {
                             ctrl.playMusicTrack(t, queue: tracks);
                           },
                           onPlayNext: () => ctrl.playTrackNextInQueue(t),
+                          onOpenAlbum: t.album.trim().isNotEmpty ? () => _openAlbumForTrack(t) : null,
                           onToggleFav: () => ctrl.toggleMusicFavorite(t),
                         );
                       },
@@ -1636,6 +1735,7 @@ class _MusicTrackRowTile extends StatelessWidget {
   final bool favorited;
   final VoidCallback onTap;
   final VoidCallback? onPlayNext;
+  final VoidCallback? onOpenAlbum;
   final VoidCallback onToggleFav;
 
   const _MusicTrackRowTile({
@@ -1645,6 +1745,7 @@ class _MusicTrackRowTile extends StatelessWidget {
     required this.favorited,
     required this.onTap,
     this.onPlayNext,
+    this.onOpenAlbum,
     required this.onToggleFav,
   });
 
@@ -1718,6 +1819,15 @@ class _MusicTrackRowTile extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               Text(track.platform, style: TextStyle(color: c.tertiary, fontSize: 11.5)),
+              if (onOpenAlbum != null) ...[
+                const SizedBox(width: 2),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: '查看专辑：${track.album}',
+                  onPressed: onOpenAlbum,
+                  icon: Icon(Icons.album_outlined, color: c.secondary, size: 18),
+                ),
+              ],
               if (onPlayNext != null) ...[
                 const SizedBox(width: 4),
                 IconButton(

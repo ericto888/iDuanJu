@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
@@ -119,13 +120,11 @@ private fun TvAppShell(m: TvAppModel) {
     ) {
         Box(Modifier.fillMaxSize().onPreviewKeyEvent { m.dispatcher.preview(it) { m.back() } }) {
             TvAppBody(m)
-            if (m.isAtTabRoot) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomStart) { TvKeyHint() }
-            if (showTouchExitPill) {
+            if (showTouchExitPill && m.isAtTabRoot) {
                 Row(
                     Modifier
-                        .align(Alignment.TopEnd)
-                        .statusBarsPadding()
-                        .padding(top = 12.dp, end = 16.dp)
+                        .align(Alignment.BottomEnd)
+                        .padding(bottom = 12.dp, end = 16.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(Color(0xD916161C))
                         .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
@@ -156,11 +155,13 @@ private fun TvAppShell(m: TvAppModel) {
 
 @Composable
 private fun TvAppBody(m: TvAppModel) {
-    Row(Modifier.fillMaxSize()) {
-        if (m.isAtTabRoot && m.registry.pageScope != null) {
-            TvRail(m.currentTab) { switchTab(m.nav, m.registry, it) }
+    Box(Modifier.fillMaxSize().background(Color(0xFF0A0A0C))) {
+        TvNavHost(m.nav, Modifier.fillMaxSize())
+        if (m.isAtTabRoot) {
+            Box(Modifier.align(Alignment.CenterStart)) {
+                TvRail(m.currentTab) { switchTab(m.nav, m.registry, it) }
+            }
         }
-        TvNavHost(m.nav, Modifier.weight(1f).fillMaxSize())
     }
 }
 
