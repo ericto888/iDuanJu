@@ -1486,9 +1486,12 @@ struct HomeView: View {
     }
 }
 
-/// Connects the active Home page's real vertical scroll view to the native iOS tab bar.
-/// The horizontal source pager is deliberately excluded as a candidate, but its vertical
-/// descendants remain eligible.
+/// Connects the active Home page's primary vertical scroll view to the native iOS tab bar.
+///
+/// Home uses a horizontal source pager, so SwiftUI's automatic scroll-view discovery can
+/// select the pager (or miss the nested vertical feed). Bind the visible vertical feed to
+/// the navigation controller that owns the active tab, and keep the hosting controller in
+/// sync for UIKit's scroll-edge observers.
 private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
     let activeSourceKey: String
     let activeTabKey: String
@@ -1510,7 +1513,7 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
         private var isHomeActive = false
         private var retryIndex = 0
         private var retryWorkItem: DispatchWorkItem?
-        private let retryDelays: [TimeInterval] = [0, 0.05, 0.2, 0.5, 1.0]
+        private let retryDelays: [TimeInterval] = [0, 0.05, 0.15, 0.35, 0.75, 1.5, 3.0]
 
         override func viewDidLoad() {
             super.viewDidLoad()
@@ -1587,32 +1590,72 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
         }
 
-        private func activeHostViewController() -> UIViewController? {
-            navigationController?.topViewController ?? parent
+        /// The active SwiftUI Tab is hosted inside a NavigationStack. The navigation
+        /// controller is the tab's content controller; setting only the nested hosting
+        /// controller can leave the native tab bar observing a different scroll view.
+        private func bindingControllers() -> [UIViewController] {
+            var result: [UIViewController] = []
+            func append(_ controller: UIViewController?) {
+                guard let controller, !result.contains(where: { $0 === controller }) else { return }
+                result.append(controller)
+            }
+
+            append(navigationController)
+            append(navigationController?.topViewController)
+
+            var ancestor = parent
+            while let controller = ancestor {
+                append(controller)
+                ancestor = controller.parent
+            }
+            append(self)
+            return result
+        }
+
+        private func isBound(_ target: UIScrollView, in window: UIWindow) -> Bool {
+            bindingControllers().contains { controller in
+                guard let root = controller.viewIfLoaded,
+                      root.window === window,
+                      target.isDescendant(of: root) else { return false }
+                return controller.contentScrollView(for: .bottom) === target
+            }
         }
 
         private func hasValidBinding() -> Bool {
             guard #available(iOS 18.0, *),
-                  let host = activeHostViewController(),
-                  let window = host.viewIfLoaded?.window,
-                  let target = host.contentScrollView(for: .bottom) else { return false }
-            guard target.window === window, target.isDescendant(of: host.view) else { return false }
-            let frame = target.convert(target.bounds, to: window)
-            return frame.width >= 160
-                && frame.height >= 200
-                && frame.minX <= window.bounds.midX
-                && frame.maxX >= window.bounds.midX
+                  let window = viewIfLoaded?.window else { return false }
+
+            return bindingControllers().contains { controller in
+                guard let root = controller.viewIfLoaded,
+                      root.window === window,
+                      let target = controller.contentScrollView(for: .bottom),
+                      target.window === window,
+                      target.isDescendant(of: root) else { return false }
+                let frame = target.convert(target.bounds, to: window)
+                return frame.width >= 160
+                    && frame.height >= 200
+                    && frame.minX <= window.bounds.midX
+                    && frame.maxX >= window.bounds.midX
+            }
         }
 
         private func bindActiveVerticalScrollView() {
             guard #available(iOS 18.0, *),
-                  let host = activeHostViewController(),
-                  let rootView = host.viewIfLoaded,
-                  let window = rootView.window else { return }
+                  let window = viewIfLoaded?.window else { return }
 
-            let screen = window.bounds
-            let screenMidX = screen.midX
-            var best: (scrollView: UIScrollView, area: CGFloat)?
+            // Scan only the active tab's navigation hierarchy. This excludes presented
+            // sheets and other tabs, while retaining vertical lists nested in Home's
+            // horizontal source pager.
+            let roots = bindingControllers().compactMap { controller -> UIView? in
+                guard let root = controller.viewIfLoaded, root.window === window else { return nil }
+                return root
+            }
+            guard let rootView = roots.first(where: { $0.bounds.width >= 160 && $0.bounds.height >= 200 }) else {
+                return
+            }
+
+            let viewport = window.bounds
+            var candidates: [(scrollView: UIScrollView, score: CGFloat)] = []
 
             func scan(_ candidateView: UIView) {
                 guard !candidateView.isHidden, candidateView.alpha > 0.01 else { return }
@@ -1620,40 +1663,46 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
                 if let scrollView = candidateView as? UIScrollView {
                     let bounds = scrollView.bounds
                     let frame = scrollView.convert(bounds, to: window)
-                    let visible = frame.intersection(screen)
-                    let isHorizontallyScrollable = scrollView.contentSize.width > bounds.width + 20
-                    let isVerticallyScrollable = scrollView.contentSize.height > bounds.height + 20
-                    let isVerticalCandidate = scrollView.isScrollEnabled
-                        && isVerticallyScrollable
-                        && scrollView.contentSize.width <= bounds.width + 8
-                        && !isHorizontallyScrollable
-                    let belongsToCurrentPage = frame.minX <= screenMidX && frame.maxX >= screenMidX
+                    let visible = frame.intersection(viewport)
+                    let verticalOverflow = scrollView.contentSize.height - bounds.height
+                    let horizontalOverflow = scrollView.contentSize.width - bounds.width
+                    // SwiftUI vertical feeds can be a few points wider than their viewport
+                    // because of safe-area and card insets. Do not reject them using a
+                    // strict content-width equality check. The dominant overflow direction
+                    // distinguishes the horizontal source pager and category chip strips.
+                    let isPrimaryVerticalCandidate = scrollView.isScrollEnabled
+                        && verticalOverflow > 20
+                        && verticalOverflow > max(24, horizontalOverflow * 0.75)
+                    let crossesViewportCenter = frame.minX <= viewport.midX && frame.maxX >= viewport.midX
 
-                    // Exclude the horizontal pager itself, not its descendants. A vertical
-                    // ScrollView nested inside a horizontal pager is the intended target.
-                    if isVerticalCandidate,
-                       belongsToCurrentPage,
+                    if isPrimaryVerticalCandidate,
+                       crossesViewportCenter,
                        visible.width >= 160,
                        visible.height >= 200 {
-                        let area = visible.width * visible.height
-                        if best == nil || area > best!.area {
-                            best = (scrollView, area)
-                        }
+                        let visibleArea = visible.width * visible.height
+                        let verticalDominance = verticalOverflow / max(1, verticalOverflow + max(0, horizontalOverflow))
+                        let score = visibleArea * (1 + min(verticalDominance, 1) * 0.1)
+                        candidates.append((scrollView, score))
                     }
                 }
 
-                for subview in candidateView.subviews {
-                    scan(subview)
-                }
+                candidateView.subviews.forEach(scan)
             }
 
             scan(rootView)
-            guard let target = best?.scrollView else { return }
-            let current = host.contentScrollView(for: .bottom)
-            if current !== target || current?.window !== window {
-                host.setContentScrollView(target, for: .bottom)
+            guard let target = candidates.max(by: { $0.score < $1.score })?.scrollView else { return }
+
+            // Set the same exact feed on the tab's navigation controller and its visible
+            // hosting controller. This keeps the native bottom-bar observer and the
+            // NavigationStack scroll-edge observer aligned.
+            for controller in bindingControllers() {
+                guard let root = controller.viewIfLoaded,
+                      root.window === window,
+                      target.isDescendant(of: root) else { continue }
+                if controller.contentScrollView(for: .bottom) !== target {
+                    controller.setContentScrollView(target, for: .bottom)
+                }
             }
         }
     }
 }
-
