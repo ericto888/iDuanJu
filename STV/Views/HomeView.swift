@@ -1621,12 +1621,14 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
                     let bounds = scrollView.bounds
                     let frame = scrollView.convert(bounds, to: window)
                     let visible = frame.intersection(screen)
-                    let isHorizontallyScrollable = scrollView.contentSize.width > bounds.width + 20
-                    let isVerticallyScrollable = scrollView.contentSize.height > bounds.height + 20
+                    let verticalOverflow = scrollView.contentSize.height - bounds.height
+                    let horizontalOverflow = scrollView.contentSize.width - bounds.width
+                    // A vertical SwiftUI feed may inherit a small horizontal overflow from
+                    // an embedded horizontal tab strip. Prefer the dominant scroll axis
+                    // instead of rejecting the feed solely because its content is wider.
                     let isVerticalCandidate = scrollView.isScrollEnabled
-                        && isVerticallyScrollable
-                        && scrollView.contentSize.width <= bounds.width + 8
-                        && !isHorizontallyScrollable
+                        && verticalOverflow > 20
+                        && verticalOverflow > max(24, horizontalOverflow * 0.75)
                     let belongsToCurrentPage = frame.minX <= screenMidX && frame.maxX >= screenMidX
 
                     // Exclude the horizontal pager itself, not its descendants. A vertical
