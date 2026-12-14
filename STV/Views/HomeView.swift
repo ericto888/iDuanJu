@@ -1612,15 +1612,6 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
             return result
         }
 
-        private func isBound(_ target: UIScrollView, in window: UIWindow) -> Bool {
-            bindingControllers().contains { controller in
-                guard let root = controller.viewIfLoaded,
-                      root.window === window,
-                      target.isDescendant(of: root) else { return false }
-                return controller.contentScrollView(for: .bottom) === target
-            }
-        }
-
         private func hasValidBinding() -> Bool {
             guard #available(iOS 18.0, *),
                   let window = viewIfLoaded?.window else { return false }
