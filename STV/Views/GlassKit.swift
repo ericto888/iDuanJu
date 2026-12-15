@@ -402,6 +402,12 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
             }
             if observedScrollView == nil || observedScrollView?.window == nil {
                 scheduleAttach()
+            } else if let sv = observedScrollView, !isEffectivelyVisible(sv) {
+                scheduleAttach()
+            } else if currentProgress <= 0.001, let front = frontmostScrollView(), front !== observedScrollView {
+                // The page under the bar changed (KeptPages keeps the old page alive); rebind to the
+                // scroll view that is actually frontmost and hit-testable.
+                scheduleAttach()
             }
         }
 
@@ -522,7 +528,13 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
                 for sub in v.subviews { scan(sub) }
             }
             scan(searchRoot)
-            guard let target = best?.sv else { return false }
+            let target: UIScrollView
+            if let front = frontmostScrollView() {
+                target = front
+            } else {
+                guard let best = best else { return false }
+                target = best.sv
+            }
             if observedScrollView === target, offsetObs != nil { return true }
 
             offsetObs?.invalidate()
@@ -554,6 +566,42 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
             }
             return true
         }
+
+        /// The scroll view under the center of this screen. A plain subtree scan also sees the home tab
+        /// and inactive `KeptPages` pages, whose scroll views are covered or non-hit-testable; hit-testing
+        /// picks the one the user is actually scrolling.
+        private func frontmostScrollView() -> UIScrollView? {
+            guard let window else { return nil }
+            let myFrame = convert(bounds, to: window)
+            let visibleMe = myFrame.intersection(window.bounds)
+            guard !visibleMe.isNull, visibleMe.width >= 120, visibleMe.height >= 200 else { return nil }
+            var v = window.hitTest(CGPoint(x: visibleMe.midX, y: visibleMe.midY), with: nil)
+            while let cur = v {
+                if let sv = cur as? UIScrollView, isEligible(sv, visibleMe: visibleMe) { return sv }
+                v = cur.superview
+            }
+            return nil
+        }
+
+        private func isEligible(_ sv: UIScrollView, visibleMe: CGRect) -> Bool {
+            guard let window, sv.isScrollEnabled, !isDescendant(of: sv) else { return false }
+            let isHorizontal = (sv.alwaysBounceHorizontal && !sv.alwaysBounceVertical)
+                || (sv.contentSize.width > sv.bounds.width + 20 && sv.contentSize.height <= sv.bounds.height + 2)
+                || (sv.isPagingEnabled && sv.contentSize.width > sv.bounds.width + 10)
+            guard !isHorizontal else { return false }
+            let f = sv.convert(sv.bounds, to: window)
+            let ov = f.intersection(visibleMe)
+            return !ov.isNull && ov.width >= max(160, visibleMe.width * 0.6) && ov.height >= max(200, visibleMe.height * 0.45)
+        }
+
+        private func isEffectivelyVisible(_ v: UIView) -> Bool {
+            var cur: UIView? = v
+            while let c = cur {
+                if c.isHidden || c.alpha < 0.01 { return false }
+                cur = c.superview
+            }
+            return true
+        }
     }
 }
 
@@ -574,11 +622,15 @@ private struct CollapsibleTopBarModifier<Bar: View>: ViewModifier {
     let collapsible: Bool
     let frostedTop: Bool
     let bar: Bar
+    @Environment(\.rootTabActive) private var rootTabActive
     @State private var metrics = TopBarMetrics()
     @State private var collapseProgress: CGFloat = 0
 
     func body(content: Content) -> some View {
-        let clamped = collapsible ? min(max(collapseProgress, 0), 1) : 0
+        // A root page that is kept alive behind another tab must not follow that tab's scrolling:
+        // its observer would otherwise bind to the frontmost scroll view of the other page.
+        let canCollapse = collapsible && rootTabActive
+        let clamped = canCollapse ? min(max(collapseProgress, 0), 1) : 0
         // Slide all the way past the physical top screen edge (including status bar / Dynamic Island)
         // so scrolled cards bleed edge-to-edge to the very top once collapsed.
         let travel = max(metrics.globalBottom, metrics.height + 56, 96)
@@ -600,7 +652,7 @@ private struct CollapsibleTopBarModifier<Bar: View>: ViewModifier {
         }
             .background {
                 if collapsible {
-                    TopBarScrollCollapseObserver(enabled: collapsible, travel: travel, currentProgress: collapseProgress) { next, animated in
+                    TopBarScrollCollapseObserver(enabled: canCollapse, travel: travel, currentProgress: collapseProgress) { next, animated in
                         if abs(next - collapseProgress) > 0.008 || (next == 0 && collapseProgress > 0) || (next == 1 && collapseProgress < 1) {
                             if animated {
                                 withAnimation(.easeOut(duration: 0.22)) { collapseProgress = next }
@@ -652,7 +704,7 @@ private struct CollapsibleTopBarModifier<Bar: View>: ViewModifier {
                         }
                     }
             }
-            .compatOnChange(of: collapsible) { on in
+            .compatOnChange(of: canCollapse) { on in
                 if !on && collapseProgress > 0 {
                     withAnimation(.easeOut(duration: 0.2)) { collapseProgress = 0 }
                 }
