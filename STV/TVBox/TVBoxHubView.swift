@@ -46,11 +46,19 @@ struct TVBoxHubView: View {
 
     var body: some View {
         let s = Subject(store, adult: gate.unlocked, paired: paired)
-        content(s)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .liquidTopBar(frostedTop: true) { header(s) }
-            .dsAmbient(cool: hub.mode == .live)
-            .toolbar(.hidden, for: .navigationBar)
+        GeometryReader { geo in
+            // The header is the first item of each page's scroll content, so it scrolls out 1:1 and the
+            // list can run under the status bar (the system edge effect frosts it on iOS 26+).
+            let pageHeader = VStack(spacing: 0) {
+                Color.clear.frame(height: geo.safeAreaInsets.top)
+                header(s)
+            }
+            content(s, header: pageHeader)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea(edges: .top)
+        }
+        .dsAmbient(cool: hub.mode == .live)
+        .toolbar(.hidden, for: .navigationBar)
             .overlay { if hub.acting { DSBusyOverlay(label: "正在执行…") } }
             .animation(DS.panel, value: hub.acting)
             .sheet(isPresented: $picking) { if let repo = s.repo { picker(repo, s) } }
@@ -152,7 +160,7 @@ struct TVBoxHubView: View {
 
     // MARK: Content
 
-    @ViewBuilder private func content(_ s: Subject) -> some View {
+    @ViewBuilder private func content<H: View>(_ s: Subject, header: H) -> some View {
         if !store.loaded {
             DSLoading()
         } else if let repo = s.repo {
@@ -160,7 +168,7 @@ struct TVBoxHubView: View {
                 HubState("配置无法读取", systemImage: "exclamationmark.triangle", message: e, actionTitle: "去配置管理") { Router.push(.tvboxConfig) }
             } else {
                 KeptPages(current: hub.mode, limit: 2) { mode in
-                    if mode == .vod { vod(repo, s) } else { live(repo, s) }
+                    if mode == .vod { vod(repo, s, header: header) } else { live(repo, s, header: header) }
                 }
             }
         } else {
@@ -168,20 +176,23 @@ struct TVBoxHubView: View {
         }
     }
 
-    @ViewBuilder private func vod(_ repo: TVBoxRepo, _ s: Subject) -> some View {
+    @ViewBuilder private func vod<H: View>(_ repo: TVBoxRepo, _ s: Subject, header: H) -> some View {
         if let site = s.site {
-            VodPages(pane: hub.site(site.uid, s.stamp), search: hub.search, hub: hub, repo: repo, site: site, block: s.block) { asking = repo }
+            VodPages(pane: hub.site(site.uid, s.stamp), search: hub.search, hub: hub, repo: repo, site: site, block: s.block, header: header) { asking = repo }
         } else {
             HubState("没有可用的点播站点", systemImage: "film.stack", message: "可以在配置里启用站点，或换一个配置。", actionTitle: "去配置管理") { Router.push(.tvboxConfig) }
         }
     }
 
-    @ViewBuilder private func live(_ repo: TVBoxRepo, _ s: Subject) -> some View {
+    @ViewBuilder private func live<H: View>(_ repo: TVBoxRepo, _ s: Subject, header: H) -> some View {
         if let live = s.live {
             if let kind = live.live.kind, let block = repo.block(kind) {
-                VodBlocked(repo: repo, kind: kind, block: block) { asking = repo }
+                VStack(spacing: 0) {
+                    header
+                    VodBlocked(repo: repo, kind: kind, block: block) { asking = repo }
+                }
             } else {
-                LivePage(pane: hub.live(live.uid, s.stamp), live: live).id(live.uid)
+                LivePage(pane: hub.live(live.uid, s.stamp), live: live, header: header).id(live.uid)
             }
         } else {
             HubState("没有直播源", systemImage: "antenna.radiowaves.left.and.right", message: "当前配置没有启用的直播列表。", actionTitle: "去配置管理") { Router.push(.tvboxConfig) }

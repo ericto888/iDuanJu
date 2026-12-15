@@ -36,9 +36,10 @@ struct LiveBar: View {
 }
 
 /// Channels of one live source; a tap plays them in the shared player.
-struct LivePage: View {
+struct LivePage<Header: View>: View {
     @ObservedObject var pane: LivePane
     let live: TVBoxLiveRef
+    let header: Header
     @ObservedObject private var store = TVBoxStore.shared
     @Environment(\.layoutMetrics) private var layout
 
@@ -47,6 +48,7 @@ struct LivePage: View {
         let series = store.liveSeries(live)
         let colCount = layout.isUltra ? 3 : (layout.tier != .compact ? 2 : 1)
         ScrollView {
+            header
             if colCount > 1 {
                 let gridCols = Array(repeating: GridItem(.flexible(), spacing: 18, alignment: .top), count: colCount)
                 LazyVGrid(columns: gridCols, spacing: 2) {
