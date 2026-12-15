@@ -1756,8 +1756,8 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
         /// to sample/lock the content scroll view when a gesture starts, so a mid-gesture
         /// re-registration arrives too late, and rewriting the registration alone does not make
         /// it re-evaluate. So whenever this function actually writes (drift only, never on
-        /// every offset change), it also asks the tab bar controller to re-evaluate its minimize
-        /// behavior via the official iOS 26 entry point.
+        /// every offset change), it also re-assigns the tab bar controller's
+        /// tabBarMinimizeBehavior to prod the system into re-sampling.
         private func reaffirmContentScrollView() {
             guard !isDeactivated else { return }
             guard let sv = boundScrollView else { return }
@@ -1765,9 +1765,13 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
                 guard let hostVC = resolveHomeHostVC() else { return }
                 if hostVC.contentScrollView(for: .bottom) !== sv {
                     hostVC.setContentScrollView(sv, for: .bottom)
-                    // Only on a real write: force the system to re-sample the (now correct)
-                    // content scroll view instead of keeping the one it locked at gesture start.
-                    hostVC.tabBarController?.setNeedsUpdateOfTabBarMinimizeBehavior()
+                    // Only on a real write: re-assert the minimize behavior so the system
+                    // re-samples the (now correct) content scroll view instead of keeping the
+                    // one it locked at gesture start. NOTE: there is no
+                    // setNeedsUpdateOfTabBarMinimizeBehavior() on UITabBarController in the
+                    // real SDK (Xcode 27.2 build failed on it); re-assigning the real
+                    // tabBarMinimizeBehavior property is the only legitimate trigger here.
+                    hostVC.tabBarController?.tabBarMinimizeBehavior = .onScrollDown
                 }
             }
         }
