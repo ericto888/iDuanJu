@@ -77,9 +77,11 @@ struct HomeView: View {
     }
 
     private func shouldMount(_ s: HomeSource) -> Bool {
-        if s == source || visited.contains(s) { return true }
-        guard let cur = sources.firstIndex(of: source), let idx = sources.firstIndex(of: s) else { return false }
-        return abs(cur - idx) <= 1
+        // EXPERIMENT (revert after testing): mount only the active source, so the pager hierarchy holds a single
+        // vertical UIScrollView. Prior behaviour kept the neighbours mounted (`visited` + ±1), which gave iOS 26's
+        // tab bar minimize driver several candidate content scroll views on the home tab. If the bar now expands
+        // while scrolling up, the conflict came from the neighbour pages; if not, it is the outer horizontal pager.
+        return s == source
     }
 
     private func pageCell(_ s: HomeSource) -> some View {
