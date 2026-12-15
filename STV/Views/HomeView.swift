@@ -26,6 +26,11 @@ struct HomeView: View {
     @State private var visited: Set<HomeSource>
     @State private var scrolled: [HomeSource: Bool] = [:]
     @State private var headerCollapse: CGFloat = 0
+    // DIAGNOSTIC ONLY — on-screen tab-bar probe (see TabBarDiag). Hardcoded on:
+    // Codemagic builds Release, so #if DEBUG cannot be used. MUST BE REMOVED
+    // (together with TabBarDiag and BinderVC.updateDiag()) BEFORE MERGING TO MAIN.
+    private let showTabBarDiag = true
+    @StateObject private var tabBarDiag = TabBarDiag.shared
     @State private var headerSpan: VSpan?
     @State private var safeSpan: VSpan?
     @State private var showChannels = false
@@ -192,6 +197,22 @@ struct HomeView: View {
             .allowsHitTesting(false)
         }
         .dsAmbient(visible: !pinned)
+        // DIAGNOSTIC ONLY — temporary on-screen tab-bar probe, remove before merging to main.
+        .overlay(alignment: .bottom) {
+            if showTabBarDiag {
+                Text(tabBarDiag.text)
+                    .font(.system(size: 10, design: .monospaced))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 6))
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 100)
+                    .allowsHitTesting(false)
+            }
+        }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showChannels, onDismiss: { reorderingSources = false; draggingSourceRow = false }) { channelPanel }
         .sheet(item: $editingFolder) { f in
@@ -1520,6 +1541,18 @@ struct HomeView: View {
     }
 }
 
+/// DIAGNOSTIC ONLY — temporary on-screen probe for the home tab-bar expand bug
+/// (v2.1 still only collapses on device; swipe-down to top never expands).
+/// Shows, as plain text on the phone screen, which view controller's
+/// `contentScrollView(for: .bottom)` actually returns the bound vertical scroll
+/// view, so the user can screenshot it without a debug console.
+/// MUST BE REMOVED BEFORE MERGING TO MAIN. Do not ship.
+final class TabBarDiag: ObservableObject {
+    static let shared = TabBarDiag()
+    @Published var text = "reg:- nav:- sel:- y:- bar:- host:-"
+    private init() {}
+}
+
 /// Binds the active page's vertical `UIScrollView` as the home root hosting controller's bottom content scroll view
 /// (on iOS 26+ for native `TabView.tabBarMinimizeBehavior(.onScrollDown)`) and tracks its scroll offset on all iOS
 /// versions to drive smooth top-header collapsing without ever binding to the outer horizontal pager or neighbor pages.
@@ -1774,6 +1807,38 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
                     hostVC.tabBarController?.tabBarMinimizeBehavior = .onScrollDown
                 }
             }
+            // DIAGNOSTIC ONLY — read-only snapshot for the on-screen overlay.
+            updateDiag()
+        }
+
+        /// DIAGNOSTIC ONLY — reads (never writes) which view controller's bottom
+        /// content scroll view is the bound vertical scroll view, and pushes a
+        /// one-line summary to `TabBarDiag.shared` for the on-screen overlay.
+        /// Called on every reaffirm and every contentOffset change. Remove with
+        /// the overlay before merging to main.
+        private func updateDiag() {
+            guard !Thread.isMainThread else {
+                guard let sv = boundScrollView else {
+                    TabBarDiag.shared.text = "reg:- nav:- sel:- y:- bar:- host:nobound"
+                    return
+                }
+                if #available(iOS 26.0, *) {
+                    let hostVC = resolveHomeHostVC()
+                    let reg = hostVC == nil ? "-" : (hostVC!.contentScrollView(for: .bottom) === sv ? "OK" : "WRONG")
+                    let navVC = navigationController
+                    let nav = navVC == nil ? "-" : (navVC!.contentScrollView(for: .bottom) === sv ? "OK" : "WRONG")
+                    let selVC = tabBarController?.selectedViewController
+                    let sel = selVC == nil ? "-" : (selVC!.contentScrollView(for: .bottom) === sv ? "OK" : "WRONG")
+                    let y = Int(sv.contentOffset.y)
+                    let bar = tabBarController.map { Int($0.tabBar.frame.height) } ?? -1
+                    let host = hostVC.map { String(describing: type(of: $0)).components(separatedBy: ".").last?.components(separatedBy: "<").first ?? "-" } ?? "-"
+                    TabBarDiag.shared.text = "reg:\(reg) nav:\(nav) sel:\(sel) y:\(y) bar:\(bar) host:\(host)"
+                } else {
+                    TabBarDiag.shared.text = "reg:- nav:- sel:- y:\(Int(sv.contentOffset.y)) bar:- host:iOS<26"
+                }
+                return
+            }
+            DispatchQueue.main.async { [weak self] in self?.updateDiag() }
         }
 
         private func attachLifecycleObservers(to sv: UIScrollView) {
@@ -1825,6 +1890,9 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
                 // re-affirm synchronously on every offset change so a SwiftUI re-assertion that
                 // happened since the last scroll cannot leave the tab bar watching the wrong view.
                 self.reaffirmContentScrollView()
+                // DIAGNOSTIC ONLY — refresh the on-screen probe even when the
+                // registration had not drifted (y/bar still change on every scroll).
+                self.updateDiag()
                 if let next = self.collapseTracker.handleScroll(scrollView, travel: self.headerTravel) {
                     DispatchQueue.main.async { [weak self] in
                         self?.onHeaderCollapse?(next)
