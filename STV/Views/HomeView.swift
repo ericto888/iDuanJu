@@ -1577,6 +1577,8 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
         private weak var boundScrollView: UIScrollView?
         private var detachProbe: ScrollViewDetachProbe?
         private var hiddenObservation: NSKeyValueObservation?
+        private var trackingObservation: NSKeyValueObservation?
+        private var draggingObservation: NSKeyValueObservation?
         private var offsetObservation: NSKeyValueObservation?
         private var lastLayoutSize: CGSize = .zero
 
@@ -1640,6 +1642,10 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
         private func detachFromCurrentScrollView() {
             offsetObservation?.invalidate()
             offsetObservation = nil
+            trackingObservation?.invalidate()
+            trackingObservation = nil
+            draggingObservation?.invalidate()
+            draggingObservation = nil
             hiddenObservation?.invalidate()
             hiddenObservation = nil
             if let probe = detachProbe {
@@ -1734,9 +1740,41 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
             }
             if #available(iOS 26.0, *) {
                 guard hostVC.contentScrollView(for: .bottom) === sv else { return false }
+                if let nav = navigationController {
+                    guard nav.contentScrollView(for: .bottom) === sv else { return false }
+                }
             }
             guard sv.isDescendant(of: rootView) else { return false }
             return isCandidateVerticalScrollView(sv, visibleAnchor: visibleAnchor, in: window) != nil
+        }
+
+        private func reaffirmContentScrollView() {
+            guard !isDeactivated, let sv = boundScrollView else { return }
+            if #available(iOS 26.0, *) {
+                guard let hostVC = resolveHomeHostVC() else { return }
+                var wrote = false
+                for target in contentScrollViewTargets(hostVC: hostVC) {
+                    if target.contentScrollView(for: .bottom) !== sv {
+                        target.setContentScrollView(sv, for: .bottom)
+                        wrote = true
+                    }
+                }
+                if wrote {
+                    hostVC.tabBarController?.tabBarMinimizeBehavior = .onScrollDown
+                }
+            }
+        }
+
+        private func contentScrollViewTargets(hostVC: UIViewController) -> [UIViewController] {
+            var targets: [UIViewController] = [hostVC]
+            if let nav = navigationController, !targets.contains(where: { $0 === nav }) {
+                targets.append(nav)
+            }
+            if let selected = tabBarController?.selectedViewController,
+               !targets.contains(where: { $0 === selected }) {
+                targets.append(selected)
+            }
+            return targets
         }
 
         private func attachLifecycleObservers(to sv: UIScrollView) {
@@ -1769,11 +1807,25 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
             }
 
             collapseTracker.reset()
+            // Re-affirm before UIKit samples the scroll view for a new gesture.
+            trackingObservation = sv.observe(\.isTracking, options: [.new]) { [weak self] _, change in
+                guard change.newValue == true else { return }
+                self?.reaffirmContentScrollView()
+            }
+            draggingObservation = sv.observe(\.isDragging, options: [.new]) { [weak self] _, change in
+                guard change.newValue == true else { return }
+                self?.reaffirmContentScrollView()
+            }
             offsetObservation = sv.observe(\.contentOffset, options: [.new]) { [weak self] scrollView, _ in
                 guard let self, !self.isDeactivated else { return }
+                self.reaffirmContentScrollView()
                 if let next = self.collapseTracker.handleScroll(scrollView, travel: self.headerTravel) {
                     DispatchQueue.main.async { [weak self] in
                         self?.onHeaderCollapse?(next)
+                        // SwiftUI may re-assert its own registration during the state update.
+                        DispatchQueue.main.async { [weak self] in
+                            self?.reaffirmContentScrollView()
+                        }
                     }
                 }
             }
@@ -1809,8 +1861,17 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
             guard let target = best?.sv else { return false }
 
             if #available(iOS 26.0, *) {
+                // Register the active scroll view at every controller level UIKit may query.
                 if hostVC.contentScrollView(for: .bottom) !== target {
                     hostVC.setContentScrollView(target, for: .bottom)
+                }
+                if let nav = navigationController, nav.contentScrollView(for: .bottom) !== target {
+                    nav.setContentScrollView(target, for: .bottom)
+                }
+                if let selected = tabBarController?.selectedViewController,
+                   selected !== navigationController,
+                   selected.contentScrollView(for: .bottom) !== target {
+                    selected.setContentScrollView(target, for: .bottom)
                 }
             }
             attachLifecycleObservers(to: target)
