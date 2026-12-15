@@ -1739,6 +1739,27 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
             return isCandidateVerticalScrollView(sv, visibleAnchor: visibleAnchor, in: window) != nil
         }
 
+        /// Re-asserts the bound vertical scroll view as the host's bottom content scroll view.
+        /// SwiftUI re-asserts its own content scroll view (often the outer horizontal pager, the
+        /// hero pager, or a horizontal shelf) on body re-evaluation — e.g. after headerCollapse
+        /// changes or the tab bar minimizes/expands — which is what freezes
+        /// `.tabBarMinimizeBehavior(.onScrollDown)`: the system then watches a scroll view whose
+        /// contentOffset.y never changes, so scrolling up never expands the bar and, once the
+        /// registration is lost, scrolling either way does nothing. This is cheap and idempotent
+        /// (it only writes when the registration has drifted), and setContentScrollView does not
+        /// fire our offset KVO, so it cannot loop. resolveHomeHostVC already guards at-root, so
+        /// a pushed detail page is never touched.
+        private func reaffirmContentScrollView() {
+            guard !isDeactivated else { return }
+            guard let sv = boundScrollView else { return }
+            if #available(iOS 26.0, *) {
+                guard let hostVC = resolveHomeHostVC() else { return }
+                if hostVC.contentScrollView(for: .bottom) !== sv {
+                    hostVC.setContentScrollView(sv, for: .bottom)
+                }
+            }
+        }
+
         private func attachLifecycleObservers(to sv: UIScrollView) {
             if boundScrollView === sv, detachProbe?.superview === sv { return }
             detachFromCurrentScrollView()
@@ -1771,9 +1792,19 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
             collapseTracker.reset()
             offsetObservation = sv.observe(\.contentOffset, options: [.new]) { [weak self] scrollView, _ in
                 guard let self, !self.isDeactivated else { return }
+                // Scrolling is exactly when the system needs the registration to be correct:
+                // re-affirm synchronously on every offset change so a SwiftUI re-assertion that
+                // happened since the last scroll cannot leave the tab bar watching the wrong view.
+                self.reaffirmContentScrollView()
                 if let next = self.collapseTracker.handleScroll(scrollView, travel: self.headerTravel) {
                     DispatchQueue.main.async { [weak self] in
                         self?.onHeaderCollapse?(next)
+                        // headerCollapse triggers a SwiftUI body re-evaluation, which can re-assert
+                        // SwiftUI's own content scroll view afterwards; queue a second re-affirm
+                        // behind it so we are the last writer.
+                        DispatchQueue.main.async { [weak self] in
+                            self?.reaffirmContentScrollView()
+                        }
                     }
                 }
             }
