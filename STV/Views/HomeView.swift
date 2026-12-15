@@ -48,8 +48,6 @@ struct HomeView: View {
         return VSpan(top: h.bottom, bottom: s.bottom)
     }
     private var bottomInset: CGFloat { safeSpan?.inset ?? GlassTabBar.clearance + 34 }
-    /// Home-indicator part of the bottom safe area; the rest is the floating tab bar (none next to the iPad rail).
-    private var indicator: CGFloat { bottomInset >= GlassTabBar.clearance ? bottomInset - GlassTabBar.clearance : bottomInset }
     private var pinned: Bool { scrolled[source] ?? false }
     private var sourceRevisionToken: String {
         "\(gate.revision)-\(pluginStore.revision)-\(cmsStore.revision)"
@@ -105,7 +103,7 @@ struct HomeView: View {
                 .allowsHitTesting(false)
             }
         }
-        .environment(\.homeHeader, HomeHeader(active: true, pageVisible: isActivePage, rest: rest, pagerTop: safeSpan?.top ?? 0, tabBar: bottomInset - indicator, onScrolled: { v in
+        .environment(\.homeHeader, HomeHeader(active: true, pageVisible: isActivePage, rest: rest, pagerTop: safeSpan?.top ?? 0, tabBar: bottomInset >= GlassTabBar.clearance ? GlassTabBar.clearance : 0, onScrolled: { v in
             guard s == source else { return }
             if scrolled[s] != v { scrolled[s] = v }
         }))
@@ -173,9 +171,6 @@ struct HomeView: View {
 
     var body: some View {
         pagerContent
-        // The pager stops at the home indicator: iOS 26 centres pages in the UIKit safe region,
-        // so overlapping the indicator lifts every page by half its inset.
-        .padding(.bottom, indicator)
         .ignoresSafeArea(.container, edges: .bottom)
         .background { SpanReader(span: $safeSpan).ignoresSafeArea(.keyboard) }
         .overlay(alignment: .top) {
