@@ -21,9 +21,6 @@ struct HomeView: View {
     @State private var renamingSource: HomeSource? = nil
     @State private var aliasDraft = ""
     @State private var homeToast: String? = nil
-    /// Lazy page mounting: only build the active page, its immediate ±1 swipe neighbors, and previously visited pages
-    /// so jumping across tabs or installing a new plugin never instantiates all intermediate pages on the main thread.
-    @State private var visited: Set<HomeSource>
     @State private var scrolled: [HomeSource: Bool] = [:]
     @State private var headerCollapse: CGFloat = 0
     // DIAGNOSTIC ONLY — on-screen tab-bar probe (see TabBarDiag). Hardcoded on:
@@ -73,13 +70,6 @@ struct HomeView: View {
         _source = State(initialValue: src)
         _scrollSourceKey = State(initialValue: src.key)
         _subs = State(initialValue: sub)
-        _visited = State(initialValue: [src])
-    }
-
-    private func shouldMount(_ s: HomeSource) -> Bool {
-        if s == source || visited.contains(s) { return true }
-        guard let cur = sources.firstIndex(of: source), let idx = sources.firstIndex(of: s) else { return false }
-        return abs(cur - idx) <= 1
     }
 
     private func pageCell(_ s: HomeSource) -> some View {
@@ -90,16 +80,13 @@ struct HomeView: View {
         let isActivePage = rootTabActive && s == source
         return HomePageSlot(
             source: s,
-            mounted: shouldMount(s),
+            mounted: s == source,
             isPrimary: s == firstMediaSource,
             tab: Binding(get: { subs[s] ?? s.subs.first ?? .hongguo(.all) }, set: { subs[s] = $0 })
         )
-        // Only the active source keeps a live vertical scroll view. Neighbour pages stay mounted (so swiping to them
-        // never rebuilds the feed — that used to re-run `refresh()`, flushing the grid and refetching categories,
-        // which showed as a white flash), but their scrolling is disabled. iOS 26's tab bar minimize driver only
-        // binds one content scroll view per tab, and the on-screen probe showed a single live candidate is what makes
-        // `.tabBarMinimizeBehavior(.onScrollDown)` expand again on the way up.
-        .scrollDisabled(s != source)
+        // Only the active source may own a live vertical scroll view: iOS 26's tab bar minimize driver needs a single
+        // content scroll view per tab, and a second one in the hierarchy is enough to stop it expanding on the way up.
+        // Neighbour cells still occupy their pager slot but render `Color.clear` until they become active.
         .background {
             if isActivePage {
                 HomeTabBarScrollBinder(
@@ -152,7 +139,6 @@ struct HomeView: View {
                         scrollSourceKey = source.key
                     }
                     .compatOnChange(of: source) { next in
-                        if !visited.contains(next) { visited.insert(next) }
                         if scrollSourceKey != next.key {
                             let prevIdx = scrollSourceKey.flatMap { k in sources.firstIndex(where: { $0.key == k }) }
                             let nextIdx = sources.firstIndex(of: next)
@@ -276,14 +262,12 @@ struct HomeView: View {
         .sheet(isPresented: $showOnboarding, onDismiss: { onboardingDone = true }) { onboardingSheet }
         .compatOnChange(of: sourceRevisionToken) { _ in refreshSources() }
         .compatOnChange(of: source) { next in
-            if !visited.contains(next) { visited.insert(next) }
             if headerCollapse > 0 {
                 withAnimation(.easeOut(duration: 0.2)) { headerCollapse = 0 }
             }
         }
         .compatOnChange(of: scrollSourceKey) { nextKey in
             guard let nextKey, nextKey != source.key, let next = sources.first(where: { $0.key == nextKey }) else { return }
-            if !visited.contains(next) { visited.insert(next) }
             source = next
             if let f = gate.folderContaining(next.key) {
                 gate.setFolderLastActive(f.id, sourceKey: next.key)
@@ -312,7 +296,6 @@ struct HomeView: View {
         let now = HomeSource.all
         if now != sources { sources = now }
         if !now.contains(source), let first = now.first { source = first }
-        if !visited.contains(source) { visited.insert(source) }
         if scrollSourceKey != source.key { scrollSourceKey = source.key }
     }
 
@@ -439,7 +422,6 @@ struct HomeView: View {
             horizontalPadding: layout.pagePadding,
             isUnlocked: { gate.isFolderUnlocked($0) },
             onSelectSource: { s in
-                if !visited.contains(s) { visited.insert(s) }
                 if source != s {
                     DS.tick()
                     if #available(iOS 17.0, *) {
@@ -459,7 +441,6 @@ struct HomeView: View {
                             refreshSources()
                             let targetKey = f.lastActiveKey
                             if let m = members.first(where: { $0.key == targetKey }) ?? members.first {
-                                if !visited.contains(m) { visited.insert(m) }
                                 source = m
                             }
                         }
@@ -472,7 +453,6 @@ struct HomeView: View {
                     let targetKey = f.lastActiveKey
                     if let m = members.first(where: { $0.key == targetKey }) ?? members.first {
                         gate.setFolderLastActive(f.id, sourceKey: m.key)
-                        if !visited.contains(m) { visited.insert(m) }
                         if #available(iOS 17.0, *) {
                             source = m
                         } else {
