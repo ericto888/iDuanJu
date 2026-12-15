@@ -739,6 +739,7 @@ private enum PluginSubTab: Hashable, Identifiable {
 /// list was fetched again — the white flash. Pages whose content comes from `BoardCache` (plugin boards, built-ins)
 /// repaint from that cache instead, which is why only the list-mode sources flashed. Caching the pager per source
 /// makes a rebuild paint the previous content immediately.
+@MainActor
 final class HomeFeedStateCache {
     struct Entry {
         var pager: Pager
