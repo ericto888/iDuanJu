@@ -77,11 +77,9 @@ struct HomeView: View {
     }
 
     private func shouldMount(_ s: HomeSource) -> Bool {
-        // EXPERIMENT (revert after testing): mount only the active source, so the pager hierarchy holds a single
-        // vertical UIScrollView. Prior behaviour kept the neighbours mounted (`visited` + ±1), which gave iOS 26's
-        // tab bar minimize driver several candidate content scroll views on the home tab. If the bar now expands
-        // while scrolling up, the conflict came from the neighbour pages; if not, it is the outer horizontal pager.
-        return s == source
+        if s == source || visited.contains(s) { return true }
+        guard let cur = sources.firstIndex(of: source), let idx = sources.firstIndex(of: s) else { return false }
+        return abs(cur - idx) <= 1
     }
 
     private func pageCell(_ s: HomeSource) -> some View {
@@ -96,6 +94,12 @@ struct HomeView: View {
             isPrimary: s == firstMediaSource,
             tab: Binding(get: { subs[s] ?? s.subs.first ?? .hongguo(.all) }, set: { subs[s] = $0 })
         )
+        // Only the active source keeps a live vertical scroll view. Neighbour pages stay mounted (so swiping to them
+        // never rebuilds the feed — that used to re-run `refresh()`, flushing the grid and refetching categories,
+        // which showed as a white flash), but their scrolling is disabled. iOS 26's tab bar minimize driver only
+        // binds one content scroll view per tab, and the on-screen probe showed a single live candidate is what makes
+        // `.tabBarMinimizeBehavior(.onScrollDown)` expand again on the way up.
+        .scrollDisabled(s != source)
         .background {
             if isActivePage {
                 HomeTabBarScrollBinder(
