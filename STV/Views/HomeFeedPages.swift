@@ -732,6 +732,48 @@ private enum PluginSubTab: Hashable, Identifiable {
     }
 }
 
+/// Keeps a list-mode source's home state alive outside its view.
+///
+/// `DynamicSiteFeed` held its categories, selection and `Pager` in `@State`, so whenever the pager cell was rebuilt
+/// the state went with it and `.task` re-ran `refresh()`: `pager.reset` emptied the grid, the skeleton showed and the
+/// list was fetched again — the white flash. Pages whose content comes from `BoardCache` (plugin boards, built-ins)
+/// repaint from that cache instead, which is why only the list-mode sources flashed. Caching the pager per source
+/// makes a rebuild paint the previous content immediately.
+final class HomeFeedStateCache {
+    struct Entry {
+        var pager: Pager
+        var categories: [SiteCategory]
+        var selected: String
+        var loaded: Bool
+        var filterActive: Bool
+        var filterSelected: [String: String]
+        var revision: Int
+    }
+
+    static let shared = HomeFeedStateCache()
+
+    private var entries: [String: Entry] = [:]
+    private var bootstrappedPlugins: Set<String> = []
+
+    /// State to restore for `key`; nil when the page never finished loading, or when the boards behind it were
+    /// invalidated since (`BoardCache.revision` moves on sync restore and plugin updates).
+    func entry(_ key: String) -> Entry? {
+        guard let e = entries[key], e.revision == BoardCache.shared.revision else { return nil }
+        return e
+    }
+
+    func remember(_ key: String, pager: Pager, categories: [SiteCategory], selected: String, loaded: Bool,
+                  filterActive: Bool, filterSelected: [String: String]) {
+        entries[key] = Entry(pager: pager, categories: categories, selected: selected, loaded: loaded,
+                             filterActive: filterActive, filterSelected: filterSelected,
+                             revision: BoardCache.shared.revision)
+    }
+
+    /// A plugin home that already finished its one-time bootstrap must not show the skeleton again on rebuild.
+    func bootstrapDone(_ pluginID: String) -> Bool { bootstrappedPlugins.contains(pluginID) }
+    func markBootstrapDone(_ pluginID: String) { bootstrappedPlugins.insert(pluginID) }
+}
+
 /// Native editorial home layout for plugins: mirrors the built-in segmented tabs + PosterHero + ContinueWatching +
 /// horizontal board shelves + optional 剧星榜 when the plugin exposes grouped/ranked boards, and falls back to the
 /// upgraded DynamicSiteFeed for flat-category plugins.
@@ -742,10 +784,17 @@ private struct PluginEditorialFeed: View {
     @ObservedObject private var pluginStore = PluginStore.shared
     @ObservedObject private var boardCache = BoardCache.shared
     @State private var selectedTabID = ""
-    @State private var bootstrapped = false
+    @State private var bootstrapped: Bool
     @State private var bootstrapError: Error?
     @Environment(\.layoutMetrics) private var layout
     private var gutter: CGFloat { layout.pagePadding }
+
+    init(source: DramaSource, pluginID: String, isPrimary: Bool) {
+        self.source = source
+        self.pluginID = pluginID
+        self.isPrimary = isPrimary
+        _bootstrapped = State(initialValue: HomeFeedStateCache.shared.bootstrapDone(pluginID))
+    }
 
     private var cachedCategories: [PluginCategory] {
         pluginStore.plugin(pluginID)?.cachedCategories ?? []
@@ -867,6 +916,7 @@ private struct PluginEditorialFeed: View {
     private func bootstrap(force: Bool) async {
         if !force && !cachedCategories.isEmpty {
             bootstrapped = true
+            HomeFeedStateCache.shared.markBootstrapDone(pluginID)
             return
         }
         bootstrapError = nil
@@ -879,6 +929,7 @@ private struct PluginEditorialFeed: View {
         } catch {
             if cachedCategories.isEmpty { bootstrapError = error }
         }
+        if bootstrapError == nil { HomeFeedStateCache.shared.markBootstrapDone(pluginID) }
         bootstrapped = true
     }
 }
@@ -909,6 +960,27 @@ private struct DynamicSiteFeed: View {
     @State private var filterGeneration = 0
     @Environment(\.layoutMetrics) private var layout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(source: DramaSource, isPrimary: Bool = false) {
+        self.source = source
+        self.isPrimary = isPrimary
+        // A rebuilt page repaints the list it already had instead of emptying it and calling `refresh()` again.
+        guard let cached = HomeFeedStateCache.shared.entry(source.rawValue) else { return }
+        _categories = State(initialValue: cached.categories)
+        _selected = State(initialValue: cached.selected)
+        _pager = StateObject(wrappedValue: cached.pager)
+        // An empty result (failed load, or a category with nothing in it) is retried on the next visit.
+        _didLoad = State(initialValue: cached.loaded && !cached.pager.items.isEmpty)
+        _filterActive = State(initialValue: cached.filterActive)
+        _filterSelected = State(initialValue: cached.filterSelected)
+    }
+
+    /// Mirrors the state the pager cell would otherwise lose when it is rebuilt.
+    private func rememberState() {
+        HomeFeedStateCache.shared.remember(source.rawValue, pager: pager, categories: categories,
+                                           selected: selected, loaded: didLoad,
+                                           filterActive: filterActive, filterSelected: filterSelected)
+    }
 
     private var supportsFilterPanel: Bool {
         guard let pid = source.pluginID else { return false }
@@ -1002,8 +1074,11 @@ private struct DynamicSiteFeed: View {
         .task {
             guard !didLoad else { return }
             didLoad = true
+            rememberState()
             await refresh()
         }
+        .compatOnChange(of: selected) { _ in rememberState() }
+        .compatOnChange(of: filterActive) { _ in rememberState() }
     }
 
     private var chips: some View {
@@ -1198,12 +1273,14 @@ private struct DynamicSiteFeed: View {
         let loaded = await Self.loadCategories(source)
         categories = loaded
         if filterActive && supportsFilterPanel {
+            rememberState()
             if filterPanelData == nil { await loadInlineFilterPanel() }
             reloadFiltered()
             return
         }
         let id = loaded.contains { $0.id == selected } ? selected : (loaded.first?.id ?? "")
         selected = id
+        rememberState()
         reload(id)
     }
 
@@ -1222,7 +1299,10 @@ private struct DynamicSiteFeed: View {
                     let latestCats = prov.categories
                     if !latestCats.isEmpty {
                         await MainActor.run {
-                            if categories.map(\.id) != latestCats.map(\.id) { categories = latestCats }
+                            if categories.map(\.id) != latestCats.map(\.id) {
+                                categories = latestCats
+                                rememberState()
+                            }
                         }
                     }
                 }
