@@ -1768,6 +1768,11 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
             }
             if #available(iOS 26.0, *) {
                 guard hostVC.contentScrollView(for: .bottom) === sv else { return false }
+                // v4: the system queries the UINavigationController, not the root hosting
+                // controller — the probe showed nav staying WRONG while reg was OK.
+                if let nav = navigationController {
+                    guard nav.contentScrollView(for: .bottom) === sv else { return false }
+                }
             }
             guard sv.isDescendant(of: rootView) else { return false }
             return isCandidateVerticalScrollView(sv, visibleAnchor: visibleAnchor, in: window) != nil
@@ -1791,13 +1796,39 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
         /// it re-evaluate. So whenever this function actually writes (drift only, never on
         /// every offset change), it also re-assigns the tab bar controller's
         /// tabBarMinimizeBehavior to prod the system into re-sampling.
+        ///
+        /// v4: v1–v2.1 wrote the registration only to the NavigationStack root hosting
+        /// controller, but the on-screen probe proved the system never asks that object:
+        /// reg stayed OK the whole time while nav and sel stayed WRONG. UIKit queries the
+        /// UINavigationController (and the tab bar controller's selected view controller,
+        /// which is the same navigation controller), so the registration has to be written
+        /// to all three. resolveHomeHostVC()'s at-root guard still applies — nothing is
+        /// written once a detail page is pushed.
+        private func contentScrollViewTargets(hostVC: UIViewController) -> [UIViewController] {
+            var targets: [UIViewController] = [hostVC]
+            if let nav = navigationController, !targets.contains(where: { $0 === nav }) {
+                targets.append(nav)
+            }
+            if let sel = tabBarController?.selectedViewController,
+               !targets.contains(where: { $0 === sel }) {
+                targets.append(sel)
+            }
+            return targets
+        }
+
         private func reaffirmContentScrollView() {
             guard !isDeactivated else { return }
             guard let sv = boundScrollView else { return }
             if #available(iOS 26.0, *) {
                 guard let hostVC = resolveHomeHostVC() else { return }
-                if hostVC.contentScrollView(for: .bottom) !== sv {
-                    hostVC.setContentScrollView(sv, for: .bottom)
+                var wrote = false
+                for target in contentScrollViewTargets(hostVC: hostVC) {
+                    if target.contentScrollView(for: .bottom) !== sv {
+                        target.setContentScrollView(sv, for: .bottom)
+                        wrote = true
+                    }
+                }
+                if wrote {
                     // Only on a real write: re-assert the minimize behavior so the system
                     // re-samples the (now correct) content scroll view instead of keeping the
                     // one it locked at gesture start. NOTE: there is no
@@ -1937,8 +1968,17 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
             guard let target = best?.sv else { return false }
 
             if #available(iOS 26.0, *) {
+                // v4: register on the navigation controller / selected view controller too,
+                // not only on the root hosting controller — see reaffirmContentScrollView.
                 if hostVC.contentScrollView(for: .bottom) !== target {
                     hostVC.setContentScrollView(target, for: .bottom)
+                }
+                if let nav = navigationController, nav.contentScrollView(for: .bottom) !== target {
+                    nav.setContentScrollView(target, for: .bottom)
+                }
+                if let sel = tabBarController?.selectedViewController, sel !== navigationController,
+                   sel.contentScrollView(for: .bottom) !== target {
+                    sel.setContentScrollView(target, for: .bottom)
                 }
             }
             attachLifecycleObservers(to: target)
