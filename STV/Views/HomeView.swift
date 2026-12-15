@@ -1578,6 +1578,8 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
         private var detachProbe: ScrollViewDetachProbe?
         private var hiddenObservation: NSKeyValueObservation?
         private var offsetObservation: NSKeyValueObservation?
+        private var trackingObservation: NSKeyValueObservation?
+        private var draggingObservation: NSKeyValueObservation?
         private var lastLayoutSize: CGSize = .zero
 
         override func viewDidLoad() {
@@ -1640,6 +1642,10 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
         private func detachFromCurrentScrollView() {
             offsetObservation?.invalidate()
             offsetObservation = nil
+            trackingObservation?.invalidate()
+            trackingObservation = nil
+            draggingObservation?.invalidate()
+            draggingObservation = nil
             hiddenObservation?.invalidate()
             hiddenObservation = nil
             if let probe = detachProbe {
@@ -1749,6 +1755,14 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
         /// (it only writes when the registration has drifted), and setContentScrollView does not
         /// fire our offset KVO, so it cannot loop. resolveHomeHostVC already guards at-root, so
         /// a pushed detail page is never touched.
+        ///
+        /// v2: merely rewriting the registration is not enough — v1 proved it: scrolling down
+        /// could still minimize the bar but scrolling up never expanded it. The system appears
+        /// to sample/lock the content scroll view when a gesture starts, so a mid-gesture
+        /// re-registration arrives too late, and rewriting the registration alone does not make
+        /// it re-evaluate. So whenever this function actually writes (drift only, never on
+        /// every offset change), it also asks the tab bar controller to re-evaluate its minimize
+        /// behavior via the official iOS 26 entry point.
         private func reaffirmContentScrollView() {
             guard !isDeactivated else { return }
             guard let sv = boundScrollView else { return }
@@ -1756,6 +1770,9 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
                 guard let hostVC = resolveHomeHostVC() else { return }
                 if hostVC.contentScrollView(for: .bottom) !== sv {
                     hostVC.setContentScrollView(sv, for: .bottom)
+                    // Only on a real write: force the system to re-sample the (now correct)
+                    // content scroll view instead of keeping the one it locked at gesture start.
+                    hostVC.tabBarController?.setNeedsUpdateOfTabBarMinimizeBehavior()
                 }
             }
         }
@@ -1790,6 +1807,19 @@ private struct HomeTabBarScrollBinder: UIViewControllerRepresentable {
             }
 
             collapseTracker.reset()
+            // v2: the system samples/locks the content scroll view when a gesture starts, so
+            // re-affirming only after contentOffset changes (v1) arrives too late for the
+            // expand direction. isTracking fires at touch-down and isDragging at drag start —
+            // both before the system samples the scroll view for this gesture — so correct the
+            // registration synchronously here, while it can still take effect.
+            trackingObservation = sv.observe(\.isTracking, options: [.new]) { [weak self] _, change in
+                guard change.newValue == true else { return }
+                self?.reaffirmContentScrollView()
+            }
+            draggingObservation = sv.observe(\.isDragging, options: [.new]) { [weak self] _, change in
+                guard change.newValue == true else { return }
+                self?.reaffirmContentScrollView()
+            }
             offsetObservation = sv.observe(\.contentOffset, options: [.new]) { [weak self] scrollView, _ in
                 guard let self, !self.isDeactivated else { return }
                 // Scrolling is exactly when the system needs the registration to be correct:
