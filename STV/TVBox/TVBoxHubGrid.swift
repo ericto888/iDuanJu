@@ -44,7 +44,6 @@ struct VodGrid<Header: View>: View {
                 } header: { header } footer: { footer }
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24)
-            .compatScrollYContent()
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.immediately)
