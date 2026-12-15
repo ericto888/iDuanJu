@@ -124,14 +124,13 @@ private struct VodSearchBar: View {
 
 /// Recommendations, category lists, folders and search results of one site. Recent lists stay alive, so switching between
 /// categories is instant and keeps the scroll position.
-struct VodPages<Header: View>: View {
+struct VodPages: View {
     @ObservedObject var pane: SitePane
     @ObservedObject var search: VodSearch
     let hub: TVBoxHubModel
     let repo: TVBoxRepo
     let site: TVBoxSiteRef
     let block: SiteBlock?
-    let header: Header
     let onTrust: () -> Void
 
     private enum Page: Hashable { case home, list(FeedKey), search }
@@ -144,20 +143,16 @@ struct VodPages<Header: View>: View {
         return .list(FeedKey(tid: pane.category, extend: pane.picked(pane.category)))
     }
 
-    @ViewBuilder var body: some View {
+    var body: some View {
         Group {
             if let block, !search.active {
-                VStack(spacing: 0) {
-                    header
-                    VodBlocked(repo: repo, kind: site.site.kind, block: block, onTrust: onTrust)
-                        .frame(maxHeight: .infinity)
-                }
+                VodBlocked(repo: repo, kind: site.site.kind, block: block, onTrust: onTrust)
             } else {
                 KeptPages(current: current, limit: 4) { p in
                     switch p {
-                    case .home: VodHomePage(pane: pane, hub: hub, name: site.site.name, header: header)
-                    case .list(let key): VodFeedPage(feed: pane.feed(key), hub: hub, header: header)
-                    case .search: VodSearchPage(search: search, hub: hub, header: header)
+                    case .home: VodHomePage(pane: pane, hub: hub, name: site.site.name)
+                    case .list(let key): VodFeedPage(feed: pane.feed(key), hub: hub)
+                    case .search: VodSearchPage(search: search, hub: hub)
                     }
                 }
                 .id(ObjectIdentifier(pane))
@@ -167,16 +162,14 @@ struct VodPages<Header: View>: View {
     }
 }
 
-private struct VodHomePage<Header: View>: View {
+private struct VodHomePage: View {
     @ObservedObject var pane: SitePane
     let hub: TVBoxHubModel
     let name: String
-    let header: Header
 
     var body: some View {
         VodGrid(cells: pane.cells, loading: pane.loading && pane.cells.isEmpty, error: pane.error, empty: "这个站点没有推荐内容", hub: hub, retry: { pane.refresh() }) {
             VStack(alignment: .leading, spacing: 12) {
-                header.padding(.horizontal, -16)
                 TVBoxContinueRow()
                 DSSectionHeader(title: "推荐", note: name, inset: 0) {
                     if pane.loading && !pane.cells.isEmpty { DSSpinner(size: 16) }
@@ -192,33 +185,27 @@ private struct VodHomePage<Header: View>: View {
     }
 }
 
-private struct VodFeedPage<Header: View>: View {
+private struct VodFeedPage: View {
     @ObservedObject var feed: VodFeed
     let hub: TVBoxHubModel
-    let header: Header
     @Environment(\.keptPageActive) private var active
 
     private struct Turn: Hashable { let feed: ObjectIdentifier; let active: Bool }
 
     var body: some View {
-        VodGrid(cells: feed.cells, loading: feed.loading, error: feed.error, empty: "这里还没有内容", hub: hub, more: { feed.more() }, retry: { feed.retry() }) {
-            header.padding(.horizontal, -16)
-        }
-        .refreshable { await feed.reload() }
-        .task(id: Turn(feed: ObjectIdentifier(feed), active: active)) { if active { feed.ensure() } else { feed.leave() } }
+        VodGrid(cells: feed.cells, loading: feed.loading, error: feed.error, empty: "这里还没有内容", hub: hub, more: { feed.more() }, retry: { feed.retry() }) { EmptyView() }
+            .refreshable { await feed.reload() }
+            .task(id: Turn(feed: ObjectIdentifier(feed), active: active)) { if active { feed.ensure() } else { feed.leave() } }
     }
 }
 
-private struct VodSearchPage<Header: View>: View {
+private struct VodSearchPage: View {
     @ObservedObject var search: VodSearch
     let hub: TVBoxHubModel
-    let header: Header
 
     var body: some View {
         VodGrid(cells: search.shown, loading: search.loading, error: search.error, empty: "没有找到「\(search.submitted)」", sites: search.all ? search.names : [:], hub: hub,
-                more: { search.more() }, retry: { search.retry() }) {
-            header.padding(.horizontal, -16)
-        }
+                more: { search.more() }, retry: { search.retry() }) { EmptyView() }
             .id("\(search.submitted)|\(search.all)|\(search.only)")
     }
 }
