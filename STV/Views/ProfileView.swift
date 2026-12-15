@@ -97,7 +97,7 @@ struct ProfileView: View {
             }
             Button("取消", role: .cancel) { }
         } message: {
-            Text("仅删除赛事模块本地赛程、比分与比赛详情缓存，不影响播放缓存、封面缓存、观看历史或收藏。")
+            Text("仅删除赛事模块本地赛程、比分与比赛详情缓存，不影响 TVBox、播放缓存、封面缓存、观看历史或收藏。")
         }
         .dsToast($message, icon: "checkmark.circle.fill", bottom: 16)
     }
@@ -529,7 +529,7 @@ private struct ProfileLinks: View {
         }
         .task(id: refreshTick) {
             await Task.yield()
-            let plugins = PluginStore.shared.visiblePlugins.count
+            let plugins = PluginStore.shared.visiblePlugins.count + (SourceGate.shared.enableCMS ? CMSStore.shared.visibleSites.count : 0)
             let loggedInCount = MusicStore.shared.sourcePrefs.filter { $0.customCookie?.isEmpty == false }.count
             let musicSrc = MusicStore.shared.enabledOnlineSources.count + MusicStore.shared.nasConfigs.count
             counts = Counts(channels: "\(TGStore.shared.visibleChannels.count) 个",

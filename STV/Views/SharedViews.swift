@@ -121,6 +121,7 @@ enum Route: Hashable {
     case tdChat(Int64, String)
     case plugins
     case contentFilter
+    case tvboxConfig
     case webdav
 }
 
@@ -187,6 +188,7 @@ extension View {
                 case .tdChat(let id, let t): TDChatView(chatId: id, title: t)
                 case .plugins: PluginsView()
                 case .contentFilter: ContentFilterSettingsView()
+                case .tvboxConfig: TVBoxConfigView()
                 case .webdav: WebDAVSyncView()
                 }
             }
@@ -366,8 +368,14 @@ enum Catalog {
             routed.source = eff
             d = try await p.detail(routed)
         }
-        details[s.id] = d
+        // live lists are cached (and refreshed) by the TVBox engine; their groups depend on what the user unlocked
+        if eff.tvboxLiveUID == nil { details[s.id] = d }
         return d
+    }
+
+    /// Store a detail already fetched by a caller, avoiding a duplicate provider request on navigation.
+    @MainActor static func primeDetail(_ d: HGSeriesDetail, for s: HGSeries) {
+        details[s.id] = d
     }
 
     /// Loads the next page for plugin `detail({ mode: "list" })`, deduplicating and updating the detail cache.
