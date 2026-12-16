@@ -83,6 +83,7 @@ struct RootTabView: View {
     static func visibleItems(
         showMusic: Bool,
         showNovel: Bool = true,
+        showTVBox: Bool = false,
         order: [String],
         labels: [String: String]
     ) -> [TabItem] {
@@ -95,7 +96,7 @@ struct RootTabView: View {
             "football": (footballTabId, "赛事", "sportscourt.fill", nil),
             "profile": (profileTabId, "我的", "person.crop.circle.fill", .profile),
         ]
-        let orderedKeys = SourceGate.orderedBottomTabKeys(showMusic: showMusic, showNovel: showNovel, savedOrder: order)
+        let orderedKeys = SourceGate.orderedBottomTabKeys(showMusic: showMusic, showNovel: showNovel, showTVBox: showTVBox, savedOrder: order)
         return orderedKeys.compactMap { key in
             guard let spec = catalog[key] else { return nil }
             let title = SourceGate.bottomTabDisplayTitle(for: key, defaultTitle: spec.title, labels: labels)
@@ -109,6 +110,7 @@ struct RootTabView: View {
         return visibleItems(
             showMusic: showMusic,
             showNovel: showNovel,
+            showTVBox: gate.showTVBoxTab,
             order: gate.bottomTabOrder,
             labels: gate.bottomTabLabels
         )
