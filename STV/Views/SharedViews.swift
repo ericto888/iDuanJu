@@ -121,6 +121,7 @@ enum Route: Hashable {
     case tdChat(Int64, String)
     case plugins
     case contentFilter
+    case tvboxConfig
     case webdav
 }
 

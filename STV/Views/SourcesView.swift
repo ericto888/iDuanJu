@@ -289,6 +289,7 @@ struct SourcesView: View {
         @Environment(\.dismiss) private var dismiss
         @ObservedObject private var gate = SourceGate.shared
         @ObservedObject private var pluginStore = PluginStore.shared
+        @ObservedObject private var cmsStore = CMSStore.shared
         @State private var list: [HomeSource] = HomeSource.all
         @State private var draggingRow = false
 

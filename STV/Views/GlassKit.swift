@@ -603,20 +603,8 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
                 guard let self, self.enabled, let sv else { return }
                 let active = sv.isTracking || sv.isDragging || sv.isDecelerating
                 if let update = self.tracker.settleIfNeeded(isUserInteracting: active) {
-                    self.onProgress?(update.progress, update.animated)
-                }
-            }
-            settleWorkItem = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: item)
-        }
-
-        private func scheduleSettle(for sv: UIScrollView) {
-            settleWorkItem?.cancel()
-            let item = DispatchWorkItem { [weak self, weak sv] in
-                guard let self, self.enabled, let sv else { return }
-                let active = sv.isTracking || sv.isDragging || sv.isDecelerating
-                if let update = self.tracker.settleIfNeeded(isUserInteracting: active) {
                     self.collapseState?.applyScrollProgress(update.progress, animated: update.animated)
+                    self.onProgress?(update.progress, update.animated)
                 }
             }
             settleWorkItem = item
