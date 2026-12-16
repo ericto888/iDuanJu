@@ -111,19 +111,7 @@ extension View {
     /// that smoothly slides upward on scroll-down and slides back on scroll-up when `collapsible` is true.
     @ViewBuilder
     func liquidTopBar<Bar: View>(collapsible: Bool = true, frostedTop: Bool = false, @ViewBuilder _ bar: () -> Bar) -> some View {
-        if collapsible {
-            modifier(CollapsibleTopBarModifier(collapsible: true, frostedTop: frostedTop, bar: bar()))
-        } else {
-            self.safeAreaInset(edge: .top, spacing: 0) {
-                bar().background {
-                    if frostedTop {
-                        STVTheme.bg
-                    } else {
-                        LiquidEdgeFade(edge: .top, visible: true, alwaysSolid: true)
-                    }
-                }
-            }
-        }
+        modifier(CollapsibleTopBarModifier(collapsible: collapsible, frostedTop: frostedTop, bar: bar()))
     }
 
     /// Floating footer (action bar) of a scrolling page.
@@ -828,7 +816,7 @@ private struct CollapsibleTopBarModifier<Bar: View>: ViewModifier {
             }
         Group {
             #if compiler(>=6.2)
-            if #available(iOS 26.0, *), collapsible, !frostedTop {
+            if #available(iOS 26.0, *), !frostedTop {
                 base.scrollEdgeEffectHidden(true, for: .top)
             } else {
                 base
@@ -838,18 +826,16 @@ private struct CollapsibleTopBarModifier<Bar: View>: ViewModifier {
             #endif
         }
             .background {
-                if collapsible {
-                    TopBarScrollCollapseObserver(enabled: canCollapse, travel: travel, currentProgress: collapseProgress) { next, animated in
-                        if abs(next - collapseProgress) > 0.008 || (next == 0 && collapseProgress > 0) || (next == 1 && collapseProgress < 1) {
-                            if animated {
-                                withAnimation(.easeOut(duration: 0.22)) { collapseProgress = next }
-                            } else {
-                                collapseProgress = next
-                            }
+                TopBarScrollCollapseObserver(enabled: canCollapse, travel: travel, currentProgress: collapseProgress) { next, animated in
+                    if abs(next - collapseProgress) > 0.008 || (next == 0 && collapseProgress > 0) || (next == 1 && collapseProgress < 1) {
+                        if animated {
+                            withAnimation(.easeOut(duration: 0.22)) { collapseProgress = next }
+                        } else {
+                            collapseProgress = next
                         }
                     }
-                    .allowsHitTesting(false)
                 }
+                .allowsHitTesting(false)
             }
             .onReceive(NotificationCenter.default.publisher(for: .stvDockDidExpand)) { _ in
                 if collapsible && collapseProgress > 0 {
