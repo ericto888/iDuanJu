@@ -130,6 +130,12 @@ extension EnvironmentValues {
     }
 }
 
+extension Notification.Name {
+    /// Posted when the page under a `liquidTopBar` swaps in a different scroll view (kept pages stay alive
+    /// behind the visible one, so the observer has to bind to the frontmost list again).
+    static let stvTopBarScrollTargetDidChange = Notification.Name("stv.topBar.scrollTargetDidChange")
+}
+
 #if compiler(>=6.2)
 extension LiquidGlassTone {
     @available(iOS 26.0, *)
@@ -308,6 +314,7 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
         private weak var observedScrollView: UIScrollView?
         private var offsetObs: NSKeyValueObservation?
         private var pendingItems: [DispatchWorkItem] = []
+        private var rebindObs: NSObjectProtocol?
 
         func configure(enabled: Bool, travel: CGFloat, onProgress: @escaping (CGFloat) -> Void) {
             let wasEnabled = self.enabled
@@ -322,7 +329,11 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
                 }
                 return
             }
+            startRebindObserver()
             if observedScrollView == nil || observedScrollView?.window == nil {
+                scheduleAttach()
+            } else if tracker.progress <= 0.001, let front = frontmostScrollView(), front !== observedScrollView {
+                // The visible list changed while the bar is still expanded: follow it.
                 scheduleAttach()
             }
         }
@@ -330,6 +341,7 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
         override func didMoveToWindow() {
             super.didMoveToWindow()
             if window != nil && enabled {
+                startRebindObserver()
                 scheduleAttach()
             } else {
                 detach()
@@ -355,6 +367,27 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
             offsetObs?.invalidate()
             offsetObs = nil
             observedScrollView = nil
+            if let rebindObs {
+                NotificationCenter.default.removeObserver(rebindObs)
+                self.rebindObs = nil
+            }
+        }
+
+        /// A kept page swaps the visible list without re-evaluating the removed page, so the bar is told
+        /// directly and re-binds to the scroll view that is now in front.
+        private func startRebindObserver() {
+            guard rebindObs == nil else { return }
+            rebindObs = NotificationCenter.default.addObserver(forName: .stvTopBarScrollTargetDidChange, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.enabled else { return }
+                // The incoming page is laid out right after the switch; check a few times so the first
+                // attempt cannot stay latched onto the outgoing page.
+                for delay in [0.05, 0.18, 0.4] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                        guard let self, self.enabled else { return }
+                        _ = self.attachToBestScrollView()
+                    }
+                }
+            }
         }
 
         private func scheduleAttach() {
@@ -423,7 +456,13 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
                 for sub in v.subviews { scan(sub) }
             }
             scan(searchRoot)
-            guard let target = best?.sv else { return false }
+            let target: UIScrollView
+            if let front = frontmostScrollView() {
+                target = front
+            } else {
+                guard let best = best else { return false }
+                target = best.sv
+            }
             if observedScrollView === target, offsetObs != nil { return true }
 
             offsetObs?.invalidate()
@@ -439,6 +478,53 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
             }
             return true
         }
+
+        /// The scroll view under the center of the page. A plain subtree scan also sees the home tab and
+        /// inactive kept pages, whose scroll views are still in the hierarchy but not what the user scrolls;
+        /// hit-testing picks the list actually in front.
+        private func frontmostScrollView() -> UIScrollView? {
+            guard let window else { return nil }
+            let myFrame = convert(bounds, to: window)
+            let visibleMe = myFrame.intersection(window.bounds)
+            guard !visibleMe.isNull, visibleMe.width >= 120, visibleMe.height >= 200 else { return nil }
+            var v = window.hitTest(CGPoint(x: visibleMe.midX, y: visibleMe.midY), with: nil)
+            while let cur = v {
+                if let sv = cur as? UIScrollView, isEligible(sv, visibleMe: visibleMe), inSameViewController(sv) {
+                    return sv
+                }
+                v = cur.superview
+            }
+            return nil
+        }
+
+        private func isEligible(_ sv: UIScrollView, visibleMe: CGRect) -> Bool {
+            guard let window, sv.isScrollEnabled, !isDescendant(of: sv) else { return false }
+            let isHorizontal = (sv.alwaysBounceHorizontal && !sv.alwaysBounceVertical)
+                || (sv.contentSize.width > sv.bounds.width + 20 && sv.contentSize.height <= sv.bounds.height + 2)
+                || (sv.isPagingEnabled && sv.contentSize.width > sv.bounds.width + 10)
+            guard !isHorizontal else { return false }
+            let f = sv.convert(sv.bounds, to: window)
+            let ov = f.intersection(visibleMe)
+            return !ov.isNull && ov.width >= max(160, visibleMe.width * 0.6) && ov.height >= max(200, visibleMe.height * 0.45)
+        }
+
+        /// A sheet or a pushed modal is a different view controller: its lists must not drive this bar.
+        private func inSameViewController(_ v: UIView) -> Bool {
+            var mine: UIViewController?
+            var r: UIResponder? = next
+            while let cur = r {
+                if let vc = cur as? UIViewController { mine = vc; break }
+                r = cur.next
+            }
+            guard let mine else { return true }
+            var other: UIViewController?
+            r = v.next
+            while let cur = r {
+                if let vc = cur as? UIViewController { other = vc; break }
+                r = cur.next
+            }
+            return other == nil || other === mine
+        }
     }
 }
 
@@ -453,11 +539,14 @@ private struct TopBarHeightKey: PreferenceKey {
 private struct CollapsibleTopBarModifier<Bar: View>: ViewModifier {
     let collapsible: Bool
     let bar: Bar
+    @Environment(\.rootTabActive) private var rootTabActive
     @State private var barHeight: CGFloat = 0
     @State private var collapseProgress: CGFloat = 0
 
     func body(content: Content) -> some View {
-        let clamped = collapsible ? min(max(collapseProgress, 0), 1) : 0
+        // A root page kept alive behind another tab must not follow that tab's scrolling.
+        let canCollapse = collapsible && rootTabActive
+        let clamped = canCollapse ? min(max(collapseProgress, 0), 1) : 0
         let travel = max(barHeight, 56)
         content
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -466,7 +555,7 @@ private struct CollapsibleTopBarModifier<Bar: View>: ViewModifier {
             }
             .background {
                 if collapsible {
-                    TopBarScrollCollapseObserver(enabled: collapsible, travel: travel) { next in
+                    TopBarScrollCollapseObserver(enabled: canCollapse, travel: travel) { next in
                         if abs(next - collapseProgress) > 0.004 {
                             collapseProgress = next
                         }
@@ -489,17 +578,7 @@ private struct CollapsibleTopBarModifier<Bar: View>: ViewModifier {
                         if abs(h - barHeight) > 0.5 { barHeight = h }
                     }
             }
-            .overlay(alignment: .top) {
-                // Crisp solid status-bar guard so scrolled content never bleeds behind the clock/battery icons.
-                GeometryReader { g in
-                    STVTheme.bg
-                        .frame(height: g.safeAreaInsets.top)
-                        .ignoresSafeArea(edges: .top)
-                }
-                .frame(height: 0)
-                .allowsHitTesting(false)
-            }
-            .compatOnChange(of: collapsible) { on in
+            .compatOnChange(of: canCollapse) { on in
                 if !on && collapseProgress > 0 {
                     withAnimation(.easeOut(duration: 0.2)) { collapseProgress = 0 }
                 }
