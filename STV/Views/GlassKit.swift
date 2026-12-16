@@ -109,8 +109,21 @@ extension View {
 
     /// Top header bar for scrolling pages: crisp solid background (no foggy blur gradient edge)
     /// that smoothly slides upward on scroll-down and slides back on scroll-up when `collapsible` is true.
+    @ViewBuilder
     func liquidTopBar<Bar: View>(collapsible: Bool = true, frostedTop: Bool = false, @ViewBuilder _ bar: () -> Bar) -> some View {
-        modifier(CollapsibleTopBarModifier(collapsible: collapsible, frostedTop: frostedTop, bar: bar()))
+        if collapsible {
+            modifier(CollapsibleTopBarModifier(collapsible: true, frostedTop: frostedTop, bar: bar()))
+        } else {
+            self.safeAreaInset(edge: .top, spacing: 0) {
+                bar().background {
+                    if frostedTop {
+                        STVTheme.bg
+                    } else {
+                        LiquidEdgeFade(edge: .top, visible: true, alwaysSolid: true)
+                    }
+                }
+            }
+        }
     }
 
     /// Floating footer (action bar) of a scrolling page.
@@ -656,15 +669,17 @@ private struct CollapsibleTopBarModifier<Bar: View>: ViewModifier {
                 // Keep a stable layout reservation so the ScrollView never jumps while the header visually collapses.
                 Color.clear.frame(height: metrics.height > 0 ? metrics.height : nil)
             }
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            base.scrollEdgeEffectHidden(true, for: .top)
-        } else {
+        Group {
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *), collapsible, !frostedTop {
+                base.scrollEdgeEffectHidden(true, for: .top)
+            } else {
+                base
+            }
+            #else
             base
+            #endif
         }
-        #else
-        base
-        #endif
             .background {
                 if collapsible {
                     TopBarScrollCollapseObserver(enabled: canCollapse, travel: travel, currentProgress: collapseProgress) { next, animated in
