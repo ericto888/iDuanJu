@@ -295,12 +295,12 @@ struct DramaDetailView: View {
         }
         .coordinateSpace(name: "detail")
         .compatOnScrolled(threshold: series.isLandscapeCover ? 200 : 230) { if detailPinned != $0 { detailPinned = $0 } }
-        .compatOnScrollY { y in
-            let collapseStart: CGFloat = series.isLandscapeCover ? 140 : 165
-            let progress = min(max((y - collapseStart) / 75, 0), 1)
+        .compatOnScrollBand(start: series.isLandscapeCover ? 140 : 165, span: 75, steps: 20) { progress in
             if abs(progress - titleCollapse) > 0.015 || (progress == 0 && titleCollapse != 0) || (progress == 1 && titleCollapse != 1) {
                 titleCollapse = progress
             }
+        }
+        .compatOnScrollStep(18) { y in
             if y > scrollTrack.turn + 36 { scrollTrack.turn = y; if !barCompact { barCompact = true } }
             else if y < scrollTrack.turn - 36 { scrollTrack.turn = y; if barCompact { barCompact = false } }
         }
@@ -631,8 +631,7 @@ struct DramaDetailView: View {
             }
             .padding(.horizontal, 20)
             .padding(.top, 16)
-            .compatOnFrame(in: .named("detail")) { f in
-                let out = f.maxY < 96
+            .compatOnFrameMaxYBelow(96, in: .named("detail")) { out in
                 if actionsOut != out { actionsOut = out }
             }
         }
@@ -718,6 +717,8 @@ struct DramaDetailView: View {
                 VStack(alignment: .leading, spacing: 0) { sourcesSection }
                     .padding(.top, 22)
             }
+            VStack(alignment: .leading, spacing: 0) { sourcesSection }
+                .padding(.top, 22)
         }
 
         let shelf = d.relatedSeries.count > 1 ? d.relatedSeries : seasons
@@ -804,9 +805,15 @@ struct DramaDetailView: View {
         PlayLinePrefs.set(line.id, for: series)
         withAnimation(DS.motion(DS.select, reduce: reduceMotion)) {
             lineID = line.id
-            namedEpisodes = series.source.isLongVideo && EpisodeGroups.named(line.episodes)
+            namedEpisodes = (series.source.isLongVideo || detail?.isLive == true) && EpisodeGroups.named(line.episodes)
         }
         selectResumeGroup()
+        if let d = detail, series.source.isLongVideo, line.episodes.count <= 1 {
+            sources = []
+            sourcesError = nil
+            sourcesVerify = nil
+            Task { await loadSources(d) }
+        }
     }
 
     @ViewBuilder private func episodeSection(_ d: HGSeriesDetail) -> some View {
@@ -815,8 +822,10 @@ struct DramaDetailView: View {
         let previewLimit = cols * 2
         let hasSheet = list.count > previewLimit
         let totalNote = max(d.lines.count > 1 ? 0 : d.totalEps, list.count)
+        let sectionTitle = d.isLive ? "频道" : "选集"
+        let sectionNote: String? = totalNote > 1 ? (d.isLive ? "共 \(totalNote) 个频道" : "共 \(totalNote) 集") : nil
 
-        DSSectionHeader(title: "选集", note: totalNote > 1 ? "共 \(totalNote) 集" : nil, inset: 20) {
+        DSSectionHeader(title: sectionTitle, note: sectionNote, inset: 20) {
             if hasSheet {
                 Button {
                     DS.tick()
@@ -824,7 +833,7 @@ struct DramaDetailView: View {
                     showAllEpisodes = true
                 } label: {
                     HStack(spacing: 4) {
-                        Text("全部选集")
+                        Text(d.isLive ? "全部频道" : "全部选集")
                         Image(systemName: "chevron.right").font(.system(size: 10.5, weight: .bold))
                     }
                     .font(.system(size: 13, weight: .semibold))
@@ -863,8 +872,8 @@ struct DramaDetailView: View {
         let totalNote = max(d.lines.count > 1 ? 0 : d.totalEps, list.count)
 
         return DSSheet(
-            title: "全部选集",
-            subtitle: "共 \(totalNote) 集 · 点击立即播放",
+            title: d.isLive ? "全部频道" : "全部选集",
+            subtitle: d.isLive ? "共 \(totalNote) 个频道 · 点击立即观看" : "共 \(totalNote) 集 · 点击立即播放",
             closeID: "detail.sheet.close",
             trailing: {
                 if list.count > 1 {
@@ -998,9 +1007,13 @@ struct DramaDetailView: View {
             if let sourcesError {
                 Text(sourcesError).dsFont(13, relativeTo: .footnote).foregroundStyle(STVTheme.secondary).padding(.horizontal, 20)
                 if let t = sourcesVerify {
-                    Button { verifySheet = t } label: { PillButtonLabel(title: "去验证", small: true) }.buttonStyle(PressScale())
-                        .padding(.horizontal, 20).padding(.top, 10)
-                        .sheet(item: $verifySheet) { t in SiteVerifySheet(target: t, onDone: retrySources) }
+                    HStack(spacing: 10) {
+                        Button { verifySheet = t } label: { PillButtonLabel(title: "去验证", small: true) }
+                        Button { retrySources() } label: { MiniButtonLabel(title: "重试") }
+                    }
+                    .buttonStyle(PressScale())
+                    .padding(.horizontal, 20).padding(.top, 10)
+                    .sheet(item: $verifySheet) { t in SiteVerifySheet(target: t, onDone: retrySources) }
                 }
             } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
@@ -1013,9 +1026,17 @@ struct DramaDetailView: View {
                 ForEach(sources) { s in
                     let on = s.id == current
                     NavigationLink(value: Route.play(series, 0)) {
+                        let protoLabel: String = {
+                            if s.kind == .hls || s.kind == .hlsAES { return "HLS" }
+                            let f = (s.format ?? "").lowercased()
+                            if f.contains("flv") { return "FLV" }
+                            if f.contains("mp2t") || f == "ts" || f.contains("mpegts") { return "TS" }
+                            if f.contains("dash") { return "DASH" }
+                            return series.source.isLivePlugin ? "直播流" : "MP4"
+                        }()
                         VStack(spacing: 3) {
                             Text(s.quality ?? "默认").dsFont(15, .semibold, relativeTo: .subheadline).lineLimit(1).minimumScaleFactor(0.8)
-                            Text(s.kind == .hls || s.kind == .hlsAES ? "HLS" : "MP4").font(.caption2)
+                            Text(protoLabel).font(.caption2)
                                 .foregroundStyle(on ? STVTheme.accent.opacity(0.85) : STVTheme.secondary)
                         }
                         .frame(maxWidth: .infinity, minHeight: 52)
@@ -1037,13 +1058,15 @@ struct DramaDetailView: View {
 
     private func retrySources() {
         guard let d = detail else { return }
+        CFSolver.shared.resetCooldown()
+        if let pid = series.source.pluginID { PluginVerifyHost.shared.clearCooldown(for: pid) }
         sourcesError = nil
         sourcesVerify = nil
         Task { await loadSources(d) }
     }
 
     private func loadSources(_ d: HGSeriesDetail) async {
-        guard let ep = d.episodes.first else { return }
+        guard let ep = episodes(d).first else { return }
         do {
             let r = try await Catalog.resolve(series, ep)
             sources = r.streams
@@ -1106,7 +1129,7 @@ struct DramaDetailView: View {
     private func settle() {
         guard let d = detail else { return }
         if lineID == nil, let id = PlayLinePrefs.preferred(series), d.lines.contains(where: { $0.id == id }) { lineID = id }
-        namedEpisodes = series.source.isLongVideo && EpisodeGroups.named(episodes(d))
+        namedEpisodes = (series.source.isLongVideo || d.isLive) && EpisodeGroups.named(episodes(d))
         selectResumeGroup()
     }
 
@@ -1119,7 +1142,8 @@ struct DramaDetailView: View {
     }
 
     private var availableSwitchTargets: [DramaSource] {
-        var list = SourceGate.shared.searchSources
+        guard !series.source.isLivePlugin, detail?.isLive != true else { return [] }
+        var list = SourceGate.shared.vodSwitchSources.filter { $0 != series.source }
         if let repo = TVBoxStore.shared.activeRepo {
             let tvb = TVBoxStore.shared.visibleSites(repo, adult: SourceGate.shared.unlocked)
                 .filter { $0.site.searchable && repo.block($0.site.kind) == nil }
@@ -1128,7 +1152,7 @@ struct DramaDetailView: View {
                 list.append(s)
             }
         }
-        return list.filter { $0 != series.source }
+        return list
     }
 
     private var canSwitchSource: Bool {
@@ -1402,17 +1426,17 @@ private struct DetailSourceSwitchSheet: View {
 
     private func runSearch() async {
         let kw = currentTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        var allSources = SourceGate.shared.searchSources
+        var switchSources = SourceGate.shared.vodSwitchSources
         if let repo = TVBoxStore.shared.activeRepo {
             let tvb = TVBoxStore.shared.visibleSites(repo, adult: SourceGate.shared.unlocked)
                 .filter { $0.site.searchable && repo.block($0.site.kind) == nil }
                 .map { DramaSource.tvbox($0.uid) }
-            for s in tvb where !allSources.contains(s) {
-                allSources.append(s)
+            for s in tvb where !switchSources.contains(s) {
+                switchSources.append(s)
             }
         }
         let targets = Array(
-            allSources
+            switchSources
                 .filter { $0 != currentSeries.source }
                 .prefix(12)
         )
@@ -2406,9 +2430,10 @@ private struct DetailPlayButton: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appVisualTheme) private var visualTheme
 
-    private var resume: WatchProgress? { library.progress(for: series) }
+    private var resume: WatchProgress? { series.source.isLivePlugin ? nil : library.progress(for: series) }
 
     private var title: String {
+        if series.source.isLivePlugin { return "观看直播" }
         guard let r = resume else { return "立即播放" }
         let safeEp = (series.episodeCount > 0 && r.episodeNumber > series.episodeCount) ? (r.episodeIndex + 1) : r.episodeNumber
         return series.source.isLongVideo && !multi ? "继续 " + Fmt.clock(Int(r.seconds)) : "继续第 \(safeEp) 集"

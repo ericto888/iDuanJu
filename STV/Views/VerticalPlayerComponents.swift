@@ -466,10 +466,17 @@ struct EpisodeFeed18<Stage: View>: View {
     let onSettledCheck: () -> Void
     @ViewBuilder let stage: (Int) -> Stage
 
+    private final class ScrollStateBox {
+        var lastOffsetY: CGFloat = 0
+        var userScrollActive = false
+        var isDeceleratingOrInteracting = false
+        var programmaticScrollUntil: Date = .distantPast
+        var syncedPageHeight: CGFloat = 0
+    }
+
     @State private var position: ScrollPosition
-    @State private var lastOffsetY: CGFloat = 0
     @State private var alignedOnce = false
-    @State private var programmaticScrollUntil: Date = .distantPast
+    @State private var box = ScrollStateBox()
 
     init(
         count: Int,
@@ -515,52 +522,107 @@ struct EpisodeFeed18<Stage: View>: View {
         .scrollIndicators(.hidden)
         .scrollPosition($position, anchor: .top)
         .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, y in
-            lastOffsetY = y
+            box.lastOffsetY = y
             if alignedOnce || !feedSettled {
                 feed.y = y
             }
         }
-        .onScrollPhaseChange { _, phase in
-            let settled = phase == .idle
-            feedSettled = settled
-            if settled {
-                if alignedOnce, Date() >= programmaticScrollUntil, pageH > 1, count > 0 {
-                    let landed = max(0, min(count - 1, Int((lastOffsetY / pageH).rounded())))
-                    if landed != current { onSelect(landed) }
+        .onScrollPhaseChange { oldPhase, phase in
+            let activelyDragging = phase == .interacting || phase == .decelerating
+            box.isDeceleratingOrInteracting = activelyDragging
+            if oldPhase == .interacting || phase == .interacting || oldPhase == .decelerating || phase == .decelerating {
+                box.userScrollActive = true
+            }
+            // Only mark unsettled during genuine user drag/deceleration so a cancelled programmatic `scrollTo`
+            // animation can never strand `feedSettled = false` and push `videoLayer` off-screen into black.
+            let settled = !activelyDragging
+            if feedSettled != settled { feedSettled = settled }
+            if phase == .idle {
+                if let landed = EpisodeFeedSyncMath.shouldSelectOnSettle(
+                    alignedOnce: alignedOnce,
+                    userInitiatedScroll: box.userScrollActive,
+                    now: Date(),
+                    programmaticScrollUntil: box.programmaticScrollUntil,
+                    pageHeight: pageH,
+                    syncedPageHeight: box.syncedPageHeight,
+                    count: count,
+                    lastOffsetY: box.lastOffsetY,
+                    current: current
+                ) {
+                    onSelect(landed)
                 }
+                box.userScrollActive = false
                 onSettledCheck()
             }
         }
+        .onChange(of: isScrollDisabled) { _, disabled in
+            if disabled {
+                box.userScrollActive = false
+                box.isDeceleratingOrInteracting = false
+                if !feedSettled { feedSettled = true }
+            }
+        }
         .onChange(of: position.viewID(type: Int.self)) { _, newID in
-            guard alignedOnce, Date() >= programmaticScrollUntil, !feedSettled, let newID, newID != current else { return }
+            guard alignedOnce, box.userScrollActive, abs(pageH - box.syncedPageHeight) <= 1,
+                  Date() >= box.programmaticScrollUntil, !feedSettled, let newID, newID != current else { return }
             onSelect(newID)
         }
         .task(id: syncKey) {
             guard let target = current, count > 0, pageSize.height > 1 else { return }
+            let heightChanged = abs(pageH - box.syncedPageHeight) > 1
+            if alignedOnce && !heightChanged && box.isDeceleratingOrInteracting {
+                // Do not fight active user deceleration with premature `position.scrollTo`;
+                // native paging settles smoothly and `onScrollPhaseChange(.idle)` reconciles if needed.
+                return
+            }
+            box.userScrollActive = false
+            box.syncedPageHeight = pageH
             let expectedY = CGFloat(target) * pageH
             feed.y = expectedY
-            if abs(lastOffsetY - expectedY) > 2 || position.viewID(type: Int.self) != target {
-                programmaticScrollUntil = Date().addingTimeInterval(0.30)
+            if abs(box.lastOffsetY - expectedY) > 2 || position.viewID(type: Int.self) != target {
+                box.programmaticScrollUntil = Date().addingTimeInterval(0.45)
                 position.scrollTo(y: expectedY)
                 for delayMs in [16, 60, 140] {
                     try? await Task.sleep(for: .milliseconds(delayMs))
-                    guard !Task.isCancelled else { return }
-                    if abs(lastOffsetY - expectedY) > 2 {
-                        programmaticScrollUntil = Date().addingTimeInterval(0.25)
+                    guard !Task.isCancelled, !box.isDeceleratingOrInteracting else { return }
+                    if abs(box.lastOffsetY - expectedY) > 2 {
+                        box.programmaticScrollUntil = Date().addingTimeInterval(0.35)
                         position.scrollTo(y: expectedY)
                     } else {
                         break
                     }
                 }
             }
-            if !Task.isCancelled {
+            if !Task.isCancelled && !box.isDeceleratingOrInteracting {
                 feed.y = expectedY
-                alignedOnce = true
+                box.syncedPageHeight = pageH
+                if !alignedOnce { alignedOnce = true }
+                if !feedSettled { feedSettled = true }
             }
         }
         .accessibilityIdentifier("player.feed")
         .accessibilityValue(feedSettled ? "idle" : "scrolling")
         .scrollDisabled(isScrollDisabled)
+    }
+}
+
+/// Pure settle-selection guard for `EpisodeFeed18`, exposed for unit testing.
+enum EpisodeFeedSyncMath {
+    static func shouldSelectOnSettle(
+        alignedOnce: Bool,
+        userInitiatedScroll: Bool,
+        now: Date,
+        programmaticScrollUntil: Date,
+        pageHeight: CGFloat,
+        syncedPageHeight: CGFloat,
+        count: Int,
+        lastOffsetY: CGFloat,
+        current: Int?
+    ) -> Int? {
+        guard alignedOnce, userInitiatedScroll, now >= programmaticScrollUntil,
+              pageHeight > 1, abs(pageHeight - syncedPageHeight) <= 1, count > 0 else { return nil }
+        let landed = max(0, min(count - 1, Int((lastOffsetY / pageHeight).rounded())))
+        return landed != current ? landed : nil
     }
 }
 

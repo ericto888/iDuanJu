@@ -49,7 +49,7 @@ struct LiveList: Equatable {
 }
 
 /// A channel independent of its place: lists are downloaded again and reordered.
-struct ChannelKey: Hashable {
+struct ChannelKey: Hashable, Sendable {
     let group: String
     let name: String
     /// First address, "" when unknown.

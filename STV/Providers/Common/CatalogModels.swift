@@ -7,8 +7,11 @@ struct DramaSource: RawRepresentable, Hashable, Codable, Identifiable, Sendable 
     let rawValue: String
     init?(rawValue: String) {
         guard rawValue == "legado" || Self.builtins.contains(where: { $0.rawValue == rawValue })
-                || (rawValue.hasPrefix("p.") && rawValue.count > 2) || (rawValue.hasPrefix("cms.") && rawValue.count > 4)
-                || (rawValue.hasPrefix("tvb.") && rawValue.count > 4) || (rawValue.hasPrefix("tvl.") && rawValue.count > 4) else { return nil }
+                || (rawValue.hasPrefix("p.") && rawValue.count > 2)
+                // Keep decoding legacy history/favorite entries cleanly without crashing.
+                || (rawValue.hasPrefix("cms.") && rawValue.count > 4)
+                || (rawValue.hasPrefix("tvb.") && rawValue.count > 4)
+                || (rawValue.hasPrefix("tvl.") && rawValue.count > 4) else { return nil }
         self.rawValue = rawValue
     }
     private init(_ raw: String) { rawValue = raw }

@@ -94,6 +94,20 @@ struct PluginManifest: Codable, Hashable {
 
     var httpDomains: [String] { permissions.http }
     var mediaDomains: [String] { permissions.media ?? permissions.http }
+    /// 赛事能力：带其中任意一个的 `type: "live"` 插件是 FootballLive 体育赛事源，不是频道直播。
+    static let footballLiveCapabilities: Set<String> = ["getMatches", "matchEvent", "getChannels", "resolve", "getStatus"]
+    /// `type: "live"` 且未声明任何赛事能力 → 上游 1.0.35 的频道直播插件（能力只有 `play`）。
+    /// 声明了赛事能力的 `type: "live"` 插件是 FootballLive 体育赛事源，含糊不清时也按赛事处理。
+    var isChannelLive: Bool {
+        type == .live && capabilities.allSatisfy { !Self.footballLiveCapabilities.contains($0) }
+    }
+    /// `type: "live"` 插件实际需要的能力：带赛事能力按赛事协议要求，否则按频道直播只要求 `play`。
+    var effectiveRequiredCapabilities: [String] {
+        guard type == .live else { return type.requiredCapabilities }
+        return capabilities.contains(where: { Self.footballLiveCapabilities.contains($0) })
+            ? Self.footballLiveCapabilities.sorted()
+            : ["play"]
+    }
     var allowsCF: Bool { permissions.cloudflare ?? false }
     var allowsStorage: Bool { permissions.storage ?? false }
     var allowsLogin: Bool { permissions.login ?? false }
@@ -164,7 +178,7 @@ struct PluginManifest: Codable, Hashable {
                 }
             }
         }
-        for c in type.requiredCapabilities where !capabilities.contains(c) { p.append("type=\(type.rawValue) 必须实现 \(c)") }
+        for c in effectiveRequiredCapabilities where !capabilities.contains(c) { p.append("type=\(type.rawValue) 必须实现 \(c)") }
         for s in settings ?? [] {
             if s.key.range(of: #"^[a-zA-Z][a-zA-Z0-9_]{0,31}$"#, options: .regularExpression) == nil { p.append("settings.key 不合法：\(s.key)") }
             if !["text", "select", "secret"].contains(s.type) { p.append("settings.type 只能是 text/select/secret：\(s.key)") }

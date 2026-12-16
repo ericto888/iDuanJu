@@ -93,14 +93,26 @@ final class PluginStore: ObservableObject {
         }
     }
     nonisolated static func videoSources() -> [DramaSource] {
-        allSnapshot().filter { $0.enabled && [.video, .shortdrama].contains($0.manifest.type) }.map { DramaSource.plugin($0.id) }
+        allSnapshot().filter { $0.enabled && ([.video, .shortdrama].contains($0.manifest.type) || $0.manifest.isChannelLive) }.map { DramaSource.plugin($0.id) }
     }
     nonisolated static func videoPlugins(capability: String? = nil) -> [InstalledPlugin] {
+        allSnapshot().filter { rec in
+            guard rec.enabled, ([.video, .shortdrama].contains(rec.manifest.type) || rec.manifest.isChannelLive) else { return false }
+            guard let cap = capability else { return true }
+            return PluginRuntime.supportsCapability(rec.id, cap)
+        }
+    }
+    /// Enabled VOD-only plugins (`.video` / `.shortdrama`), excluding `.live` channels.
+    /// Used where drama-episode matching / source-switching (`换源`) should not query live TV streams.
+    nonisolated static func vodPlugins(capability: String? = nil) -> [InstalledPlugin] {
         allSnapshot().filter { rec in
             guard rec.enabled, [.video, .shortdrama].contains(rec.manifest.type) else { return false }
             guard let cap = capability else { return true }
             return PluginRuntime.supportsCapability(rec.id, cap)
         }
+    }
+    nonisolated static func vodSources(capability: String? = nil) -> [DramaSource] {
+        vodPlugins(capability: capability).map { DramaSource.plugin($0.id) }
     }
     nonisolated static func comicSources() -> [MangaSourceID] {
         allSnapshot().filter { $0.enabled && $0.manifest.type == .comic }.map { MangaSourceID.plugin($0.id) }
@@ -308,7 +320,12 @@ final class PluginStore: ObservableObject {
         PluginLog.add(id, "已清除 cookie / 存储 / 浏览器数据")
     }
 
-    func setLearnedUA(_ id: String, _ ua: String) { mutate(id) { $0.learnedUA = ua } }
+    func setLearnedUA(_ id: String, _ ua: String) {
+        let trimmed = ua.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        mutate(id) { $0.learnedUA = trimmed }
+        PluginRuntime.setLearnedUAInPlace(id, trimmed)
+    }
 
     func cacheCategories(_ id: String, _ cats: [PluginCategory]) {
         guard plugin(id)?.cachedCategories != cats else { return }
@@ -337,16 +354,11 @@ final class PluginStore: ObservableObject {
 
     func importWebCookies(_ id: String) async {
         guard let rec = plugin(id) else { return }
-        let policy = DomainPolicy(rec.manifest.httpDomains + rec.extraDomains)
-        let allowedHosts = (rec.manifest.httpDomains + rec.extraDomains).map { $0.lowercased().replacingOccurrences(of: "*.", with: "") }
+        let domains = rec.manifest.httpDomains + rec.extraDomains
         let store = PluginCF.configuration(id).websiteDataStore
-        let cookies = await store.httpCookieStore.allCookies().filter { c in
-            let d = c.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            guard !d.isEmpty else { return false }
-            if policy.allows(d) { return true }
-            return allowedHosts.contains { $0 == d || $0.hasSuffix(".\(d)") }
-        }
+        let cookies = PluginCF.filterAllowedCookies(await store.httpCookieStore.allCookies(), domains: domains)
         PluginRuntime.jar(id).add(cookies)
+        PluginVerifyHost.shared.clearCooldown(for: id)
         PluginLog.add(id, "从验证页同步 \(cookies.count) 个 cookie")
     }
 
@@ -710,7 +722,7 @@ enum PluginInstaller {
         }
         // Compile check in a throw-away sandbox with no network (top-level code cannot phone home).
         let exported = try PluginRuntime.syntaxCheck(manifest: m, source: text)
-        for c in m.type.requiredCapabilities where !exported.contains(c) { throw PluginError.install("脚本没有实现 \(c)()") }
+        for c in m.effectiveRequiredCapabilities where !exported.contains(c) { throw PluginError.install("脚本没有实现 \(c)()") }
         return PendingInstall(manifest: m, source: text, fileHash: hash, origin: origin, existing: existing,
                               diff: existing.map { PermissionDiff(old: $0.manifest, new: m) }, signedBy: signer, exported: exported.sorted())
     }
@@ -772,6 +784,10 @@ enum PluginRuntime {
 
     static func grantDomainInPlace(_ id: String, _ ruleText: String) {
         lock.withLock { instances[id]?.host.addExtraDomain(ruleText) }
+    }
+
+    static func setLearnedUAInPlace(_ id: String, _ ua: String) {
+        lock.withLock { instances[id]?.host.learnedUA = ua }
     }
 
     static func unloadAll() {
