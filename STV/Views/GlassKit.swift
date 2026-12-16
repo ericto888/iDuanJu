@@ -142,6 +142,12 @@ extension EnvironmentValues {
     }
 }
 
+extension Notification.Name {
+    /// Posted when the page under a `liquidTopBar` swaps in a different scroll view (kept pages stay alive
+    /// behind the visible one, so the observer has to bind to the frontmost list again).
+    static let stvTopBarScrollTargetDidChange = Notification.Name("stv.topBar.scrollTargetDidChange")
+}
+
 #if compiler(>=6.2)
 extension LiquidGlassTone {
     @available(iOS 26.0, *)
@@ -382,6 +388,7 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
         private var offsetObs: NSKeyValueObservation?
         private var pendingItems: [DispatchWorkItem] = []
         private var settleWorkItem: DispatchWorkItem?
+        private var rebindObs: NSObjectProtocol?
 
         func configure(enabled: Bool, travel: CGFloat, currentProgress: CGFloat, onProgress: @escaping (CGFloat, Bool) -> Void) {
             let wasEnabled = self.enabled
@@ -400,6 +407,7 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
                 }
                 return
             }
+            startRebindObserver()
             if observedScrollView == nil || observedScrollView?.window == nil {
                 scheduleAttach()
             } else if let sv = observedScrollView, !isEffectivelyVisible(sv) {
@@ -414,6 +422,7 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
         override func didMoveToWindow() {
             super.didMoveToWindow()
             if window != nil && enabled {
+                startRebindObserver()
                 if currentProgress > 0.001 {
                     tracker.sync(progress: 0)
                     DispatchQueue.main.async { [weak self] in
@@ -447,6 +456,27 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
             offsetObs?.invalidate()
             offsetObs = nil
             observedScrollView = nil
+            if let rebindObs {
+                NotificationCenter.default.removeObserver(rebindObs)
+                self.rebindObs = nil
+            }
+        }
+
+        /// A kept page swaps the visible list without re-evaluating the page that owns this bar, so the
+        /// observer is told directly and re-binds to the scroll view that is now in front.
+        private func startRebindObserver() {
+            guard rebindObs == nil else { return }
+            rebindObs = NotificationCenter.default.addObserver(forName: .stvTopBarScrollTargetDidChange, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.enabled else { return }
+                // The incoming page is laid out right after the switch; check a few times so the first
+                // attempt cannot stay latched onto the outgoing page.
+                for delay in [0.05, 0.18, 0.4] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                        guard let self, self.enabled else { return }
+                        _ = self.attachToBestScrollView()
+                    }
+                }
+            }
         }
 
         private func scheduleSettle(for sv: UIScrollView) {
@@ -688,6 +718,7 @@ private struct CollapsibleTopBarModifier<Bar: View>: ViewModifier {
                                 .overlay(alignment: .bottom) {
                                     Hairline().opacity(clamped < 0.98 ? 1 : 0)
                                 }
+                                .ignoresSafeArea(edges: .top)
                         } else {
                             LiquidEdgeFade(edge: .top, visible: clamped < 0.98, alwaysSolid: true)
                         }

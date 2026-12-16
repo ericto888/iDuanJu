@@ -269,7 +269,11 @@ struct KeptPages<Key: Hashable, Page: View>: View {
 
     private func touch(_ k: Key) {
         let next = Array((recent.filter { $0 != k } + [k]).suffix(limit))
-        if next != recent { recent = next }
+        if next != recent {
+            recent = next
+            // The page in front now owns a different scroll view: the top bar has to bind to it.
+            NotificationCenter.default.post(name: .stvTopBarScrollTargetDidChange, object: nil)
+        }
     }
 }
 
