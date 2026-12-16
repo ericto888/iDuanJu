@@ -121,7 +121,6 @@ enum Route: Hashable {
     case tdChat(Int64, String)
     case plugins
     case contentFilter
-    case tvboxConfig
     case webdav
 }
 
@@ -142,7 +141,12 @@ extension View {
         navigationDestination(for: Route.self) { r in
             ZStack {
                 switch r {
-                case .series(let s): DramaDetailView(series: s)
+                case .series(let s):
+                    if s.source.prefersDirectLivePlay {
+                        VerticalPlayerView(series: s, startIndex: 0)
+                    } else {
+                        DramaDetailView(series: s)
+                    }
                 case .board(let b): BoardListView(board: b)
                 case .play(let s, let i): VerticalPlayerView(series: s, startIndex: i)
                 case .actor(let a): ActorView(actor: a)
@@ -179,7 +183,8 @@ extension View {
                         remoteSource: p.source,
                         remotePlaylistId: p.remoteId,
                         remotePluginId: p.pluginId,
-                        playlistId: p.id
+                        playlistId: p.id,
+                        isLocalPlaylist: !p.isCloud
                     )
                 case .musicDailyRec(let list):
                     MusicDailyRecView(initialTracks: list)
@@ -295,8 +300,8 @@ struct ErrorStateView: View {
     @State private var verify: VerifyTarget?
     private var title: String {
         guard let t = error.verifyTarget else { return "加载失败" }
-        // 黄果 never auto-solves (issue #12): the user verifies in the visible sheet.
-        return t.source == .huangguo ? "需要验证" : "需要站点验证（自动验证未通过）"
+        // 黄果 and plugins verify in the visible sheet (never hidden auto-solve).
+        return (t.source == .huangguo || t.source.pluginID != nil) ? "需要验证" : "需要站点验证（自动验证未通过）"
     }
     var body: some View {
         VStack(spacing: 0) {
@@ -306,7 +311,11 @@ struct ErrorStateView: View {
                 if let t = error.verifyTarget {
                     Button { verify = t } label: { PillButtonLabel(title: "去验证", small: true) }
                 }
-                Button { CFSolver.shared.resetCooldown(); retry() } label: {
+                Button {
+                    CFSolver.shared.resetCooldown()
+                    PluginVerifyHost.shared.clearCooldown(for: error.verifyTarget?.source.pluginID)
+                    retry()
+                } label: {
                     if error.verifyTarget == nil { PillButtonLabel(title: "重试", small: true) } else { MiniButtonLabel(title: "重试") }
                 }
             }
@@ -314,7 +323,12 @@ struct ErrorStateView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.bottom, 36)
-        .sheet(item: $verify) { t in SiteVerifySheet(target: t, onDone: retry) }
+        .sheet(item: $verify) { t in
+            SiteVerifySheet(target: t) {
+                if let pid = t.source.pluginID { PluginVerifyHost.shared.clearCooldown(for: pid) }
+                retry()
+            }
+        }
         .task {
             #if DEBUG
             // Screenshot hook: STV_AUTO_VERIFY=1 opens the verify sheet straight away.

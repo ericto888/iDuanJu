@@ -359,13 +359,80 @@ final class TopBarCollapseTracker {
     }
 }
 
+/// Isolated observable collapse progress for top headers (`0` = expanded, `1` = collapsed).
+/// Owned as `@StateObject` on the container and observed ONLY inside the header overlay wrapper so scroll-driven
+/// progress updates never invalidate the outer page body or mounted feeds.
+/// Tracks `externalResetToken` so scroll-emitted progress is never echoed back into `TopBarCollapseTracker.sync`.
+@MainActor
+final class TopBarCollapseState: ObservableObject {
+    @Published private(set) var progress: CGFloat = 0
+    private(set) var externalResetToken: Int = 0
+    private var resetObservers: [ObjectIdentifier: (CGFloat) -> Void] = [:]
+
+    func applyScrollProgress(_ next: CGFloat, animated: Bool) {
+        let clamped = min(max(next, 0), 1)
+        guard abs(clamped - progress) > 0.008 || (clamped == 0 && progress > 0) || (clamped == 1 && progress < 1) else {
+            return
+        }
+        if animated {
+            withAnimation(.easeOut(duration: 0.22)) { progress = clamped }
+        } else {
+            progress = clamped
+        }
+    }
+
+    /// Explicit external reset (tab switch, source switch, dock expand, scroll-to-top, disable).
+    func resetExternal(animated: Bool = true, duration: Double = 0.22) {
+        externalResetToken &+= 1
+        if progress > 0 {
+            if animated {
+                withAnimation(.easeOut(duration: duration)) { progress = 0 }
+            } else {
+                progress = 0
+            }
+        }
+        for handler in resetObservers.values {
+            handler(0)
+        }
+    }
+
+    func registerResetObserver(_ owner: AnyObject, handler: @escaping (CGFloat) -> Void) {
+        resetObservers[ObjectIdentifier(owner)] = handler
+    }
+
+    func unregisterResetObserver(_ owner: AnyObject) {
+        unregisterResetObserver(id: ObjectIdentifier(owner))
+    }
+
+    func unregisterResetObserver(id: ObjectIdentifier) {
+        resetObservers.removeValue(forKey: id)
+    }
+}
+
 /// Lightweight UIKit observer that tracks the primary vertical `UIScrollView` inside a view subtree
 /// and drives smooth top-bar collapse without modifying `safeAreaInset` height during scrolling.
 private struct TopBarScrollCollapseObserver: UIViewRepresentable {
     let enabled: Bool
     let travel: CGFloat
     let currentProgress: CGFloat
-    let onProgress: (CGFloat, Bool) -> Void
+    let onProgress: ((CGFloat, Bool) -> Void)?
+    let collapseState: TopBarCollapseState?
+
+    init(enabled: Bool, travel: CGFloat, currentProgress: CGFloat, onProgress: @escaping (CGFloat, Bool) -> Void) {
+        self.enabled = enabled
+        self.travel = travel
+        self.currentProgress = currentProgress
+        self.onProgress = onProgress
+        self.collapseState = nil
+    }
+
+    init(enabled: Bool, travel: CGFloat, collapseState: TopBarCollapseState) {
+        self.enabled = enabled
+        self.travel = travel
+        self.currentProgress = collapseState.progress
+        self.onProgress = nil
+        self.collapseState = collapseState
+    }
 
     func makeUIView(context: Context) -> ObserverView {
         let v = ObserverView()
@@ -375,7 +442,11 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
     }
 
     func updateUIView(_ view: ObserverView, context: Context) {
-        view.configure(enabled: enabled, travel: travel, currentProgress: currentProgress, onProgress: onProgress)
+        if let collapseState {
+            view.configure(enabled: enabled, travel: travel, collapseState: collapseState)
+        } else if let onProgress {
+            view.configure(enabled: enabled, travel: travel, currentProgress: currentProgress, onProgress: onProgress)
+        }
     }
 
     final class ObserverView: UIView {
@@ -383,12 +454,49 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
         private var travel: CGFloat = 88
         private var currentProgress: CGFloat = 0
         private var onProgress: ((CGFloat, Bool) -> Void)?
+        private weak var collapseState: TopBarCollapseState?
+        private var lastExternalResetToken: Int = -1
         private let tracker = TopBarCollapseTracker()
         private weak var observedScrollView: UIScrollView?
         private var offsetObs: NSKeyValueObservation?
         private var pendingItems: [DispatchWorkItem] = []
         private var settleWorkItem: DispatchWorkItem?
         private var rebindObs: NSObjectProtocol?
+
+        func configure(enabled: Bool, travel: CGFloat, collapseState: TopBarCollapseState) {
+            let wasEnabled = self.enabled
+            self.enabled = enabled
+            self.travel = max(travel, 56)
+            self.currentProgress = min(max(collapseState.progress, 0), 1)
+            if self.collapseState !== collapseState {
+                self.collapseState?.unregisterResetObserver(self)
+                self.collapseState = collapseState
+                collapseState.registerResetObserver(self) { [weak self] target in
+                    self?.tracker.sync(progress: target)
+                    if let st = self?.collapseState {
+                        self?.lastExternalResetToken = st.externalResetToken
+                    }
+                }
+                lastExternalResetToken = collapseState.externalResetToken
+                tracker.sync(progress: collapseState.progress)
+            } else if lastExternalResetToken != collapseState.externalResetToken {
+                lastExternalResetToken = collapseState.externalResetToken
+                tracker.sync(progress: collapseState.progress)
+            }
+            if !enabled {
+                detach()
+                if wasEnabled || tracker.progress > 0.001 || collapseState.progress > 0.001 {
+                    tracker.reset()
+                    DispatchQueue.main.async { [weak collapseState] in
+                        collapseState?.applyScrollProgress(0, animated: true)
+                    }
+                }
+                return
+            }
+            if observedScrollView == nil || observedScrollView?.window == nil {
+                scheduleAttach()
+            }
+        }
 
         func configure(enabled: Bool, travel: CGFloat, currentProgress: CGFloat, onProgress: @escaping (CGFloat, Bool) -> Void) {
             let wasEnabled = self.enabled
@@ -423,10 +531,11 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
             super.didMoveToWindow()
             if window != nil && enabled {
                 startRebindObserver()
-                if currentProgress > 0.001 {
+                if currentProgress > 0.001 || (collapseState?.progress ?? 0) > 0.001 || tracker.progress > 0.001 {
                     tracker.sync(progress: 0)
                     DispatchQueue.main.async { [weak self] in
                         self?.onProgress?(0, true)
+                        self?.collapseState?.resetExternal(animated: true)
                     }
                 }
                 scheduleAttach()
@@ -442,7 +551,16 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
             }
         }
 
-        deinit { detach() }
+        deinit {
+            let stateRef = collapseState
+            let ownerID = ObjectIdentifier(self)
+            if let stateRef {
+                Task { @MainActor in
+                    stateRef.unregisterResetObserver(id: ownerID)
+                }
+            }
+            detach()
+        }
 
         private func cancelPending() {
             pendingItems.forEach { $0.cancel() }
@@ -486,6 +604,19 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
                 let active = sv.isTracking || sv.isDragging || sv.isDecelerating
                 if let update = self.tracker.settleIfNeeded(isUserInteracting: active) {
                     self.onProgress?(update.progress, update.animated)
+                }
+            }
+            settleWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: item)
+        }
+
+        private func scheduleSettle(for sv: UIScrollView) {
+            settleWorkItem?.cancel()
+            let item = DispatchWorkItem { [weak self, weak sv] in
+                guard let self, self.enabled, let sv else { return }
+                let active = sv.isTracking || sv.isDragging || sv.isDecelerating
+                if let update = self.tracker.settleIfNeeded(isUserInteracting: active) {
+                    self.collapseState?.applyScrollProgress(update.progress, animated: update.animated)
                 }
             }
             settleWorkItem = item
@@ -572,13 +703,14 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
             let y = target.contentOffset.y + target.adjustedContentInset.top
             if y <= 12 {
                 tracker.sync(progress: 0)
-                if currentProgress > 0.001 {
+                if currentProgress > 0.001 || (collapseState?.progress ?? 0) > 0.001 {
                     DispatchQueue.main.async { [weak self] in
                         self?.onProgress?(0, true)
+                        self?.collapseState?.applyScrollProgress(0, animated: true)
                     }
                 }
             } else {
-                tracker.sync(progress: currentProgress)
+                tracker.sync(progress: collapseState?.progress ?? currentProgress)
             }
             offsetObs = target.observe(\.contentOffset, options: [.new]) { [weak self] sv, _ in
                 guard let self, self.enabled else { return }
@@ -586,6 +718,7 @@ private struct TopBarScrollCollapseObserver: UIViewRepresentable {
                     DispatchQueue.main.async { [weak self, weak sv] in
                         guard let self else { return }
                         self.onProgress?(update.progress, update.animated)
+                        self.collapseState?.applyScrollProgress(update.progress, animated: update.animated)
                         if let sv, update.progress > 0.01, update.progress < 0.99 {
                             self.scheduleSettle(for: sv)
                         } else {
@@ -645,6 +778,42 @@ private struct TopBarMetricsKey: PreferenceKey {
     static func reduce(value: inout TopBarMetrics, nextValue: () -> TopBarMetrics) {
         let next = nextValue()
         if next.height > 0 { value = next }
+    }
+}
+
+private struct CollapsibleTopBarOverlay<Bar: View>: View {
+    let collapsible: Bool
+    let travel: CGFloat
+    @Binding var metrics: TopBarMetrics
+    @ObservedObject var collapseState: TopBarCollapseState
+    let bar: Bar
+
+    var body: some View {
+        let clamped = collapsible ? min(max(collapseState.progress, 0), 1) : 0
+        bar
+            .background {
+                GeometryReader { g in
+                    Color.clear.preference(
+                        key: TopBarMetricsKey.self,
+                        value: TopBarMetrics(
+                            height: g.size.height,
+                            globalBottom: max(g.frame(in: .global).maxY, g.size.height)
+                        )
+                    )
+                }
+            }
+            .background { LiquidEdgeFade(edge: .top, visible: clamped < 0.98, alwaysSolid: true) }
+            .offset(y: -travel * clamped)
+            .opacity(clamped >= 0.99 ? 0 : 1)
+            .allowsHitTesting(clamped < 0.85)
+            .onPreferenceChange(TopBarMetricsKey.self) { m in
+                // Only update resting metrics while uncollapsed so `.offset` never feeds back into `travel`.
+                if clamped < 0.01 && (abs(m.height - metrics.height) > 0.5 || abs(m.globalBottom - metrics.globalBottom) > 1) {
+                    metrics = m
+                } else if metrics.height == 0 && m.height > 0 {
+                    metrics = m
+                }
+            }
     }
 }
 

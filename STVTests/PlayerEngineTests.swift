@@ -109,7 +109,7 @@ final class PlayerEngineTests: XCTestCase {
 
     func testTVBoxStreamFormatPrefersExplicitContainerOverBoilerplateSpiderHint() {
         // Explicit path extensions win over generic spider boilerplate formats.
-        let mkv = TVBoxEngine.resolveStreamFormat(url: "https://cdn.example.com/movie.mkv?token=1", spiderFormat: "application/x-mpegURL")
+        let mkv = TVBoxEngine.resolveStreamFormat(url: "https://cdn.example.com/movie.mkv?token=<redacted>", spiderFormat: "application/x-mpegURL")
         XCTAssertFalse(mkv.hls)
         XCTAssertEqual(mkv.mime, "video/x-matroska")
 

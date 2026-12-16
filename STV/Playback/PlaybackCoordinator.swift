@@ -137,20 +137,6 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
     var sleepTimerTask: Task<Void, Never>?
     var mediaPrefetchTask: Task<Void, Never>?
     var onSleepTriggered: ((String) -> Void)?
-    /// GPU sharpening level (0 = off, 1 = standard, 2 = strong), persisted across sessions.
-    @Published var enhanceLevel: Int = UserDefaults.standard.integer(forKey: "stv.player.enhance") {
-        didSet {
-            UserDefaults.standard.set(enhanceLevel, forKey: "stv.player.enhance")
-            engine.setSharpen(enhanceLevel)
-        }
-    }
-    /// SDR-to-HDR inverse tone mapping, persisted across sessions (auto-bypassed for native HDR/DV).
-    @Published var sdrToHdr: Bool = UserDefaults.standard.bool(forKey: "stv.player.sdrToHdr") {
-        didSet {
-            UserDefaults.standard.set(sdrToHdr, forKey: "stv.player.sdrToHdr")
-            engine.setSdrToHdr(sdrToHdr && !nativeHDR)
-        }
-    }
     @Published var pipPossible = false
     /// Design v3 chrome: rendered video size, audio / subtitle options, auto-advance.
     @Published var videoSize: CGSize = .zero
@@ -168,7 +154,14 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
     @Published var engineKind: PlayerEngineKind = .avplayer
     @Published var muted = false
     @Published var autoNext: Bool = UserDefaults.standard.object(forKey: "stv.player.autoNext") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(autoNext, forKey: "stv.player.autoNext") }
+        didSet {
+            UserDefaults.standard.set(autoNext, forKey: "stv.player.autoNext")
+            if !autoNext {
+                clearQueuedNextItem()
+            } else if let cur = current, readyIndex == cur {
+                tryEnqueuePreparedNext(after: cur)
+            }
+        }
     }
     /// 播完连刷推荐: auto-recommend and continue into the next drama after the finale ends.
     @Published var autoNextDrama: Bool = UserDefaults.standard.object(forKey: "stv.player.autoNextDrama") as? Bool ?? true {
@@ -181,8 +174,8 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
     /// 播放线路 (multi-line titles). `episodes` is the chosen line's list.
     @Published var lineIndex = 0
     var lines: [HGPlayLine] { detail?.lines ?? [] }
-    /// `episodes` are live channels.
-    var channelList: Bool { detail?.isLive == true }
+    /// `episodes` are live channels (explicitly flagged on `detail` or originating from a `type: "live"` plugin).
+    var channelList: Bool { detail?.isLive == true || series.source.isLivePlugin }
     /// 回看: the finished programme being played instead of the live signal.
     @Published var replay: LiveProgram?
     /// Live signal on screen: no timeline, no speed.
@@ -336,6 +329,20 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
     let suppliedEngine: PlayerEngine?
     let sourceResolver: ((Int) async throws -> Source)?
     var lastAdvanceWasAuto = false
+    enum EpisodeTransitionKind: Equatable {
+        case initial
+        case manual
+        case seamlessAuto
+    }
+    /// Monotonic counter incremented on every episode change so DanmakuStageView distinguishes
+    /// seamless auto-advance (`ep N -> ep N+1`) from manual swipe / jump.
+    @Published var transitionSequence: Int = 0
+    var lastTransitionKind: EpisodeTransitionKind = .initial
+    /// Duration (seconds) of the episode that just completed before a seamless auto-advance.
+    var previousEpisodeDuration: Double = 0
+    var queuedNextIndex: Int?
+    var queuedNextSource: Source?
+    var queuedNextContainer: MediaContainer = .unknown
     @Published var heldFrame: (image: UIImage, index: Int)?
     @Published var firstFrames: [Int: UIImage] = [:]
 
@@ -385,6 +392,9 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
                 MainActor.assumeIsolated { self?.setPaused(true) }
             }
         })
+        audioObservers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.audioSessionActive = false }
+        })
         bindTransportRequests(engine)
         observer = NSObject()
         startTimer()
@@ -424,13 +434,18 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
 
     func publishNowPlaying() {
         guard AppAudioArbiter.shared.canClearNowPlaying(for: .video), let i = readyIndex, episodes.indices.contains(i) else { return }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
-            MPMediaItemPropertyTitle: detail?.title ?? series.title,
-            MPMediaItemPropertyAlbumTitle: series.source.isLongVideo ? series.source.label : "第\(episodes[i].ep)集",
-            MPMediaItemPropertyPlaybackDuration: duration,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: time,
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: isLive ? episodes[i].title : (detail?.title ?? series.title),
+            MPMediaItemPropertyAlbumTitle: isLive ? series.source.label : (series.source.isLongVideo ? series.source.label : "第\(episodes[i].ep)集"),
             MPNowPlayingInfoPropertyPlaybackRate: paused ? 0.0 : effectiveRate,
         ]
+        if isLive {
+            info[MPNowPlayingInfoPropertyIsLiveStream] = true
+        } else {
+            info[MPMediaItemPropertyPlaybackDuration] = duration
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = time
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
     func activateAudioSession() {
@@ -478,6 +493,8 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
         timer?.invalidate(); timer = nil
         observer = nil
         engine.onPlaybackRequested = nil
+        engine.onSeamlessAdvance = nil
+        clearQueuedNextItem()
         suppliedEngine?.stop()
         av.stop()
         mpvInstance?.shutdown()
@@ -561,6 +578,7 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
     }
 
     func reopen(_ i: Int, streams list: [HGStream]?, chosen stream: HGStream?) {
+        clearQueuedNextItem()
         if let tok = prefetchTokens.removeValue(forKey: i) { LocalHLSProxy.shared.release(tok) }
         tasks.removeValue(forKey: i)?.cancel()
         prepared[i] = nil
@@ -589,6 +607,7 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
             attempts.removeAll()
             PlayLinePrefs.set(lines[index].id, for: series)
         }
+        clearQueuedNextItem()
         if hasFirstFrame, !isLive { carryPosition = (next, seekHold?.target ?? engine.currentTime) }
         readyIndex = nil
         hasFirstFrame = false

@@ -111,6 +111,8 @@ enum AppBackup {
             var homeHidden: [String]? = nil
             var homeFolders: [HomeFolderItem]? = nil
             var homeAliases: [String: String]? = nil
+            var bottomTabOrder: [String]? = nil
+            var bottomTabLabels: [String: String]? = nil
             var pinnedSearchSources: [String]? = nil
             var showChannelsTab: Bool? = nil
             var showMangaTab: Bool? = nil
@@ -1278,6 +1280,8 @@ enum AppBackup {
                 PortableData.HomeFolderItem(id: $0.id, name: $0.name, icon: $0.icon, sourceKeys: $0.sourceKeys, lastActiveKey: $0.lastActiveKey, locked: $0.locked)
             },
             homeAliases: gate.homeAliases,
+            bottomTabOrder: gate.bottomTabOrder,
+            bottomTabLabels: gate.bottomTabLabels,
             pinnedSearchSources: gate.pinnedSearchSources,
             showChannelsTab: gate.showChannelsTab,
             showMangaTab: gate.showMangaTab,
@@ -1772,6 +1776,14 @@ enum AppBackup {
                     aliases[SourceGate.normalizeHomeKey(k)] = v
                 }
                 writeFoundationDefaultIfChanged(aliases, current: gate.homeAliases, key: "stv.home.sourceAliases", into: d)
+            }
+            if let incBottomOrder = hp.bottomTabOrder {
+                let cleanOrder = SourceGate.sanitizeBottomTabOrder(incBottomOrder)
+                writeFoundationDefaultIfChanged(cleanOrder, current: gate.bottomTabOrder, key: SourceGate.bottomTabOrderKey, into: d)
+            }
+            if let incBottomLabels = hp.bottomTabLabels {
+                let cleanLabels = SourceGate.sanitizeBottomTabLabels(incBottomLabels)
+                writeFoundationDefaultIfChanged(cleanLabels, current: gate.bottomTabLabels, key: SourceGate.bottomTabLabelsKey, into: d)
             }
             if let incPinned = hp.pinnedSearchSources {
                 writeFoundationDefaultIfChanged(incPinned, current: gate.pinnedSearchSources, key: "stv.search.pinnedSources", into: d)
