@@ -111,19 +111,7 @@ extension View {
     /// that smoothly slides upward on scroll-down and slides back on scroll-up when `collapsible` is true.
     @ViewBuilder
     func liquidTopBar<Bar: View>(collapsible: Bool = true, frostedTop: Bool = false, @ViewBuilder _ bar: () -> Bar) -> some View {
-        if collapsible {
-            modifier(CollapsibleTopBarModifier(collapsible: true, frostedTop: frostedTop, bar: bar()))
-        } else {
-            self.safeAreaInset(edge: .top, spacing: 0) {
-                bar().background {
-                    if frostedTop {
-                        STVTheme.bg
-                    } else {
-                        LiquidEdgeFade(edge: .top, visible: true, alwaysSolid: true)
-                    }
-                }
-            }
-        }
+        modifier(CollapsibleTopBarModifier(collapsible: collapsible, frostedTop: frostedTop, bar: bar()))
     }
 
     /// Floating footer (action bar) of a scrolling page.
@@ -671,7 +659,7 @@ private struct CollapsibleTopBarModifier<Bar: View>: ViewModifier {
             }
         Group {
             #if compiler(>=6.2)
-            if #available(iOS 26.0, *), collapsible, !frostedTop {
+            if #available(iOS 26.0, *), !frostedTop {
                 base.scrollEdgeEffectHidden(true, for: .top)
             } else {
                 base
