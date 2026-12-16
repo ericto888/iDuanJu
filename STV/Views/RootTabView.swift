@@ -607,6 +607,10 @@ private struct NavRootLifecycleObserver: UIViewControllerRepresentable {
         private var dockOffsetObs: NSKeyValueObservation?
         private var didScrollAwayFromTop = false
         private var expandWorkItem: DispatchWorkItem?
+        private var lastDockY: CGFloat?
+        private var dockUpwardTravel: CGFloat = 0
+        private var didForceDockExpand = false
+        private var dockProbe: DockScrollDetachProbe?
 
         private func rootHostVC() -> UIViewController? {
             if let nav = navigationController {
@@ -698,24 +702,66 @@ private struct NavRootLifecycleObserver: UIViewControllerRepresentable {
 
         @available(iOS 26.0, *)
         private func observeDockScrollView(_ sv: UIScrollView) {
-            if trackedDockScrollView === sv, dockOffsetObs != nil { return }
+            if trackedDockScrollView === sv, dockOffsetObs != nil {
+                attachDockProbe(to: sv)
+                return
+            }
             dockOffsetObs?.invalidate()
             expandWorkItem?.cancel()
             trackedDockScrollView = sv
             let initY = sv.contentOffset.y + sv.adjustedContentInset.top
             didScrollAwayFromTop = initY > 36
+            lastDockY = initY
+            dockUpwardTravel = 0
+            didForceDockExpand = false
+            attachDockProbe(to: sv)
 
             dockOffsetObs = sv.observe(\.contentOffset, options: [.new]) { [weak self] scrollView, _ in
-                guard let self else { return }
-                let y = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
-                if y > 36 {
-                    self.didScrollAwayFromTop = true
-                    self.expandWorkItem?.cancel()
-                } else if y <= 6 && self.didScrollAwayFromTop {
-                    self.didScrollAwayFromTop = false
-                    self.scheduleExpandDockAtTop()
+                self?.handleDockScroll(scrollView)
+            }
+        }
+
+        /// Started from the visible page's own list, so a kept page, a drawer or a hidden tab can never drive it.
+        @available(iOS 26.0, *)
+        private func handleDockScroll(_ sv: UIScrollView) {
+            let y = sv.contentOffset.y + sv.adjustedContentInset.top
+            let delta = lastDockY.map { y - $0 } ?? 0
+            lastDockY = y
+
+            if delta < -0.5 {
+                dockUpwardTravel += -delta
+            } else if delta > 0.5 {
+                dockUpwardTravel = 0
+                didForceDockExpand = false
+                expandWorkItem?.cancel()
+            }
+            if y > 36 { didScrollAwayFromTop = true }
+            guard didScrollAwayFromTop, !didForceDockExpand else { return }
+            // Expand as soon as the drag turns upward (like the native minimize gesture does), not only
+            // once the list is pinned at the very top: that late switch is what reads as a pop.
+            if dockUpwardTravel >= 60 || y <= 6 {
+                didForceDockExpand = true
+                didScrollAwayFromTop = false
+                dockUpwardTravel = 0
+                scheduleExpandDockAtTop()
+            }
+        }
+
+        @available(iOS 26.0, *)
+        private func attachDockProbe(to sv: UIScrollView) {
+            if dockProbe?.superview === sv { return }
+            dockProbe?.onDetach = nil
+            dockProbe?.removeFromSuperview()
+            let probe = DockScrollDetachProbe()
+            probe.onDetach = { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self, self.tabBarController != nil else { return }
+                    // The page swapped its list (drawer, sub-tab, skeleton -> feed): bind the new one.
+                    self.bindInnerVerticalScrollView(force: true)
                 }
             }
+            sv.addSubview(probe)
+            dockProbe = probe
         }
 
         @available(iOS 26.0, *)
@@ -723,6 +769,15 @@ private struct NavRootLifecycleObserver: UIViewControllerRepresentable {
             expandWorkItem?.cancel()
             let item = DispatchWorkItem { [weak self] in
                 guard let self, let tbc = self.tabBarController, !tbc.isTabBarHidden else { return }
+                // If the list under the status bar is not the one we are tracking, the offset that got us
+                // here belongs to a stale scroll view: rebind and let the next drag drive the native animation.
+                if let hostVC = self.rootHostVC(),
+                   let window = hostVC.view.window,
+                   let front = self.frontmostDockScrollView(hostVC: hostVC, window: window),
+                   front !== self.trackedDockScrollView {
+                    self.bindToHost(front, hostVC: hostVC)
+                    return
+                }
                 // Drive expansion through SwiftUI's bound TabBarMinimizeBehavior (held for 320ms so the
                 // spring animation completes cleanly instead of coalescing into a 1-frame no-op).
                 self.onForceExpandDock?()
@@ -737,6 +792,22 @@ private struct NavRootLifecycleObserver: UIViewControllerRepresentable {
             }
             expandWorkItem = item
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: item)
+        }
+
+        /// The vertical list actually under the middle of the screen inside this page (never a sheet's list).
+        @available(iOS 26.0, *)
+        private func frontmostDockScrollView(hostVC: UIViewController, window: UIWindow) -> UIScrollView? {
+            let center = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
+            var cursor = window.hitTest(center, with: nil)
+            while let v = cursor, v !== window {
+                if let sv = v as? UIScrollView,
+                   sv.isDescendant(of: hostVC.view),
+                   isEligibleInnerVerticalScrollView(sv, in: window) {
+                    return sv
+                }
+                cursor = v.superview
+            }
+            return nil
         }
 
         /// Binds the active inner vertical `UIScrollView` on iOS 26+ so every root tab (Home, Category, Music, Novel, TVBox, Profile, Search)
@@ -840,6 +911,8 @@ private struct NavRootLifecycleObserver: UIViewControllerRepresentable {
         deinit {
             dockOffsetObs?.invalidate()
             expandWorkItem?.cancel()
+            dockProbe?.onDetach = nil
+            dockProbe?.removeFromSuperview()
             if let fgObserver { NotificationCenter.default.removeObserver(fgObserver) }
             if let oldView = attachedHostView, let oldProbe = scrollTouchProbe {
                 oldView.removeGestureRecognizer(oldProbe)
@@ -944,6 +1017,28 @@ private struct NavRootLifecycleObserver: UIViewControllerRepresentable {
                 onHealStalePath?()
             }
         }
+    }
+}
+
+/// Zero-cost observer placed inside the tracked list: fires when SwiftUI drops or replaces that scroll view
+/// (drawer open/close, sub-tab swap, skeleton -> feed), so the dock never keeps pointing at a dead list.
+private final class DockScrollDetachProbe: UIView {
+    var onDetach: (() -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isHidden = true
+        isUserInteractionEnabled = false
+        translatesAutoresizingMaskIntoConstraints = true
+        autoresizingMask = []
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { onDetach?() }
     }
 }
 
