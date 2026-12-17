@@ -717,8 +717,6 @@ struct DramaDetailView: View {
                 VStack(alignment: .leading, spacing: 0) { sourcesSection }
                     .padding(.top, 22)
             }
-            VStack(alignment: .leading, spacing: 0) { sourcesSection }
-                .padding(.top, 22)
         }
 
         let shelf = d.relatedSeries.count > 1 ? d.relatedSeries : seasons
