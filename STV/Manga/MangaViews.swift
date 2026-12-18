@@ -15,6 +15,7 @@ struct MangaHomeView: View {
     /// Refreshed on plugin / gate changes; walking every comic plugin used to happen several times per body.
     @State private var sources: [MangaSourceID] = []
     @State private var showBackToTop = false
+    @AppStorage("stv.home.backToTop") private var backToTopEnabled = true
     @Environment(\.layoutMetrics) private var layout
 
     private var activeProvider: MangaProvider? { MangaFixtures.provider ?? source?.provider }
@@ -98,7 +99,7 @@ struct MangaHomeView: View {
             .scrollIndicators(.hidden)
             .refreshable { await load(more: false) }
             .overlay(alignment: .bottomTrailing) {
-                if showBackToTop {
+                if showBackToTop && backToTopEnabled {
                     Button {
                         DS.tick()
                         withAnimation(.easeOut(duration: 0.28)) { proxy.scrollTo("manga.top", anchor: .top) }

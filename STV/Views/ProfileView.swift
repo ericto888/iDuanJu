@@ -374,6 +374,7 @@ private struct ProfileLibrary: View {
 
 private struct ProfileAppearanceSection: View {
     @ObservedObject private var theme = AppThemeStore.shared
+    @AppStorage("stv.home.backToTop") private var backToTopEnabled = true
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -397,6 +398,14 @@ private struct ProfileAppearanceSection: View {
                     label: \.title,
                     idPrefix: "profile.appearance"
                 )
+
+                Rectangle().fill(STVTheme.hairline).frame(height: 0.8)
+
+                Toggle(isOn: $backToTopEnabled) {
+                    DSRowLabel(title: "返回顶部按钮", icon: "arrow.up.to.line", subtitle: "列表下滑后在右下角显示")
+                }
+                .toggleStyle(DSSwitch())
+                .accessibilityIdentifier("profile.backToTop")
             }
             .padding(14)
             .dsCard(20)

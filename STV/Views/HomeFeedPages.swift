@@ -904,6 +904,7 @@ private struct DynamicSiteFeed: View {
     @StateObject private var pager = Pager()
     @State private var didLoad = false
     @State private var showBackToTop = false
+    @AppStorage("stv.home.backToTop") private var backToTopEnabled = true
     @State private var filterExpanded = false
     @State private var filterActive = false
     @State private var filterPanelData: HGPanel?
@@ -978,7 +979,7 @@ private struct DynamicSiteFeed: View {
             // 同步恢复改了本机数据：重新拉分类并重置分页（清空旧列表、错误与加载中标记）。
             .compatOnChange(of: boardCache.revision) { _ in Task { await refresh() } }
             .overlay(alignment: .bottomTrailing) {
-                if showBackToTop {
+                if showBackToTop && backToTopEnabled {
                     Button {
                         DS.tick()
                         withAnimation(DS.motion(.easeOut(duration: 0.28), reduce: reduceMotion)) { proxy.scrollTo("dynamic.top", anchor: .top) }
