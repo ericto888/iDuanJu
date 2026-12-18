@@ -2451,7 +2451,7 @@ struct FootballMatchDetailView: View {
                     liveBackgroundBreath = true
                 }
             }
-            .ignoresSafeArea(edges: .top)
+            .ignoresSafeArea(edges: [.top, .bottom])
             .allowsHitTesting(false)
         }
         .toolbar(.hidden, for: .navigationBar)
