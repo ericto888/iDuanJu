@@ -195,6 +195,8 @@ struct SearchView: View {
     @State private var discover: [String] = []
     @State private var editingHistory = false
     @FocusState private var searchFocused: Bool
+    /// 首次进入才自动聚焦：.task 每次出现都会重跑，从详情返回时不再聚焦弹键盘。
+    @State private var didAutoFocus = false
     @Environment(\.layoutMetrics) private var layout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var gate = SourceGate.shared
@@ -421,7 +423,8 @@ struct SearchView: View {
         .task {
             if startEditingHistory { editingHistory = true }
             if let q = initialQuery, submitted.isEmpty, !q.isEmpty { query = q; submit() }
-            else if pushed && !startEditingHistory { searchFocused = true }
+            else if pushed && !startEditingHistory && !didAutoFocus { searchFocused = true }
+            didAutoFocus = true
             if hot.isEmpty { await loadHot() }
         }
         .onDisappear {
