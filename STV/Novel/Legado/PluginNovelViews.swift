@@ -58,7 +58,7 @@ struct PluginNovelBrowseView: View {
                     results
                 }
             }
-            .liquidTopBar { header }
+            .liquidTopBar(frostedTop: true) { header }
             .dsAmbient(cool: true)
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $choosingSource) { sourceSheet }

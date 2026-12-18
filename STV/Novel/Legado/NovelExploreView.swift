@@ -143,7 +143,7 @@ struct NovelExploreView: View {
                     results
                 }
             }
-            .liquidTopBar { header(sources) }
+            .liquidTopBar(frostedTop: true) { header(sources) }
             .dsAmbient(cool: true)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: ExploreItem.self) { item in

@@ -121,7 +121,7 @@ struct MangaHomeView: View {
         }
         Group {
             if embedded { list.homePageInset() }
-            else { list.liquidTopBar { VStack(spacing: 0) { MangaNavBar(); if !sources.isEmpty { sourceRow.padding(.bottom, 8) } } }.background(STVTheme.bg.ignoresSafeArea()).toolbar(.hidden, for: .navigationBar) }
+            else { list.liquidTopBar(frostedTop: true) { VStack(spacing: 0) { MangaNavBar(); if !sources.isEmpty { sourceRow.padding(.bottom, 8) } } }.background(STVTheme.bg.ignoresSafeArea()).toolbar(.hidden, for: .navigationBar) }
         }
         .task(id: "\(source?.rawValue ?? "")|\(category?.id ?? "")") { await load(more: false) }
         .onAppear { refreshSources() }

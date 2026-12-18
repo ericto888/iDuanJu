@@ -449,7 +449,7 @@ struct MusicHomeView: View {
 
     private var compactColumnShell: some View {
         activeSubTabContent
-            .liquidTopBar {
+            .liquidTopBar(frostedTop: true) {
                 compactHeaderBar
             }
     }

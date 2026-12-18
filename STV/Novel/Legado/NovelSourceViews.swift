@@ -194,7 +194,7 @@ struct NovelSourcesView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .overlay(alignment: .bottom) { batchActionBar(list) }
-        .liquidTopBar {
+        .liquidTopBar(frostedTop: true) {
             DSNavBar(title: managing ? "已选 \(selectedIDs.count) 项" : "书源") {
                 DSBackButton { dismiss() }
             } trailing: {
@@ -682,7 +682,7 @@ struct NovelSearchView: View {
                 .padding(.bottom, 40)
             }
             .scrollDismissesKeyboard(.immediately)
-            .liquidTopBar { topBar }
+            .liquidTopBar(frostedTop: true) { topBar }
             .dsAmbient(cool: true)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Group.self) { g in
