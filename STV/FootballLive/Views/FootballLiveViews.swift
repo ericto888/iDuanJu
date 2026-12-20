@@ -4817,8 +4817,8 @@ private struct FootballInlineLivePlayer: View {
                     ) {
                         // 全屏 = 当前详情播放器转横屏铺满，不再打开新的播放器页面。
                         if isFullscreen {
-                            // 退出用户主动锁定的全屏，恢复跟随设备；不强制转回竖屏。
-                            OrientationGate.followDeviceRotation()
+                            // 先请求回到竖屏内嵌布局，转屏完成后重新开放设备方向跟随。
+                            OrientationGate.exitLandscape(reunlockAfter: true)
                         } else {
                             OrientationGate.lockLandscapeForUser()
                         }
