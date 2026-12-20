@@ -2386,9 +2386,6 @@ struct FootballMatchDetailView: View {
                         onClose: {
                             // 统一走关闭流程，恢复打开播放器前保存的比分卡展开/收缩状态。
                             closeInlinePlayer()
-                            // 关闭播放器时结束赛事方向跟随，恢复 App 默认竖屏。
-                            OrientationGate.exitLandscape()
-                            OrientationGate.lockPortrait()
                         }
                     )
                     // 切换线路时销毁重建播放器（5573792 验证过的机制）：
@@ -2874,6 +2871,8 @@ struct FootballMatchDetailView: View {
         }
         headerTransitionUnlockTask?.cancel()
         headerTransitionUnlockTask = nil
+        // 打开/切换赛事直播线路后默认跟随设备方向：横持自动铺满，竖持保持内嵌。
+        OrientationGate.followDeviceRotation()
         isClosingInlinePlayer = false
         isRestoringHeader = false
         suppressNextDetailRefresh = false
@@ -2889,6 +2888,8 @@ struct FootballMatchDetailView: View {
     private func closeInlinePlayer() {
         guard inlineLine != nil || inlineSource != nil else { return }
         let previousHeaderState = headerStateBeforePlayer
+        // 真正关闭赛事播放器才恢复 App 默认竖屏；退出全屏按钮不会走这里。
+        OrientationGate.lockPortrait()
         isClosingInlinePlayer = true
         suppressNextDetailRefresh = false
         withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
@@ -4812,9 +4813,10 @@ private struct FootballInlineLivePlayer: View {
                     ) {
                         // 全屏 = 当前详情播放器转横屏铺满，不再打开新的播放器页面。
                         if isFullscreen {
-                            OrientationGate.exitLandscape()
+                            // 退出用户主动锁定的全屏，恢复跟随设备；不强制转回竖屏。
+                            OrientationGate.followDeviceRotation()
                         } else {
-                            OrientationGate.enterLandscape()
+                            OrientationGate.lockLandscapeForUser()
                         }
                     }
                 }
@@ -4875,8 +4877,6 @@ private struct FootballInlineLivePlayer: View {
                     path: appNavigationPath
                 )
             }
-            // 赛事播放期间跟随设备方向：竖持留在详情内嵌，横持由详情页把播放器铺满。
-            OrientationGate.allowDeviceRotation()
             scheduleControlsHide()
         }
         .compatOnChange(of: coordinator.hasFirstFrame) { hasFrame in
@@ -4918,9 +4918,6 @@ private struct FootballInlineLivePlayer: View {
             controlsHideTask?.cancel()
             // 关闭/离开播放器时恢复进入前的屏幕亮度。
             adjuster.restoreBrightness()
-            // 离开详情页时清理赛事的横屏快照，并恢复 App 默认竖屏。
-            OrientationGate.exitLandscape()
-            OrientationGate.lockPortrait()
             if coordinator.pipActive || coordinator.restoringPiP {
                 // PiP 保留播放内核，不销毁引擎。
                 return
