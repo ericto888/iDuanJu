@@ -385,6 +385,23 @@ final class OrientationGate: NSObject, UIApplicationDelegate {
         mask = isPad ? .all : .allButUpsideDown
         refresh()
     }
+
+    /// 赛事内嵌播放默认策略：跟随设备方向，不主动请求某个方向。
+    /// 用户从锁定横屏退出时也回到此策略，当前横屏/竖屏姿态由设备传感器决定。
+    @MainActor static func followDeviceRotation() {
+        rotationGeneration += 1
+        mask = isPad ? .all : .allButUpsideDown
+        refresh()
+    }
+
+    /// 用户主动点击全屏后锁定横屏；设备继续转动时不退出全屏。
+    @MainActor static func lockLandscapeForUser() {
+        rotationGeneration += 1
+        mask = .landscape
+        refresh()
+        guard let scene = activeWindowScene() else { return }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
+    }
     /// 横屏 button: rotate now; rotation stays unlocked so turning the phone back to portrait exits.
     @MainActor static func enterLandscape() {
         rotationGeneration += 1
