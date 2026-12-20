@@ -2456,6 +2456,10 @@ struct FootballMatchDetailView: View {
             headerTransitionUnlockTask?.cancel()
             cancelLiveSourceRequest()
             store.cancelDetail(eventID: currentMatch.providerEventID)
+            // 离开赛事详情页才恢复 App 默认竖屏；播放器子视图重建/切线路不再抢写方向状态。
+            if inlineLine != nil || inlineSource != nil {
+                OrientationGate.lockPortrait()
+            }
         }
         .onChange(of: scenePhase) {
             if $0 != .active {
