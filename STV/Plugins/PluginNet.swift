@@ -323,10 +323,16 @@ final class PluginNet: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         }
         guard url.user == nil, url.password == nil else { throw PluginError.runtime(code:"E_PERMISSION",message:"网址不可携带凭证") }
         guard let host = url.host?.lowercased(), !host.isEmpty else { throw PluginError.runtime(code: "E_PERMISSION", message: "地址没有域名") }
-        if NetGuard.isIPLiteral(host) { throw PluginError.runtime(code: "E_PERMISSION", message: "不允许直接访问 IP：\(host)") }
-        if url.port != nil && url.port != 443 && url.port != 80 { throw PluginError.runtime(code: "E_PERMISSION", message: "不允许非标准端口：\(host):\(url.port!)") }
+        // 「允许不安全的订阅/插件地址」打开时，插件运行时同样放行 IP 字面量与非标准端口
+        // （如接口只提供 :35620、解析线路只有 IP:端口的源）；内网/本机拦截仍保留。
+        let insecure = PluginInstaller.allowInsecureURLs
+        if !insecure, NetGuard.isIPLiteral(host) { throw PluginError.runtime(code: "E_PERMISSION", message: "不允许直接访问 IP：\(host)") }
+        if !insecure, url.port != nil && url.port != 443 && url.port != 80 { throw PluginError.runtime(code: "E_PERMISSION", message: "不允许非标准端口：\(host):\(url.port!)") }
         if !policy().allows(host) {
-            if allowPrompt, DomainRule(host) != nil, onUnauthorizedDomain?(host) == true, policy().allows(host) {
+            if insecure, NetGuard.isIPLiteral(host) {
+                // IP 字面量无法在 manifest 声明授权，不安全模式下直接放行；
+                // 是否指向内网由下方 resolvesToBlocked 继续把关。
+            } else if allowPrompt, DomainRule(host) != nil, onUnauthorizedDomain?(host) == true, policy().allows(host) {
                 // Newly authorized by user; continue to DNS SSRF validation below.
             } else {
                 throw PluginError.runtime(code: "E_PERMISSION", message: "域名未授权：\(host)")

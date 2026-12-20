@@ -110,6 +110,8 @@ struct PluginsView: View {
     @State private var showSub = false
     @State private var subText = ""
     @State private var showCMS = false
+    // 与 PluginInstaller.allowInsecureURLs 同一 UserDefaults 键；用 @AppStorage 才能让菜单里的 Toggle 点击后刷新勾选状态
+    @AppStorage(PluginInstaller.allowInsecureKey) private var allowInsecureURLs = false
     @State private var bundled: [(name: String, manifest: PluginManifest, data: Data)] = []
 
     private var availableModes: [Mode] {
@@ -433,10 +435,7 @@ struct PluginsView: View {
                         .accessibilityIdentifier("plugins.cms.add")
                     }
                     Divider()
-                    Toggle("允许不安全的订阅/插件地址", isOn: Binding(
-                        get: { PluginInstaller.allowInsecureURLs },
-                        set: { PluginInstaller.allowInsecureURLs = $0 }
-                    ))
+                    Toggle("允许不安全的订阅/插件地址", isOn: $allowInsecureURLs)
                     .accessibilityIdentifier("plugins.allowInsecure")
                 } label: {
                     Image(systemName: "plus")
