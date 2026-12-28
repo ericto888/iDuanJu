@@ -248,7 +248,7 @@ enum FootballLivePluginBridge {
     static func cacheKey(for match: FootballLiveMatch) -> String { cacheKey(for: match, pluginID: pluginID, version: PluginStore.snapshot(pluginID)?.manifest.version ?? "unknown") }
 
     static func cacheKey(for match: FootballLiveMatch, pluginID: String, version: String) -> String {
-        // 线路缓存只与比赛身份、Provider 版本和稳定的比赛上下文有关；比分/状态变化不应让线路缓存失效。
+        // 线路缓存按比赛身份、Provider 版本和比赛上下文区分；同一场从直播转为完赛时必须切换到独立回放缓存。
         let lifecycle = match.state == .finished ? "replay" : "live"
         let context = [match.id, pluginID, version, lifecycle, String(match.kickoffAt?.timeIntervalSince1970 ?? 0), match.homeTeam.name, match.awayTeam.name, match.leagueSlug ?? ""].joined(separator: "|")
         return context
