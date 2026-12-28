@@ -2882,8 +2882,10 @@ struct FootballMatchDetailView: View {
     }
 
     private func playLiveLine(_ line: HGPlayLine, source: FootballLivePluginBridge.Source) {
+        // 完赛时展示的是独立回放线路，允许播放；取消/延期赛事仍禁止起播。
         guard !didSwipeDetailTab,
-              ![.finished, .cancelled, .postponed].contains(currentMatch.state) else { return }
+              currentMatch.state != .cancelled,
+              currentMatch.state != .postponed else { return }
         guard !line.episodes.isEmpty else { return }
         // 点击只改变当前选中/内嵌播放状态；线路健康状态只在起播成功或失败时更新。
         PlayLinePrefs.set(line.id, for: source.series)
@@ -4742,7 +4744,9 @@ private struct FootballInlineLivePlayer: View {
         let coordinator = FootballPiPSessionOwner.shared.claimCoordinator(for: match.id)
             ?? (source.pluginID == FootballLiveMockLines.pluginID
                 ? FootballLiveMockLines.makeCoordinator(series: source.series, line: line)
-                : PlaybackCoordinator(series: source.series))
+                : PlaybackCoordinator(series: source.series, isFootballReplay: match.state == .finished))
+        // Reused PiP sessions can outlive the live-to-finished transition.
+        coordinator.isFootballReplay = match.state == .finished
         _coordinator = StateObject(wrappedValue: coordinator)
     }
 
