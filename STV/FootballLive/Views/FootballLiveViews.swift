@@ -2486,6 +2486,15 @@ struct FootballMatchDetailView: View {
                 closeInlinePlayer()
             }
         }
+        .compatOnChange(of: currentMatch.state) { state in
+            guard state == .finished else { return }
+            // 刚完赛时只撤下旧直播线路，不影响仍在播放的 inlineLine / inlineSource 会话。
+            // 回放数据只会由之后重新进入详情或用户手动刷新时加载。
+            liveProviderSources = []
+            lastSourcesUpdatedAt = nil
+            liveSourceError = nil
+            cancelLiveSourceRequest()
+        }
         .task(id: "\(currentMatch.id):\(currentMatch.displayState().rawValue):\(currentMatch.finishedAt?.timeIntervalSince1970 ?? -1):\(scenePhase == .active):\(shouldStopFinishedDetailRefresh)") {
             // 完场超过直播线路宽限期后仍需加载一次详情赛果；只停止周期性刷新。
             async let initialDetail: Void = loadDetail(force: false)
