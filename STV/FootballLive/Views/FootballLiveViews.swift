@@ -2390,7 +2390,7 @@ struct FootballMatchDetailView: View {
                     )
                     // 切换线路时销毁重建播放器（5573792 验证过的机制）：
                     // 新 coordinator 的 task 会采纳新偏好线路并从首个频道开播，保证流与 UI 同步。
-                    .id("\(source.pluginID)#\(line.id)")
+                    .id("\(source.pluginID)#\(source.isReplay ? "replay:" : "live:")\(line.id)")
                     .frame(
                         width: isDetailLandscape
                             ? geometry.size.width + geometry.safeAreaInsets.leading + geometry.safeAreaInsets.trailing
