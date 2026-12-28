@@ -153,7 +153,7 @@ final class FootballLivePluginBridgeTests: XCTestCase {
         XCTAssertNotEqual(first, updatedSource)
     }
 
-    func testLineCacheKeyIgnoresScoreAndState() {
+    func testLineCacheKeySeparatesLifecycleButIgnoresScore() {
         let scheduled = makeMatch(state: .scheduled, homeScore: 0)
         let live = makeMatch(state: .live, homeScore: 2)
         let finished = makeMatch(state: .finished, homeScore: 3)
