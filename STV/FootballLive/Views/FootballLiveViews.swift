@@ -2624,7 +2624,7 @@ struct FootballMatchDetailView: View {
     /// 线路刷新后用于判断当前内嵌线路是否仍存在（Provider ID + 线路 ID）。
     private var liveLineSignature: [String] {
         (effectiveLiveSources + retainedFinishedLiveSources).flatMap { source in
-            source.detail.lines.map { "\(source.pluginID)#\(source.isReplay ? "replay:" : "live:")\($0.id)" }
+            source.detail.lines.map { "\(source.pluginID)#\($0.id)" }
         }
     }
 
