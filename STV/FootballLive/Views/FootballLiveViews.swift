@@ -589,8 +589,13 @@ struct FootballLiveHomeView: View {
             }
         }
         .navigationDestination(for: FootballPlayRoute.self) { route in
-            VerticalPlayerView(series: route.series, startIndex: route.startIndex,
-                               footballMatch: route.match, footballDetail: route.detail)
+            VerticalPlayerView(
+                series: route.series,
+                startIndex: route.startIndex,
+                footballMatch: route.match,
+                footballDetail: route.detail,
+                footballIsReplay: route.isReplay
+            )
         }
         .sheet(isPresented: $isDatePickerPresented) {
             NavigationView {
@@ -1373,6 +1378,7 @@ private struct FootballPlayRoute: Hashable {
     let startIndex: Int
     let match: FootballLiveMatch
     let detail: FootballLiveMatchDetail?
+    let isReplay: Bool
 }
 
 /// 比分下方只显示进行中的比赛时钟；状态统一放在右上角徽标里，
@@ -1993,7 +1999,8 @@ private struct FootballLiveLineSelectionView: View {
                     // The shared player's back action then returns directly to match detail.
                     appNavigationPath.wrappedValue.removeLast()
                     appNavigationPath.wrappedValue.append(FootballPlayRoute(
-                        series: source.series, startIndex: 0, match: match, detail: matchDetail))
+                        series: source.series, startIndex: 0, match: match,
+                        detail: matchDetail, isReplay: source.isReplay))
                 } label: {
                     HStack(spacing: 8) {
                         if isStartingPlayback { ProgressView().tint(.white) }
