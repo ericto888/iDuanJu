@@ -130,7 +130,7 @@ enum FootballLiveJSProvider {
         return result
     }
 
-    static func detail(_ series: HGSeries, pluginID: String) async throws -> HGSeriesDetail {
+    static func detail(_ series: HGSeries, pluginID: String, forceRefresh: Bool = false) async throws -> HGSeriesDetail {
         guard let match = series.liveMatch else {
             throw ProviderError.invalid("赛事直播 Provider 缺少 ESPN 比赛上下文")
         }
@@ -142,7 +142,8 @@ enum FootballLiveJSProvider {
             "protocol": protocolVersion,
             "date": matchDate,
             "league": match.league ?? "",
-            "status": match.status
+            "status": match.status,
+            "forceRefresh": forceRefresh
         ])
         let sourceMatches: [[String: Any]]
         if let array = matchesValue as? [[String: Any]] {
