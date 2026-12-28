@@ -3282,7 +3282,11 @@ struct FootballMatchDetailView: View {
         }
 
         let result = try? await FootballLivePluginBridge.withTimeout(30) {
-            await FootballLiveProviderHub.fetchSources(for: currentMatch, forceRefresh: force || manual) { source in
+            await FootballLiveProviderHub.fetchSources(
+                for: currentMatch,
+                forceRefresh: force || manual,
+                allowPostMatchLive: isPostMatchLiveLookup
+            ) { source in
                 guard liveSourceRequestID == requestID else { return }
                 if isReplayLookup {
                     if let index = replayProviderSources.firstIndex(where: { $0.pluginID == source.pluginID }) {
