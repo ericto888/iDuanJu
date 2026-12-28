@@ -1196,7 +1196,7 @@ struct PlayerScreen: View {
                         .buttonStyle(PressScale())
                         .accessibilityLabel(co.paused ? "播放" : "暂停")
                         .accessibilityIdentifier("player.playPause")
-                        if co.channelList { PlayerLiveBadge(replay: co.replay != nil) } else { skipIntroButton }
+                        if co.channelList { PlayerLiveBadge(replay: co.replay != nil || co.isFootballReplay) } else { skipIntroButton }
                         Spacer(minLength: 8)
                         PlayerActionChips(actions: actions(i))
                     }
@@ -1337,7 +1337,7 @@ struct PlayerScreen: View {
             line = seasonTag.map { $0 + " · " } ?? ""; strong = "第\(epNum)集"; rest = " / 共\(co.episodes.count)集"
         }
         return HStack(spacing: 8) {
-            if co.channelList { PlayerLiveBadge(replay: co.replay != nil) }
+            if co.channelList { PlayerLiveBadge(replay: co.replay != nil || co.isFootballReplay) }
             PlayerMetaRow(source: source, line: line, lineStrong: strong, rest: rest) {
                 if skip && !co.channelList { skipIntroButton }
             }
