@@ -283,7 +283,9 @@ enum FootballLivePluginBridge {
     @MainActor
     private static func trimCacheIfNeeded(now: Date = Date()) {
         guard cache.count > cacheLimit else { return }
-        let cutoff = now.addingTimeInterval(-cacheLifetime * 2)
+        // 完赛前的直播线路需跨过 3 小时宽限期继续可用，不能按普通 10 分钟缓存清理。
+        let retention = FootballLiveSourceRequestPolicy.postMatchGrace + 3 * 60 * 60
+        let cutoff = now.addingTimeInterval(-retention)
         cache = cache.filter { $0.value.savedAt >= cutoff }
         if cache.count > cacheLimit {
             let kept = cache.sorted { $0.value.savedAt > $1.value.savedAt }.prefix(cacheLimit)
