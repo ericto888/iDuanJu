@@ -163,7 +163,7 @@ enum FootballLivePluginBridge {
         let requestID = UUID()
         requestTokens[key] = requestID
         do {
-            let (series, detail) = try await resolveAndLoad(match, pluginID: pluginID)
+            let (series, detail) = try await resolveAndLoad(match, pluginID: pluginID, forceRefresh: forceRefresh)
             // A cancelled or superseded request must not repopulate the shared cache.
             try Task.checkCancellation()
             guard requestTokens[key] == requestID else { throw CancellationError() }
@@ -249,7 +249,8 @@ enum FootballLivePluginBridge {
 
     static func cacheKey(for match: FootballLiveMatch, pluginID: String, version: String) -> String {
         // 线路缓存只与比赛身份、Provider 版本和稳定的比赛上下文有关；比分/状态变化不应让线路缓存失效。
-        let context = [match.id, pluginID, version, String(match.kickoffAt?.timeIntervalSince1970 ?? 0), match.homeTeam.name, match.awayTeam.name, match.leagueSlug ?? ""].joined(separator: "|")
+        let lifecycle = match.state == .finished ? "replay" : "live"
+        let context = [match.id, pluginID, version, lifecycle, String(match.kickoffAt?.timeIntervalSince1970 ?? 0), match.homeTeam.name, match.awayTeam.name, match.leagueSlug ?? ""].joined(separator: "|")
         return context
     }
 
@@ -286,7 +287,7 @@ enum FootballLivePluginBridge {
         return refreshed(cached, for: match, pluginID: pluginID)
     }
 
-    private static func resolveAndLoad(_ match: FootballLiveMatch, pluginID: String) async throws -> (HGSeries, HGSeriesDetail) {
+    private static func resolveAndLoad(_ match: FootballLiveMatch, pluginID: String, forceRefresh: Bool) async throws -> (HGSeries, HGSeriesDetail) {
         guard let series = makeSeries(for: match, pluginID: pluginID) else {
             throw ProviderError.invalid("ESPN 赛事编号或联赛编号无效")
         }
@@ -294,7 +295,7 @@ enum FootballLivePluginBridge {
         let detail: HGSeriesDetail
         if let installed = PluginStore.snapshot(pluginID), installed.manifest.type == .live {
             // .live 使用独立赛事协议，不得回退到普通 video 插件的 detail/play 合约。
-            detail = try await FootballLiveJSProvider.detail(series, pluginID: pluginID)
+            detail = try await FootballLiveJSProvider.detail(series, pluginID: pluginID, forceRefresh: forceRefresh)
         } else {
             // 仅用于固定 ID 的旧版 .video 插件过渡兼容。
             let provider = JSVideoProvider(source: series.source)
