@@ -215,7 +215,7 @@ struct PlayerScreen: View {
         self.footballMatchData = footballMatchData
         self.footballMatchDetail = footballMatchDetail
         suppliedDetail = detail
-        _co = StateObject(wrappedValue: PlaybackCoordinator(series: series, resolve: resolve, isFootballReplay: footballMatchData?.state == .finished))
+        _co = StateObject(wrappedValue: PlaybackCoordinator(series: series, resolve: resolve, isFootballReplay: footballMatchData?.state == .finished && detail?.isLive == false))
     }
 
     // MARK: Geometry
