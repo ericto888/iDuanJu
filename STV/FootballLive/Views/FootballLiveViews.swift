@@ -2557,11 +2557,11 @@ struct FootballMatchDetailView: View {
         }
         // 完赛线路缓存按 savedAt + cacheLifetime 到期；用单次睡眠精确驱动 UI 状态，
         // 不依赖其他比赛/详情状态变化，否则过期线路可能一直留在屏幕上。
-        .task(id: "\(currentMatch.id):\(scenePhase == .active):\(liveCacheClock.timeIntervalSince1970):\(liveProviderSources.map { String($0.savedAt.timeIntervalSince1970) }.joined(separator: ","))") {
+        .task(id: "\(currentMatch.id):\(scenePhase == .active):\(liveCacheClock.timeIntervalSince1970):\(effectiveLiveSources.map { String($0.savedAt.timeIntervalSince1970) }.joined(separator: ","))") {
             guard scenePhase == .active,
                   currentMatch.state == .finished,
                   !effectiveLiveSources.isEmpty else { return }
-            guard let nextExpiry = liveProviderSources
+            guard let nextExpiry = effectiveLiveSources
                 .map({ $0.savedAt.addingTimeInterval(FootballLivePluginBridge.cacheLifetime) })
                 .min() else { return }
             let delay = nextExpiry.timeIntervalSinceNow
@@ -2615,7 +2615,8 @@ struct FootballMatchDetailView: View {
     private var isFinishedLiveSourceUnavailable: Bool {
         currentMatch.state == .finished &&
         liveSourceAvailability == .postMatchExpired &&
-        effectiveLiveSources.isEmpty
+        effectiveLiveSources.isEmpty &&
+        retainedFinishedLiveSources.isEmpty
     }
 
     private var liveSourceAvailability: FootballLiveSourceRequestAvailability {
@@ -2715,10 +2716,10 @@ struct FootballMatchDetailView: View {
             } else if liveSourceAvailability == .postMatchExpired {
                 liveEmptyState(
                     icon: currentMatch.state == .finished ? "flag.checkered" : "clock",
-                    title: currentMatch.state == .finished ? "比赛已结束，不再提供直播线路" : "直播线路已停止更新",
+                    title: currentMatch.state == .finished ? "暂无可用回放线路" : "直播线路已停止更新",
                     message: currentMatch.state == .finished
-                        ? "可继续查看比赛数据与事件"
-                        : "比赛结束 1 小时后不再请求线路"
+                        ? "回放可能尚未生成，可下拉刷新重试"
+                        : "比赛结束后 3 小时内保留赛后直播线路"
                 )
             } else if liveSourceAvailability == .notPlayable {
                 liveEmptyState(
@@ -2750,9 +2751,9 @@ struct FootballMatchDetailView: View {
             } else {
                 liveEmptyState(
                     icon: "antenna.radiowaves.left.and.right.slash",
-                    title: currentMatch.state == .finished ? "暂无可用回放线路" : "暂无可用直播线路",
+                    title: currentMatch.state == .finished ? "暂未发现赛后直播线路" : "暂无可用直播线路",
                     message: currentMatch.state == .finished
-                        ? "回放可能尚未生成，下拉刷新重试"
+                        ? "3 小时宽限期结束后将自动查询比赛回放"
                         : "下拉刷新重试"
                 )
             }
