@@ -31,8 +31,8 @@ enum FootballLiveSourceRequestAvailability: Equatable {
 
 enum FootballLiveSourceRequestPolicy {
     static let leadTime: TimeInterval = 2 * 60 * 60
-    /// 赛事接口确认完场后保留 1 小时，覆盖颁奖、采访和赛后直播。
-    static let postMatchGrace: TimeInterval = 60 * 60
+    /// 赛事接口确认完场后保留 3 小时，覆盖杯赛颁奖、采访和赛后直播。
+    static let postMatchGrace: TimeInterval = 3 * 60 * 60
 
     static func availability(
         for match: FootballLiveMatch,
@@ -167,7 +167,13 @@ enum FootballLivePluginBridge {
             // A cancelled or superseded request must not repopulate the shared cache.
             try Task.checkCancellation()
             guard requestTokens[key] == requestID else { throw CancellationError() }
-            let source = Source(pluginID: pluginID, series: series, detail: detail, savedAt: Date())
+            let source = Source(
+                pluginID: pluginID,
+                series: series,
+                detail: detail,
+                savedAt: Date(),
+                isReplay: match.state == .finished
+            )
             cache[key] = source
             trimCacheIfNeeded()
             requestTokens[key] = nil
@@ -234,6 +240,8 @@ enum FootballLivePluginBridge {
         let series: HGSeries
         let detail: HGSeriesDetail
         let savedAt: Date
+        /// 线路发现时的生命周期；完赛后保留的旧直播源不能被误判成 VOD 回放。
+        let isReplay: Bool
         var id: String { pluginID }
     }
 
@@ -247,9 +255,14 @@ enum FootballLivePluginBridge {
 
     static func cacheKey(for match: FootballLiveMatch) -> String { cacheKey(for: match, pluginID: pluginID, version: PluginStore.snapshot(pluginID)?.manifest.version ?? "unknown") }
 
-    static func cacheKey(for match: FootballLiveMatch, pluginID: String, version: String) -> String {
-        // 线路缓存按比赛身份、Provider 版本和比赛上下文区分；同一场从直播转为完赛时必须切换到独立回放缓存。
-        let lifecycle = match.state == .finished ? "replay" : "live"
+    static func cacheKey(
+        for match: FootballLiveMatch,
+        pluginID: String,
+        version: String,
+        lifecycle overrideLifecycle: String? = nil
+    ) -> String {
+        // 线路缓存按比赛身份、Provider 版本和生命周期区分；旧直播与完赛回放独立保存。
+        let lifecycle = overrideLifecycle ?? (match.state == .finished ? "replay" : "live")
         let context = [match.id, pluginID, version, lifecycle, String(match.kickoffAt?.timeIntervalSince1970 ?? 0), match.homeTeam.name, match.awayTeam.name, match.leagueSlug ?? ""].joined(separator: "|")
         return context
     }
@@ -258,7 +271,13 @@ enum FootballLivePluginBridge {
     @MainActor
     private static func refreshed(_ source: Source, for match: FootballLiveMatch, pluginID: String) -> Source {
         let series = makeSeries(for: match, pluginID: pluginID) ?? source.series
-        return Source(pluginID: source.pluginID, series: series, detail: source.detail, savedAt: source.savedAt)
+        return Source(
+            pluginID: source.pluginID,
+            series: series,
+            detail: source.detail,
+            savedAt: source.savedAt,
+            isReplay: source.isReplay
+        )
     }
 
     @MainActor
@@ -319,11 +338,27 @@ enum FootballLivePluginBridge {
 
     @MainActor
     static func cachedSources(for match: FootballLiveMatch) -> [Source] {
+        cachedSources(for: match, lifecycle: match.state == .finished ? "replay" : "live")
+    }
+
+    /// 完赛后仍可读取完赛前缓存的直播线路；该缓存不会被回放查询覆盖。
+    @MainActor
+    static func cachedLiveSources(for match: FootballLiveMatch) -> [Source] {
+        cachedSources(for: match, lifecycle: "live")
+    }
+
+    @MainActor
+    private static func cachedSources(for match: FootballLiveMatch, lifecycle: String) -> [Source] {
         let pluginID = FootballLivePluginBridge.pluginID
         guard let installed = PluginStore.snapshot(pluginID),
               installed.enabled,
               FootballLiveProviderCapability.isCompatible(installed),
-              let cached = cache[cacheKey(for: match, pluginID: pluginID, version: installed.manifest.version)] else {
+              let cached = cache[cacheKey(
+                for: match,
+                pluginID: pluginID,
+                version: installed.manifest.version,
+                lifecycle: lifecycle
+              )] else {
             return []
         }
         return [refreshed(cached, for: match, pluginID: pluginID)]
