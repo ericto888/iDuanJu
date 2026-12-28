@@ -372,7 +372,8 @@ enum FootballLivePluginBridge {
             detail = try await provider.detail(series)
         }
         // 完赛赛事可以返回 VOD 回放；两种生命周期都必须包含真实可播放线路。
-        guard !detail.lines.isEmpty, detail.lines.contains(where: { !$0.episodes.isEmpty }) else {
+        let hasPlayableChannels = detail.lines.contains(where: { !$0.episodes.isEmpty }) || !detail.episodes.isEmpty
+        guard hasPlayableChannels else {
             throw ProviderError.upstream("赛事源没有返回可播放线路")
         }
         if match.state != .finished && !detail.isLive {
