@@ -2167,8 +2167,6 @@ struct FootballMatchDetailView: View {
     /// 直播顶部淡红氛围的呼吸动画状态；只驱动背景透明度，不影响内容布局。
     @State private var liveBackgroundBreath = false
     @State private var liveProviderSources: [FootballLivePluginBridge.Source] = []
-    /// 仅当用户进入详情时比赛已经完赛，才自动发现回放；停留期间刚完赛不触发。
-    @State private var enteredDetailAsFinished = false
     /// 用于在缓存到期的瞬间驱动视图更新，及时切换到完赛无线路终态。
     @State private var liveCacheClock = Date()
     /// 线路列表最近一次成功刷新时间：线路区显示"更新于 HH:mm"，与失败/重试提示形成刷新闭环。
@@ -2219,7 +2217,6 @@ struct FootballMatchDetailView: View {
     init(match: FootballLiveMatch, store: FootballLiveStore) {
         self.match = match
         self.store = store
-        _enteredDetailAsFinished = State(initialValue: match.state == .finished)
         let restored = FootballPiPSessionOwner.shared.selection(for: match.id)
         _inlineLine = State(initialValue: restored?.line)
         _inlineSource = State(initialValue: restored?.source)
@@ -2495,6 +2492,12 @@ struct FootballMatchDetailView: View {
             liveSourceError = nil
             cancelLiveSourceRequest()
         }
+        .onAppear {
+            // onAppear 会在用户离开后重新进入同一详情视图时再次触发；有效缓存直接展示，
+            // 缓存过期才发请求。比赛刚完赛但详情未重新出现时不会进入这里。
+            guard scenePhase == .active, currentMatch.state == .finished else { return }
+            Task { await loadLiveSources() }
+        }
         .task(id: "\(currentMatch.id):\(currentMatch.displayState().rawValue):\(currentMatch.finishedAt?.timeIntervalSince1970 ?? -1):\(scenePhase == .active):\(shouldStopFinishedDetailRefresh)") {
             // 完场超过直播线路宽限期后仍需加载一次详情赛果；只停止周期性刷新。
             async let initialDetail: Void = loadDetail(force: false)
@@ -2521,9 +2524,8 @@ struct FootballMatchDetailView: View {
         }
         .task(id: "\(currentMatch.id):\(currentMatch.state.rawValue):\(currentMatch.kickoffAt?.timeIntervalSince1970 ?? -1)") {
             guard scenePhase == .active else { return }
-            // 已打开的直播详情在比赛刚结束时不立即查询回放；用户之后重新进入完赛详情时，
-            // 新视图会以 finished 初始化该标记，从而按需查询一次。没有后台轮询。
-            if currentMatch.state == .finished && !enteredDetailAsFinished { return }
+            // 完赛回放由 onAppear 按详情页进入时加载；比赛在当前页面内刚完赛时不触发。
+            guard currentMatch.state != .finished else { return }
             await loadLiveSources()
             guard !Task.isCancelled,
                   case .notStarted = FootballLiveSourceRequestPolicy.availability(for: currentMatch),
