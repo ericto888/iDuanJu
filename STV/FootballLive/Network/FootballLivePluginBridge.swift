@@ -270,7 +270,14 @@ enum FootballLivePluginBridge {
     /// 用当前 ESPN 比赛信息刷新缓存 Source 的 series，保留已缓存的频道结构。
     @MainActor
     private static func refreshed(_ source: Source, for match: FootballLiveMatch, pluginID: String) -> Source {
-        let series = makeSeries(for: match, pluginID: pluginID) ?? source.series
+        // 旧直播缓存跨入 finished 后必须保留原始 liveMatch.status；
+        // 否则插件解析旧频道时可能把它当成回放上下文。
+        let series: HGSeries
+        if match.state == .finished && !source.isReplay {
+            series = source.series
+        } else {
+            series = makeSeries(for: match, pluginID: pluginID) ?? source.series
+        }
         return Source(
             pluginID: source.pluginID,
             series: series,
