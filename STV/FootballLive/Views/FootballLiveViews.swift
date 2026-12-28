@@ -2499,23 +2499,25 @@ struct FootballMatchDetailView: View {
             liveSourceError = nil
             cancelLiveSourceRequest()
         }
-        .onAppear {
-            // 完赛后先恢复完赛前缓存的直播线路；满 3 小时后才请求回放。
+        .task(id: "\(currentMatch.id):\(currentMatch.state.rawValue):\(scenePhase == .active)") {
             guard scenePhase == .active, currentMatch.state == .finished else { return }
-            Task { await loadLiveSources() }
-        }
-        .task(id: "\(currentMatch.id):\(currentMatch.state.rawValue):\(FootballLiveSourceRequestPolicy.effectiveFinishedAt(for: currentMatch).timeIntervalSince1970):\(scenePhase == .active)") {
-            guard scenePhase == .active, currentMatch.state == .finished else { return }
+
+            // 比赛刚转为完赛、详情页重新进入或 App 从后台恢复时，立即尝试恢复赛后直播。
+            // 不等待 3 小时计时器；请求策略会在宽限期内走 liveFallback，过期后走 replay。
+            await loadLiveSources()
+            guard !Task.isCancelled, scenePhase == .active else { return }
+
             let finishTime = FootballLiveSourceRequestPolicy.effectiveFinishedAt(for: currentMatch)
             let remaining = finishTime.addingTimeInterval(FootballLiveSourceRequestPolicy.postMatchGrace).timeIntervalSinceNow
-            if remaining > 0 {
-                do {
-                    try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
-                } catch {
-                    return
-                }
+            // 若首次进入时宽限期已过，上面的请求已经查询回放，不再重复请求。
+            guard remaining > 0 else { return }
+            do {
+                try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+            } catch {
+                return
             }
             guard !Task.isCancelled, scenePhase == .active else { return }
+            // 宽限期结束后仅触发一次回放查询；不做连续轮询。
             await loadLiveSources()
         }
         .task(id: "\(currentMatch.id):\(currentMatch.displayState().rawValue):\(currentMatch.finishedAt?.timeIntervalSince1970 ?? -1):\(scenePhase == .active):\(shouldStopFinishedDetailRefresh)") {
