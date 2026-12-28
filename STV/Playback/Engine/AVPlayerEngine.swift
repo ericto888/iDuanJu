@@ -386,7 +386,8 @@ import UIKit
 
     var currentTime: Double { player.currentTime().seconds.isFinite ? player.currentTime().seconds : 0 }
     var duration: Double {
-        if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 { return d }
+        guard let item = player.currentItem else { return 0 }
+        if item.duration.seconds.isFinite, item.duration.seconds > 0 { return item.duration.seconds }
         return resolvedAssetDuration
     }
     var bufferedUntil: Double {
