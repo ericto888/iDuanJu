@@ -215,7 +215,7 @@ struct PlayerScreen: View {
         self.footballMatchData = footballMatchData
         self.footballMatchDetail = footballMatchDetail
         suppliedDetail = detail
-        _co = StateObject(wrappedValue: PlaybackCoordinator(series: series, resolve: resolve))
+        _co = StateObject(wrappedValue: PlaybackCoordinator(series: series, resolve: resolve, isFootballReplay: footballMatchData?.state == .finished))
     }
 
     // MARK: Geometry
@@ -878,7 +878,7 @@ struct PlayerScreen: View {
             PlayerTouchCatcher(
                 playbackReady: co.readyIndex == i, edgeBackWidth: edgeBackWidth, speedMode: speedMode, locked: locked,
                 speedEnabled: !co.isLive,
-                seekEnabled: footballMatch == nil && !co.isLive,
+                seekEnabled: !co.isLive,
                 onTap: handleTap,
                 onDoubleTap: handleDoubleTap,
                 onSpeedBegan: enterSpeedMode,
@@ -994,7 +994,7 @@ struct PlayerScreen: View {
                                 .accessibilityValue("第\(epNum)集")
                         }
                         Spacer(minLength: 8)
-                        if co.channelList { PlayerLiveBadge(replay: co.replay != nil) }
+                        if co.channelList { PlayerLiveBadge(replay: co.replay != nil || co.isFootballReplay) }
                         else { skipIntroButton }
                     }
                     .opacity(scrubbing ? 0 : (panel != nil ? 0.35 : 1))
