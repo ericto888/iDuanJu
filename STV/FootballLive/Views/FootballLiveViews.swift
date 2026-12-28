@@ -4934,7 +4934,7 @@ private struct FootballInlineLivePlayer: View {
                     }
                     if source.isReplay {
                         Button(action: cycleReplayRate) {
-                            Text(String(format: "%.2g×", coordinator.playbackRate))
+                            Text(PlaybackCoordinator.formatRate(coordinator.playbackRate).replacingOccurrences(of: "x", with: "×"))
                                 .font(.system(size: 12, weight: .bold, design: .rounded))
                                 .foregroundStyle(.white)
                                 .frame(minWidth: 38, minHeight: 30)
