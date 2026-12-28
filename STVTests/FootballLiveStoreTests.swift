@@ -522,6 +522,28 @@ final class FootballLiveStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testLegacyFinishedSnapshotWithoutFinishedAtDoesNotReuseReceivedAt() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var cached = makeMatch("historic-legacy", state: .finished)
+        cached.kickoffAt = now.addingTimeInterval(-6 * 60 * 60)
+        cached.receivedAt = now.addingTimeInterval(-60)
+        cached.finishedAt = nil
+
+        var refreshed = cached
+        refreshed.receivedAt = now
+        let merged = FootballLiveStore.recordingFinishObservation(
+            [refreshed],
+            previous: [cached]
+        )
+
+        XCTAssertEqual(merged.first?.finishedAt, now.addingTimeInterval(-3 * 60 * 60))
+        XCTAssertEqual(
+            FootballLiveSourceRequestPolicy.availability(for: merged[0], now: now),
+            .postMatchExpired
+        )
+    }
+
+    @MainActor
     func testColdLoadedFinishedFixtureWithoutKickoffDoesNotReceiveFreshGrace() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         var historical = makeMatch("historic-no-kickoff", state: .finished)
