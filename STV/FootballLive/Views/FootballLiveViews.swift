@@ -3035,7 +3035,13 @@ struct FootballMatchDetailView: View {
     private var liveLoadingRow: some View {
         HStack(spacing: 10) {
             ProgressView()
-            Text("正在获取直播线路…").font(.footnote).foregroundStyle(STVTheme.secondary)
+            Text(
+                currentMatch.state == .finished && liveSourceAvailability == .postMatchExpired
+                    ? "正在查找比赛回放…"
+                    : "正在获取直播线路…"
+            )
+            .font(.footnote)
+            .foregroundStyle(STVTheme.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, 15)
