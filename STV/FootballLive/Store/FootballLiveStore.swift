@@ -961,8 +961,13 @@ final class FootballLiveStore: ObservableObject {
                 // from a non-finished state. A cold-loaded historical fixture is not
                 // a new finish event: estimate its finish from kickoff, never from
                 // the time this device happened to fetch the scoreboard.
-                let observedTransitionAt = previousMatch.flatMap {
-                    $0.state == .finished ? nil : match.receivedAt
+                let observedTransitionAt = previousMatch.flatMap { previousMatch -> Date? in
+                    switch previousMatch.state {
+                    case .live, .halftime, .extraTime, .penalties, .suspended:
+                        return match.receivedAt
+                    default:
+                        return nil
+                    }
                 }
                 let historicalEstimate = match.kickoffAt?.addingTimeInterval(
                     FootballLiveSourceRequestPolicy.historicalMatchDurationEstimate
