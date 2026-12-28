@@ -2590,7 +2590,7 @@ struct FootballMatchDetailView: View {
         return liveProviderSources.filter { enabled.contains($0.pluginID) }
     }
 
-    /// 仅当完赛宽限期已结束且缓存线路也全部失效时，才锁定直播 Tab 的下拉刷新。
+    /// 只有回放和保留的赛后直播线路都为空时，才锁定直播 Tab 的下拉刷新。
     private var isFinishedLiveSourceUnavailable: Bool {
         currentMatch.state == .finished &&
         liveSourceAvailability == .postMatchExpired &&
@@ -2607,7 +2607,7 @@ struct FootballMatchDetailView: View {
         (effectiveLiveSources + retainedFinishedLiveSources).flatMap { $0.detail.lines }
     }
 
-    /// 复用直播线路策略中的完场时间与 1 小时宽限期，不依赖线路缓存是否为空。
+    /// 复用直播线路策略中的完场时间与 3 小时宽限期。
     private var shouldStopFinishedDetailRefresh: Bool {
         guard currentMatch.state == .finished else { return false }
         return FootballLiveSourceRequestPolicy.availability(for: currentMatch) == .postMatchExpired
@@ -2692,6 +2692,8 @@ struct FootballMatchDetailView: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("football.liveSource.retry")
                 }
+            } else if liveSourceLoading {
+                liveLoadingRow
             } else if liveSourceAvailability == .postMatchExpired {
                 liveEmptyState(
                     icon: currentMatch.state == .finished ? "flag.checkered" : "clock",
