@@ -2841,7 +2841,7 @@ struct FootballMatchDetailView: View {
                     && inlineLine?.id == line.id
                 let status = FootballLiveLineStatusStore.shared.status(
                     eventID: currentMatch.providerEventID,
-                    lineID: "\(source.pluginID)#\(line.id)"
+                    lineID: "\(source.pluginID)#\(source.isReplay ? "replay:" : "live:")\(line.id)"
                 ) ?? .normal
                 let isReplay = source.isReplay
                 let isLive = !isReplay && isActive && status == .normal
@@ -4989,7 +4989,7 @@ private struct FootballInlineLivePlayer: View {
                 FootballLiveLineStatusStore.shared.set(
                     .normal,
                     eventID: match.providerEventID,
-                    lineID: "\(source.pluginID)#\(line.id)"
+                    lineID: "\(source.pluginID)#\(source.isReplay ? "replay:" : "live:")\(line.id)"
                 )
             }
         }
@@ -4998,7 +4998,7 @@ private struct FootballInlineLivePlayer: View {
                 FootballLiveLineStatusStore.shared.set(
                     .abnormal,
                     eventID: match.providerEventID,
-                    lineID: "\(source.pluginID)#\(line.id)"
+                    lineID: "\(source.pluginID)#\(source.isReplay ? "replay:" : "live:")\(line.id)"
                 )
             }
         }
