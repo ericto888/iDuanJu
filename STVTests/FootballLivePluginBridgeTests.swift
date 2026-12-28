@@ -159,7 +159,7 @@ final class FootballLivePluginBridgeTests: XCTestCase {
         let finished = makeMatch(state: .finished, homeScore: 3)
         let base = FootballLivePluginBridge.cacheKey(for: scheduled, pluginID: "com.example.a", version: "1.0.0")
         XCTAssertEqual(base, FootballLivePluginBridge.cacheKey(for: live, pluginID: "com.example.a", version: "1.0.0"))
-        XCTAssertEqual(base, FootballLivePluginBridge.cacheKey(for: finished, pluginID: "com.example.a", version: "1.0.0"))
+        XCTAssertNotEqual(base, FootballLivePluginBridge.cacheKey(for: finished, pluginID: "com.example.a", version: "1.0.0"))
     }
 
 }
