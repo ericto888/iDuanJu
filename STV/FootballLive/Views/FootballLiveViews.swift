@@ -2836,7 +2836,9 @@ struct FootballMatchDetailView: View {
     private func liveLinesList(source: FootballLivePluginBridge.Source) -> some View {
         VStack(spacing: 10) {
             ForEach(source.detail.lines) { line in
-                let isActive = inlineSource?.pluginID == source.pluginID && inlineLine?.id == line.id
+                let isActive = inlineSource?.pluginID == source.pluginID
+                    && inlineSource?.isReplay == source.isReplay
+                    && inlineLine?.id == line.id
                 let status = FootballLiveLineStatusStore.shared.status(
                     eventID: currentMatch.providerEventID,
                     lineID: "\(source.pluginID)#\(line.id)"
