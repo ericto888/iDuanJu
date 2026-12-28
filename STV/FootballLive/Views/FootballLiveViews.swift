@@ -2537,7 +2537,7 @@ struct FootballMatchDetailView: View {
         }
         .task(id: "\(currentMatch.id):\(currentMatch.state.rawValue):\(currentMatch.kickoffAt?.timeIntervalSince1970 ?? -1)") {
             guard scenePhase == .active else { return }
-            // 完赛回放由 onAppear 按详情页进入时加载；比赛在当前页面内刚完赛时不触发。
+            // 完赛赛事由独立的 3 小时宽限任务触发回放查询；这里仅负责未完赛线路加载。
             guard currentMatch.state != .finished else { return }
             await loadLiveSources()
             guard !Task.isCancelled,
@@ -2664,6 +2664,12 @@ struct FootballMatchDetailView: View {
                     }
                 } else {
                     liveProviderGroups(sources: effectiveLiveSources)
+                }
+                if liveSourceLoading, currentMatch.state == .finished, liveSourceAvailability == .postMatchExpired {
+                    Text("正在查找比赛回放…")
+                        .font(.caption2)
+                        .foregroundStyle(STVTheme.tertiary)
+                        .padding(.bottom, 6)
                 }
                 if !liveSourceLoading, let lastUpdated = lastSourcesUpdatedAt {
                     Text("线路更新于 \(lastUpdated.formatted(date: .omitted, time: .shortened))")
