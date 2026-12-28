@@ -226,11 +226,11 @@ enum FootballLiveJSProvider {
             totalEps: channels.count,
             episodes: channels,
             tags: [],
-            episodeLabel: match.status == "finished" ? "回放" : "直播频道",
+            episodeLabel: allowPostMatchLive ? "赛后直播" : (match.status == "finished" ? "回放" : "直播频道"),
             lines: lines,
             // finished 状态下插件只返回录像回放；宽限期内保留的旧直播详情走缓存，
             // 不会经过这里，因此不能把所有已完赛但仍在播的旧线路误标为 VOD。
-            isLive: match.status != "finished"
+            isLive: allowPostMatchLive || match.status != "finished"
         )
     }
 
