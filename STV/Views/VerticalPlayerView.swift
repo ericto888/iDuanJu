@@ -40,18 +40,21 @@ struct VerticalPlayerView: View {
     let startIndex: Int?
     let footballMatch: FootballLiveMatch?
     let footballDetail: FootballLiveMatchDetail?
+    let footballIsReplay: Bool
     @State private var switched: HGSeries?
 
     init(
         series: HGSeries,
         startIndex: Int?,
         footballMatch: FootballLiveMatch? = nil,
-        footballDetail: FootballLiveMatchDetail? = nil
+        footballDetail: FootballLiveMatchDetail? = nil,
+        footballIsReplay: Bool = false
     ) {
         self.series = series
         self.startIndex = startIndex
         self.footballMatch = footballMatch
         self.footballDetail = footballDetail
+        self.footballIsReplay = footballIsReplay
     }
 
     var body: some View {
@@ -60,7 +63,8 @@ struct VerticalPlayerView: View {
             series: s,
             startIndex: switched == nil ? startIndex : nil,
             footballMatchData: switched == nil ? footballMatch : nil,
-            footballMatchDetail: switched == nil ? footballDetail : nil
+            footballMatchDetail: switched == nil ? footballDetail : nil,
+            isFootballReplay: switched == nil ? footballIsReplay : false
         ) { next in switched = next }
         .id(s.id)
     }
@@ -210,12 +214,12 @@ struct PlayerScreen: View {
         }
     }
 
-    init(series: HGSeries, startIndex: Int?, detail: HGSeriesDetail? = nil, footballMatchData: FootballLiveMatch? = nil, footballMatchDetail: FootballLiveMatchDetail? = nil, resolve: ((Int) async throws -> PlaybackCoordinator.Source)? = nil, onSwitchSeries: @escaping (HGSeries) -> Void = { _ in }) {
+    init(series: HGSeries, startIndex: Int?, detail: HGSeriesDetail? = nil, footballMatchData: FootballLiveMatch? = nil, footballMatchDetail: FootballLiveMatchDetail? = nil, isFootballReplay: Bool? = nil, resolve: ((Int) async throws -> PlaybackCoordinator.Source)? = nil, onSwitchSeries: @escaping (HGSeries) -> Void = { _ in }) {
         self.series = series; self.startIndex = startIndex; self.onSwitchSeries = onSwitchSeries
         self.footballMatchData = footballMatchData
         self.footballMatchDetail = footballMatchDetail
         suppliedDetail = detail
-        _co = StateObject(wrappedValue: PlaybackCoordinator(series: series, resolve: resolve, isFootballReplay: footballMatchData?.state == .finished && detail?.isLive == false))
+        _co = StateObject(wrappedValue: PlaybackCoordinator(series: series, resolve: resolve, isFootballReplay: isFootballReplay ?? (footballMatchData?.state == .finished && detail?.isLive == false)))
     }
 
     // MARK: Geometry
