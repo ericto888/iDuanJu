@@ -2805,8 +2805,8 @@ struct FootballMatchDetailView: View {
         )
     }
 
-    /// Provider 匹配出的直播线路（国内线路1、国内线路2…），点击直接在详情页内嵌播放。
-    /// 线路卡使用轻量独立底色；只调整直播卡片，不触碰比分头与原有 Tab 导航样式。
+    /// Provider 匹配出的直播/回放线路，点击直接在详情页内嵌播放。
+    /// 线路卡使用轻量独立底色；只调整线路卡片，不触碰比分头与原有 Tab 导航样式。
     private func liveLinesList(source: FootballLivePluginBridge.Source) -> some View {
         VStack(spacing: 10) {
             ForEach(source.detail.lines) { line in
@@ -2815,7 +2815,8 @@ struct FootballMatchDetailView: View {
                     eventID: currentMatch.providerEventID,
                     lineID: "\(source.pluginID)#\(line.id)"
                 ) ?? .normal
-                let isLive = isActive && status == .normal
+                let isReplay = currentMatch.state == .finished
+                let isLive = !isReplay && isActive && status == .normal
                 Button {
                     playLiveLine(line, source: source)
                 } label: {
@@ -2831,7 +2832,7 @@ struct FootballMatchDetailView: View {
                         }
 
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(line.name.isEmpty ? "直播线路" : line.name)
+                            Text(line.name.isEmpty ? (isReplay ? "回放线路" : "直播线路") : line.name)
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(STVTheme.text)
                                 .lineLimit(1)
@@ -2839,7 +2840,7 @@ struct FootballMatchDetailView: View {
                                 if isLive {
                                     FootballLivePulseDot(size: 5)
                                 }
-                                Text(isLive ? "正在直播" : "点击进入直播")
+                                Text(isReplay ? (isActive ? "正在播放回放" : "点击播放回放") : (isLive ? "正在直播" : "点击进入直播"))
                                     .font(.system(size: 11, weight: isLive ? .semibold : .regular))
                                     .foregroundStyle(isLive ? STVTheme.accent : STVTheme.tertiary)
                                 Text(status.rawValue)
@@ -2887,7 +2888,7 @@ struct FootballMatchDetailView: View {
               currentMatch.state != .cancelled,
               currentMatch.state != .postponed else { return }
         guard !line.episodes.isEmpty else { return }
-        // 点击只改变当前选中/内嵌播放状态；线路健康状态只在起播成功或失败时更新。
+        // 点击打开或切换内嵌播放器；线路健康状态只在起播成功或失败时更新。
         PlayLinePrefs.set(line.id, for: source.series)
         Catalog.primeDetail(source.detail, for: source.series)
         // 仅在首次打开播放器时记录进入前状态；切换线路不覆盖快照。
