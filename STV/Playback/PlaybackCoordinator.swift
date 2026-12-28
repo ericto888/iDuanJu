@@ -175,7 +175,9 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
     @Published var lineIndex = 0
     var lines: [HGPlayLine] { detail?.lines ?? [] }
     /// `episodes` are live channels (explicitly flagged on `detail` or originating from a `type: "live"` plugin).
-    var channelList: Bool { detail?.isLive == true || series.source.isLivePlugin }
+    // A finished football replay is VOD even though it uses the live-plugin resolver.
+    // Lifecycle must override the plugin's type so seek/rate controls are enabled.
+    var channelList: Bool { !isFootballReplay && (detail?.isLive == true || series.source.isLivePlugin) }
     /// 回看: the finished programme being played instead of the live signal.
     @Published var replay: LiveProgram?
     /// Football recordings use the shared live-plugin resolver but must expose VOD controls.
