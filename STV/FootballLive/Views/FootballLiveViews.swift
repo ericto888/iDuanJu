@@ -4719,6 +4719,7 @@ private final class FootballPiPSessionOwner {
 /// 加载层不拦截触摸（仍可呼出播控）；错误层接管触摸，仅重试可点。
 private struct FootballPlayerStatusOverlay: View {
     let isLoading: Bool
+    var isReplay: Bool = false
     let errorText: String?
     var onRetry: (() -> Void)?
 
@@ -4756,7 +4757,7 @@ private struct FootballPlayerStatusOverlay: View {
                     ProgressView()
                         .scaleEffect(1.15)
                         .tint(.white)
-                    Text("正在连接直播线路…")
+                    Text(isReplay ? "正在加载回放…" : "正在连接直播线路…")
                         .font(.footnote)
                         .foregroundStyle(.white.opacity(0.8))
                 }
@@ -4869,6 +4870,7 @@ private struct FootballInlineLivePlayer: View {
             // （重试走统一自愈：重解析→换画质→换线路）。加载层不拦截触摸。
             FootballPlayerStatusOverlay(
                 isLoading: !didRenderFirstFrame && coordinatorError == nil,
+                isReplay: source.isReplay,
                 errorText: coordinatorError,
                 onRetry: coordinatorError == nil ? nil : {
                     didRenderFirstFrame = false
@@ -4921,13 +4923,12 @@ private struct FootballInlineLivePlayer: View {
                                 }
                                 .font(.system(size: 10, weight: .medium, design: .monospaced))
                                 .foregroundStyle(.white.opacity(0.9))
-                            } else {
-                                ProgressView()
-                                    .tint(.white)
-                                    .frame(maxWidth: .infinity)
                             }
+                            // 加载状态统一由中央加载层表达；时长未解析出时进度区不放
+                            // 任何指示器，只保留等高空白避免按钮行跳动。
                         }
                     }
+                    .frame(minHeight: 44)
                     .padding(.horizontal, 2)
                 }
                 HStack(spacing: 10) {
