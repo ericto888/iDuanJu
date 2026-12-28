@@ -2169,8 +2169,6 @@ struct FootballMatchDetailView: View {
     @State private var liveProviderSources: [FootballLivePluginBridge.Source] = []
     /// 完赛宽限期结束后独立获取回放；与旧直播线路分开保存，避免互相覆盖。
     @State private var replayProviderSources: [FootballLivePluginBridge.Source] = []
-    /// 用于在缓存到期的瞬间驱动视图更新，及时切换到完赛无线路终态。
-    @State private var liveCacheClock = Date()
     /// 线路列表最近一次成功刷新时间：线路区显示"更新于 HH:mm"，与失败/重试提示形成刷新闭环。
     @State private var lastSourcesUpdatedAt: Date?
     @State private var liveSourceLoading = false
@@ -2555,26 +2553,7 @@ struct FootballMatchDetailView: View {
             guard !Task.isCancelled, scenePhase == .active else { return }
             await loadLiveSources()
         }
-        // 完赛线路缓存按 savedAt + cacheLifetime 到期；用单次睡眠精确驱动 UI 状态，
-        // 不依赖其他比赛/详情状态变化，否则过期线路可能一直留在屏幕上。
-        .task(id: "\(currentMatch.id):\(scenePhase == .active):\(liveCacheClock.timeIntervalSince1970):\(effectiveLiveSources.map { String($0.savedAt.timeIntervalSince1970) }.joined(separator: ","))") {
-            guard scenePhase == .active,
-                  currentMatch.state == .finished,
-                  !effectiveLiveSources.isEmpty else { return }
-            guard let nextExpiry = effectiveLiveSources
-                .map({ $0.savedAt.addingTimeInterval(FootballLivePluginBridge.cacheLifetime) })
-                .min() else { return }
-            let delay = nextExpiry.timeIntervalSinceNow
-            if delay > 0 {
-                do {
-                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                } catch {
-                    return
-                }
-            }
-            guard !Task.isCancelled else { return }
-            liveCacheClock = Date()
-        }
+
     }
 
     /// 当前唯一赛事直播插件；线路提供方由插件内部聚合，不再由 App 单独管理。
@@ -4877,7 +4856,7 @@ private struct FootballInlineLivePlayer: View {
                 HStack(spacing: 7) {
                     Image(systemName: "dot.radiowaves.left.and.right")
                         .font(.system(size: 11, weight: .semibold))
-                    Text(line.name.isEmpty ? "直播线路" : line.name)
+                    Text(line.name.isEmpty ? (source.isReplay ? "回放线路" : "直播线路") : line.name)
                         .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
                         .accessibilityIdentifier("football.inlinePlayer.lineName")
