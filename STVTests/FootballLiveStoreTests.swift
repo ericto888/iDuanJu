@@ -498,6 +498,47 @@ final class FootballLiveStoreTests: XCTestCase {
         XCTAssertEqual(mergedAcrossQueries.first?.finishedAt, firstSeen)
     }
 
+    @MainActor
+    func testColdLoadedHistoricalFinishedFixtureUsesKickoffEstimateNotReceivedAt() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var historical = makeMatch("historic", state: .finished)
+        historical.kickoffAt = now.addingTimeInterval(-6 * 60 * 60)
+        historical.receivedAt = now
+
+        let merged = FootballLiveStore.recordingFinishObservation(
+            [historical],
+            previous: []
+        )
+        XCTAssertEqual(
+            merged.first?.finishedAt,
+            now.addingTimeInterval(-3 * 60 * 60),
+            "首次载入历史完赛赛事时，不能把本次拉取时间当作完场时间"
+        )
+        XCTAssertEqual(
+            FootballLiveSourceRequestPolicy.availability(for: merged[0], now: now),
+            .postMatchExpired,
+            "真实完场已超过宽限期时必须进入回放查询"
+        )
+    }
+
+    @MainActor
+    func testColdLoadedFinishedFixtureWithoutKickoffDoesNotReceiveFreshGrace() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var historical = makeMatch("historic-no-kickoff", state: .finished)
+        historical.kickoffAt = nil
+        historical.receivedAt = now
+
+        let merged = FootballLiveStore.recordingFinishObservation(
+            [historical],
+            previous: []
+        )
+        XCTAssertEqual(merged.first?.finishedAt, .distantPast)
+        XCTAssertEqual(
+            FootballLiveSourceRequestPolicy.availability(for: merged[0], now: now),
+            .postMatchExpired
+        )
+    }
+
     func testHistoricalCachedScheduledFixtureIsReconciledOnceWithoutReloadingSchedule() async throws {
         actor Counter {
             private(set) var value = 0
