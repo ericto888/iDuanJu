@@ -179,7 +179,7 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
     /// 回看: the finished programme being played instead of the live signal.
     @Published var replay: LiveProgram?
     /// Football recordings use the shared live-plugin resolver but must expose VOD controls.
-    let isFootballReplay: Bool
+    var isFootballReplay: Bool
     /// Live signal on screen: no timeline, no speed.
     var isLive: Bool { channelList && replay == nil && !isFootballReplay }
     /// Effective playback rate sent to the core: live streams always run at 1.0× without clobbering VOD speed preference.
