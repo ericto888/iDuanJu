@@ -135,11 +135,11 @@ final class FootballLivePluginBridgeTests: XCTestCase {
             .kickoffUnknown
         )
         XCTAssertEqual(
-            FootballLiveSourceRequestPolicy.availability(for: makeMatch(state: .finished, finishedAt: now.addingTimeInterval(-30 * 60)), now: now),
+            FootballLiveSourceRequestPolicy.availability(for: makeMatch(state: .finished, finishedAt: now.addingTimeInterval(-179 * 60)), now: now),
             .allowed
         )
         XCTAssertEqual(
-            FootballLiveSourceRequestPolicy.availability(for: makeMatch(state: .finished, finishedAt: now.addingTimeInterval(-61 * 60)), now: now),
+            FootballLiveSourceRequestPolicy.availability(for: makeMatch(state: .finished, finishedAt: now.addingTimeInterval(-181 * 60)), now: now),
             .postMatchExpired
         )
     }
