@@ -954,9 +954,7 @@ final class FootballLiveStore: ObservableObject {
             switch match.state {
             case .finished:
                 let previousMatch = previousByID[match.id]
-                let previousFinishedAt = previousMatch.flatMap { previousMatch in
-                    previousMatch.finishedAt ?? (previousMatch.state == .finished ? previousMatch.receivedAt : nil)
-                }
+                let previousFinishedAt = previousMatch?.finishedAt
                 // Only stamp receivedAt when this store actually observed a transition
                 // from a non-finished state. A cold-loaded historical fixture is not
                 // a new finish event: estimate its finish from kickoff, never from
