@@ -4783,6 +4783,8 @@ private struct FootballInlineLivePlayer: View {
     /// 亮度/音量手势调节（与系统播放器共用 PlayerAdjuster 组件）。
     @StateObject private var adjuster = PlayerAdjuster()
     @State private var controlsVisible = true
+    @State private var isReplayScrubbing = false
+    @State private var replayScrubFraction = 0.0
     /// 首帧出现后保持加载层关闭，避免自动故障转移重置 readyIndex 时让连接提示闪烁。
     @State private var didRenderFirstFrame = false
     @State private var controlsHideTask: Task<Void, Never>?
@@ -4876,6 +4878,47 @@ private struct FootballInlineLivePlayer: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if source.isReplay {
+                    TimelineView(.periodic(from: Date(), by: 0.25)) { _ in
+                        VStack(spacing: 2) {
+                            if coordinator.duration > 0 {
+                                Slider(
+                                    value: Binding(
+                                        get: {
+                                            isReplayScrubbing
+                                                ? replayScrubFraction
+                                                : min(1, max(0, coordinator.time / coordinator.duration))
+                                        },
+                                        set: { replayScrubFraction = $0 }
+                                    ),
+                                    in: 0...1,
+                                    onEditingChanged: { editing in
+                                        isReplayScrubbing = editing
+                                        if editing {
+                                            replayScrubFraction = min(1, max(0, coordinator.time / max(0.001, coordinator.duration)))
+                                        } else {
+                                            coordinator.seek(fraction: replayScrubFraction)
+                                            scheduleControlsHide()
+                                        }
+                                    }
+                                )
+                                .tint(.white)
+                                HStack {
+                                    Text(replayTimeLabel(isReplayScrubbing ? replayScrubFraction * coordinator.duration : coordinator.time))
+                                    Spacer()
+                                    Text(replayTimeLabel(coordinator.duration))
+                                }
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.9))
+                            } else {
+                                ProgressView()
+                                    .tint(.white)
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                }
                 HStack(spacing: 10) {
                     controlButton(
                         coordinator.paused ? "play.fill" : "pause.fill",
@@ -4888,6 +4931,20 @@ private struct FootballInlineLivePlayer: View {
                         identifier: "football.inlinePlayer.mute"
                     ) {
                         coordinator.setMuted(!coordinator.muted)
+                    }
+                    if source.isReplay {
+                        Button(action: cycleReplayRate) {
+                            Text(String(format: "%.2g×", coordinator.playbackRate))
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .frame(minWidth: 38, minHeight: 30)
+                                .padding(.horizontal, 4)
+                                .background(Color.black.opacity(0.35), in: Capsule())
+                                .overlay { Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.6) }
+                        }
+                        .buttonStyle(PressScale(scale: 0.92))
+                        .accessibilityLabel("播放倍速")
+                        .accessibilityIdentifier("football.inlinePlayer.replayRate")
                     }
                     Spacer(minLength: 0)
                     controlButton("pip.enter", identifier: "football.inlinePlayer.pip") {
@@ -5012,6 +5069,26 @@ private struct FootballInlineLivePlayer: View {
             }
             coordinator.teardown()
         }
+    }
+
+    private func replayTimeLabel(_ seconds: Double) -> String {
+        let value = seconds.isFinite ? max(0, Int(seconds)) : 0
+        let hours = value / 3600
+        let minutes = (value % 3600) / 60
+        let remaining = value % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, remaining)
+            : String(format: "%02d:%02d", minutes, remaining)
+    }
+
+    private func cycleReplayRate() {
+        let steps = PlaybackCoordinator.rateSteps.filter { $0 <= coordinator.engine.maxRate + 0.001 }
+        guard !steps.isEmpty else { return }
+        let current = coordinator.playbackRate
+        let index = steps.firstIndex(where: { abs($0 - current) < 0.01 }) ?? 0
+        coordinator.lockRate(steps[(index + 1) % steps.count])
+        controlsVisible = true
+        scheduleControlsHide()
     }
 
     private func scheduleControlsHide() {
