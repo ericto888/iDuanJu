@@ -2497,7 +2497,7 @@ struct FootballMatchDetailView: View {
             guard scenePhase == .active, currentMatch.state == .finished else { return }
             Task { await loadLiveSources() }
         }
-        .task(id: "(currentMatch.id):(currentMatch.state.rawValue):(currentMatch.finishedAt?.timeIntervalSince1970 ?? currentMatch.receivedAt.timeIntervalSince1970):(scenePhase == .active)") {
+        .task(id: "\(currentMatch.id):\(currentMatch.state.rawValue):\(currentMatch.finishedAt?.timeIntervalSince1970 ?? currentMatch.receivedAt.timeIntervalSince1970):\(scenePhase == .active)") {
             guard scenePhase == .active, currentMatch.state == .finished else { return }
             let finishTime = currentMatch.finishedAt ?? currentMatch.receivedAt
             let remaining = finishTime.addingTimeInterval(FootballLiveSourceRequestPolicy.postMatchGrace).timeIntervalSinceNow
@@ -2901,7 +2901,7 @@ struct FootballMatchDetailView: View {
     }
 
     private func playLiveLine(_ line: HGPlayLine, source: FootballLivePluginBridge.Source) {
-        // 完赛时展示的是独立回放线路，允许播放；取消/延期赛事仍禁止起播。
+        // 完赛后仍可播放保留的赛后直播或新发现的回放；取消/延期赛事仍禁止起播。
         guard !didSwipeDetailTab,
               currentMatch.state != .cancelled,
               currentMatch.state != .postponed else { return }
