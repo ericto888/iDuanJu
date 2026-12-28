@@ -2497,9 +2497,9 @@ struct FootballMatchDetailView: View {
             guard scenePhase == .active, currentMatch.state == .finished else { return }
             Task { await loadLiveSources() }
         }
-        .task(id: "\(currentMatch.id):\(currentMatch.state.rawValue):\(currentMatch.finishedAt?.timeIntervalSince1970 ?? currentMatch.receivedAt.timeIntervalSince1970):\(scenePhase == .active)") {
+        .task(id: "\(currentMatch.id):\(currentMatch.state.rawValue):\(FootballLiveSourceRequestPolicy.effectiveFinishedAt(for: currentMatch).timeIntervalSince1970):\(scenePhase == .active)") {
             guard scenePhase == .active, currentMatch.state == .finished else { return }
-            let finishTime = currentMatch.finishedAt ?? currentMatch.receivedAt
+            let finishTime = FootballLiveSourceRequestPolicy.effectiveFinishedAt(for: currentMatch)
             let remaining = finishTime.addingTimeInterval(FootballLiveSourceRequestPolicy.postMatchGrace).timeIntervalSinceNow
             if remaining > 0 {
                 do {
@@ -3200,18 +3200,14 @@ struct FootballMatchDetailView: View {
 
     private func performLoadLiveSources(force: Bool = false, manual: Bool = false) async {
         guard !Task.isCancelled else { return }
-        let isReplayLookup = currentMatch.state == .finished
+        let isFinished = currentMatch.state == .finished
+        let isPostMatchLiveLookup = isFinished && liveSourceAvailability == .allowed
+        let isReplayLookup = isFinished && liveSourceAvailability == .postMatchExpired
 
-        // 完赛后的前 3 小时不再向插件请求回放：优先恢复完赛前的直播缓存，
-        // 避免用户退出详情后重新进入时，插件按 finished 状态只返回回放而丢失赛后直播。
-        if isReplayLookup {
-            if liveProviderSources.isEmpty {
-                liveProviderSources = FootballLivePluginBridge.cachedLiveSources(for: currentMatch)
-            }
-            if liveSourceAvailability == .allowed {
-                liveSourceError = nil
-                return
-            }
+        // 宽限期内先恢复旧直播缓存；冷启动没有内存缓存时，仍向插件请求重新发现
+        // JRS/88 等赛后仍在播的线路，而不是直接 return 或误查 VOD 回放。
+        if isPostMatchLiveLookup, liveProviderSources.isEmpty {
+            liveProviderSources = FootballLivePluginBridge.cachedLiveSources(for: currentMatch)
         }
 
         // 模拟线路优先：包装成独立 Provider，与真实 Provider 共用展示和播放逻辑。
@@ -3227,7 +3223,9 @@ struct FootballMatchDetailView: View {
 
         // 缓存必须先于请求策略读取：直播和回放使用不同缓存，且分别保留。
         if !force, !manual {
-            let cached = FootballLivePluginBridge.cachedSources(for: currentMatch)
+            let cached = isPostMatchLiveLookup
+                ? FootballLivePluginBridge.cachedLiveSources(for: currentMatch)
+                : FootballLivePluginBridge.cachedSources(for: currentMatch)
             if !cached.isEmpty {
                 if isReplayLookup {
                     replayProviderSources = cached
