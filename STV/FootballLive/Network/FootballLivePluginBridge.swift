@@ -544,7 +544,8 @@ enum FootballLiveMockLines {
             pluginID: pluginID,
             series: series,
             detail: detail,
-            savedAt: Date()
+            savedAt: Date(),
+            isReplay: false
         )
     }
 
