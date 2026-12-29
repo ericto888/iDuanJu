@@ -154,6 +154,8 @@ struct PlayerTouchCatcher: UIViewRepresentable {
     var speedEnabled = true
     /// Horizontal seek is disabled for all live streams and the football module.
     var seekEnabled = true
+    /// Keep double-tap gestures opt-in per player context; dramas retain the default behavior.
+    var allowsDoubleTap = true
     var onTap: () -> Void
     /// x as a fraction of the width.
     var onDoubleTap: (CGFloat) -> Void = { _ in }
@@ -208,7 +210,7 @@ struct PlayerTouchCatcher: UIViewRepresentable {
         c.longPress.isEnabled = playbackReady && !locked && speedEnabled
         c.adjustPan.isEnabled = !locked
         c.seekPan.isEnabled = playbackReady && !locked && !speedMode && seekEnabled
-        c.doubleTapEnabled = playbackReady && !speedMode && !locked
+        c.doubleTapEnabled = playbackReady && !speedMode && !locked && allowsDoubleTap
         c.tap.isEnabled = !speedMode
     }
 
