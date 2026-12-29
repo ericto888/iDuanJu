@@ -883,6 +883,7 @@ struct PlayerScreen: View {
                 playbackReady: co.readyIndex == i, edgeBackWidth: edgeBackWidth, speedMode: speedMode, locked: locked,
                 speedEnabled: !co.isLive,
                 seekEnabled: !co.isLive,
+                allowsDoubleTap: footballMatchData == nil,
                 onTap: handleTap,
                 onDoubleTap: handleDoubleTap,
                 onSpeedBegan: enterSpeedMode,
